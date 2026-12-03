@@ -366,6 +366,13 @@ func _run() -> void:
 		if d.visible and d.global_position.distance_to(bar_spot) < 0.35:
 			swim_served = true
 	check(swim_served, "swim-up bar: Alice got a drink at the tub's counter, and Bob sees it")
+	# The guest on the bench (local, not networked) is rigged and looks at the nearest person.
+	var npc: Node3D = aht.guest
+	var look: Vector3 = npc._look_target()
+	var head: Transform3D = npc._sk.global_transform * npc._sk.get_bone_global_pose(npc.HEAD)
+	var facing := head.basis.z.normalized().dot((look - head.origin).normalized()) if look != Vector3.INF else -1.0
+	check(npc._sk.get_bone_count() == 17 and facing > 0.9,
+		"hot tub guest: rigged, and turns her head to the nearest person (cos %.2f)" % facing)
 	var step: Vector3 = aht.global_transform * Vector3(0, 0, (aht.Z_FRONT + aht.WALL + aht.STEP_Z) / 2.0 + 0.05)
 	a.place_at(Vector3(step.x, 0, step.z), 0.0)
 	await _wait(0.3)

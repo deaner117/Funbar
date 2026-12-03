@@ -913,6 +913,9 @@ func _take_shots(dir: String) -> void:
 		["swim_bar", Vector3(8.3, 0, 26.3), -PI / 2, -0.1],
 		["tub_bench", Vector3(7.9, 0, 27.05), 0.0, -0.25],
 		["tub_stairs", Vector3(4.4, 0, 26.0), -PI / 2, -0.45],
+		["tub_guest", Vector3(7.85, 0, 25.9), 0.0, -0.05],
+		["tub_guest_face", Vector3(7.85, 0, 25.4), 0.0, 0.0],
+		["tub_guest_wide", Vector3(5.4, 0, 27.0), -0.87, -0.35],
 		["lawn_house", Vector3(3.6, 0, 27.0), 0.0, 0.0],
 		["patio_door", Vector3(0.3, 0, 12.0), 0.0, 0.0],
 		["cake", Vector3(0, 0, 0.6), 0.0, -0.75],
@@ -965,7 +968,7 @@ func _take_shots(dir: String) -> void:
 		camera.rotation.x = _pitch
 		if shot == "menu":
 			menu.open_at(camera.global_transform)
-		if shot in ["hot_tub_in", "swim_bar", "tub_bench"]:
+		if shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face"]:
 			camera.position.y = 1.2   # sitting on a chair, inside the tub
 		if shot == "hands":
 			# Both hand models in front of the camera, palms toward each other as if holding
@@ -982,7 +985,7 @@ func _take_shots(dir: String) -> void:
 		img.save_png("%s/%s.png" % [dir, shot])
 		print("shot %s: %d draw calls, %d culled" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0])
 		menu.close()
-		if shot in ["hot_tub_in", "swim_bar", "tub_bench"]:
+		if shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face"]:
 			camera.position.y = 1.6
 		for hm in hand_demo:
 			hm.queue_free()

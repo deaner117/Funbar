@@ -73,6 +73,8 @@ room_cull.gd       Hides what's in rooms you can't see into (only through lined-
 hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop lowers your view),
                    water (refracting only while you're in it), steam, LED strips, bubbling sound, a solid lip, a swim-up bar
                    (bar_anchor/bar_config feed a second Bartender, prefix "bt2"); "ht_" messages
+hot_tub_npc.gd     A guest sitting in the hot tub: rigged, dressed, face painted and posed in code from a plain
+                   base mesh (models/hottub2); looks at the nearest person; local only
 net.gd             WebSocket client with reconnect/backoff, JSON + binary messages
 voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamGenerator on
                    each avatar's head
@@ -155,6 +157,11 @@ adb shell am start -n com.homebrew.hangoutmansion/com.godot.game.GodotAppLaunche
 adb logcat -s godot:* | Select-String "Bench"     # about 3 minutes, ends with "Bench: done"
 adb shell am broadcast -a com.oculus.vrpowermanager.automation_disable
 ```
+Wake the headset first if it's asleep (`adb shell input keyevent KEYCODE_WAKEUP`); otherwise the
+app never renders and no "Bench:" lines come. To measure without the hot tub guest, also
+`adb shell run-as com.homebrew.hangoutmansion touch files/noguest` (remove it afterwards).
+Numbers at the tub vary a few fps from run to run with where the idle headset happens to
+point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
 `69 passed, 0 failed`):
@@ -457,6 +464,25 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      60 → 90, in the tub facing the house 80 → 90, lawn west 86 → 90.
    - The test grew to 69 checks (culling from the lawn, in the gym and switched off; which water
      each player sees), all passing.
+8. **Hot tub guest, proof of concept (2026-12-03, branch `claude-updates-dec03-2026`)**.
+   - The owner supplied two models. `models/hottub1/realistic_female.glb` (Sketchfab
+     "Realistic Female" by Biviyt, CC-BY-SA 4.0) is 82k triangles and 97 MB with 46 textures:
+     far too heavy for the Quest. It is unused and kept out of the APK (`export_presets.cfg`
+     exclude filter). `models/hottub2/person_2500_BaseMesh.glb` is a plain 5k-triangle standing
+     base mesh with no rig, UVs or materials. It is the one in use.
+   - `hot_tub_npc.gd` makes everything else in code, as one skinned mesh and one draw call:
+     a 17-bone skeleton placed by measuring the mesh, skin weights (nearest bone by distance
+     over limb thickness, blended across joints), a hair shell copied from the scalp plus a
+     bun, and one shader that paints skin, a halter bikini, the face (eyes with iris and
+     catchlight, lashes, brows, lips, blush) and hair. It paints from each vertex's rest-pose
+     position, which is carried in UV/UV2. She sits at `HotTub.seat_transform(GUEST_SEAT)`
+     leaning back, breathes, and turns her head to the nearest person within 4.5 m. She is
+     local only, with no network messages. Arms raised onto the rim folded the shoulders badly
+     (plain linear skinning), so her arms rest on her thighs.
+   - Screenshot views `tub_guest`, `tub_guest_face`, `tub_guest_wide`. The test has 70 checks
+     (the guest is rigged and looks at the nearest person), all passing.
+   - On the Quest, back to back: with her, the tub spots ran 89.5–90 fps with culling on;
+     without her (`files/noguest`), 83–89. So she costs nothing measurable.
 
 ---
 
@@ -515,10 +541,10 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - Look at other VR hangout apps (Rec Room, Horizon Worlds, Bigscreen, VRChat worlds) for more
   backyard and party activities: e.g. beer pong (see the owner's earlier USA vs Vietnam
   project), a TV or projector, darts, a dance floor with lights.
-- **NPCs in the hot tub**: the owner will provide character models (asked for .glb, rigged,
-  ~10–20k triangles, 1024 px textures, ideally a sitting idle animation) in `models/<name>/`.
-  Seat them at `HotTub.seat_transform(i)` (on the bench, facing the middle); pose them in code
-  like `bartender.gd` if there's no animation.
+- **NPCs in the hot tub**: one proof-of-concept guest is in (`hot_tub_npc.gd`, history item 8).
+  Next: check her on the headset, then more guests with their own colours, hair styles and
+  seats, small idle gestures, and arms on the rim, which needs a shoulder bone or better
+  weights. Credit the base mesh in CREDITS.md once its source and licence are known.
 - Hands still pass through things. Better grab poses per object (wrap fingers around a can)
   would add realism.
 - The cornhole score is only announced, not kept. A scoreboard like basketball's would help.

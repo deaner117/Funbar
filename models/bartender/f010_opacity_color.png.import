@@ -3,15 +3,17 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dbiht72nbphrs"
-path="res://.godot/imported/f010_opacity_color.png-bcef2d3fff88ddd0fab15ca121af3323.ctex"
+path.s3tc="res://.godot/imported/f010_opacity_color.png-bcef2d3fff88ddd0fab15ca121af3323.s3tc.ctex"
+path.etc2="res://.godot/imported/f010_opacity_color.png-bcef2d3fff88ddd0fab15ca121af3323.etc2.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc", "etc2_astc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://models/bartender/f010_opacity_color.png"
-dest_files=["res://.godot/imported/f010_opacity_color.png-bcef2d3fff88ddd0fab15ca121af3323.ctex"]
+dest_files=["res://.godot/imported/f010_opacity_color.png-bcef2d3fff88ddd0fab15ca121af3323.s3tc.ctex", "res://.godot/imported/f010_opacity_color.png-bcef2d3fff88ddd0fab15ca121af3323.etc2.ctex"]
 
 [params]
 

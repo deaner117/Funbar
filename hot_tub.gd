@@ -17,6 +17,7 @@ extends Node3D
 
 const Kit := preload("res://kit.gd")
 const Button3D := preload("res://button3d.gd")
+const HotTubNPC := preload("res://hot_tub_npc.gd")
 
 const GROUND := 0.05      # the player's floor (world y 0) in local coordinates
 const DECK_Y := 0.12      # top of the deck
@@ -48,6 +49,7 @@ const COUNTER_Z := Vector2(Z_BACK - 0.25, Z_BACK + 0.18)
 const PIT := Rect2(-1.0, Z_BACK - 1.15, 2.0, 0.9)   # the service pit's floor (x, z), at FLOOR_Y
 const BAR_HOME := Vector3(0, FLOOR_Y, Z_BACK - 0.65)
 const SEATS := 6
+const GUEST_SEAT := 2   # where the guest (hot_tub_npc.gd) sits
 const LIGHTS := [
 	["OFF", Color(0, 0, 0)],
 	["AQUA", Color(0.2, 0.85, 1.0)],
@@ -140,6 +142,7 @@ void fragment() {
 """
 
 var main: Node
+var guest: Node3D   # hot_tub_npc.gd
 var jets := true
 var light_mode := 1
 
@@ -159,6 +162,14 @@ func setup(anchor: Array) -> void:
 	rotation.y = anchor[1]
 	_build()
 	_apply()
+	# A guest relaxing on the middle of the left bench (proof of concept: one for now). A
+	# "noguest" file in user:// leaves her out, to measure what she costs (docs/HANDOFF.md).
+	if FileAccess.file_exists("user://noguest"):
+		return
+	guest = HotTubNPC.new()
+	guest.main = main
+	add_child(guest)
+	guest.setup(seat_transform(GUEST_SEAT))
 
 
 ## Where the swim-up bar's bartender stands (world), and her settings (see bartender.gd).
