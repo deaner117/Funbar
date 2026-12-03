@@ -8,7 +8,7 @@ extends Node3D
 ##                     |
 ##                   Patio               (outdoors at sunset: pool, fire pit, BBQ, string
 ##                     |                  lights, speakers)
-##                   Lawn                (cornhole)
+##                   Lawn                (cornhole, hot tub: hot_tub.gd)
 ##
 ## Surfaces get detail textures (Kit.tmat), furniture is built from rounded boxes, and
 ## repeated small things (balusters, bulbs, books, leaves, flowers) are MultiMeshes so they
@@ -20,6 +20,7 @@ extends Node3D
 const Kit := preload("res://kit.gd")
 const Fire := preload("res://fire.gd")
 const Illusions := preload("res://illusions.gd")
+const HotTub := preload("res://hot_tub.gd")
 
 const NAME := "SAM AND DEAN WORLDWIDE"
 const WALL_T := 0.2
@@ -28,6 +29,7 @@ const DOOR_H := 3.0
 const POOL := Rect2(2, 11, 6, 8)   # x, z, width, length
 const WATER_Y := -0.12
 const POOL_FLOOR := -1.3
+const PATIO_GAP := 2.2   # half-width of the opening from the patio down to the lawn
 
 const WATER_SHADER := """
 shader_type spatial;
@@ -81,12 +83,13 @@ var anchors := {
 	"gravity_panel": [Vector3(12.0, 0, 6.8), PI],
 	"jukebox": [Vector3(-11.0, 0, 6.42), PI],
 	"cake": [Vector3(0, 0.425, -0.6), 0.3],
-	"bbq": [Vector3(0.0, 0, 19.55), PI],
-	"cooler": [Vector3(-1.35, 0, 20.25), PI],
+	"bbq": [Vector3(-3.7, 0, 19.95), PI],   # beside the opening to the lawn, not in it
+	"cooler": [Vector3(-5.05, 0, 20.4), PI],
 	"woodpile": [Vector3(-8.9, 0, 11.6), PI / 2],
 	"marsh_stand": [Vector3(-3.55, 0, 15.0), PI / 2],
 	"cornhole_a": [Vector3(0, -0.05, 24.5), 0.0],
 	"cornhole_b": [Vector3(0, -0.05, 31.5), PI],
+	"hot_tub": [Vector3(8.0, -0.05, 26.0), -PI / 2],   # steps face west, toward the cornhole
 	"speaker_l": [Vector3(-2.3, 0, 7.75), 0.0],
 	"speaker_r": [Vector3(2.3, 0, 7.75), 0.0],
 	"pool": [POOL, WATER_Y],
@@ -183,7 +186,7 @@ func _room(x0: float, x1: float, z0: float, z1: float, h: float, floor_m: Materi
 		var face: float = side[1]
 		var dir: float = side[2]
 		var door: Variant = doors.get(side[0], null)
-		for piece: Array in _spans(a0, a1, h, door, DOOR_W + 0.24):
+		for piece: Array in _spans(a0, a1, h, door, DOOR_W + 0.22):
 			if piece[2] > 0.0 or piece[1] - piece[0] < 0.05:
 				continue
 			var mid: float = (piece[0] + piece[1]) / 2.0
@@ -193,14 +196,16 @@ func _room(x0: float, x1: float, z0: float, z1: float, h: float, floor_m: Materi
 				_trim(along_x, mid, length, face + dir * 0.03, 1.0, 0.05, 0.06, trim_m)
 			_trim(along_x, mid, length, face + dir * 0.02, 0.07, 0.14, 0.04, trim_m)
 		_trim(along_x, (a0 + a1) / 2.0, a1 - a0, face + dir * 0.04, h - 0.07, 0.14, 0.08, trim_m)
-		# Door casing (covers both sides of the doorway).
+		# Door casing: wraps this room's half of the doorway, from the back of its wall to 4 cm
+		# proud of it, and stands 1 cm into the opening so it hides the wall's cut ends (flush
+		# faces flicker). The room next door cases its own half.
 		if door != null:
 			var d := float(door)
-			var wall_c := face - dir * t
+			var wall_c := face - dir * (WALL_T - 0.04) / 2.0
 			for sx: float in [-1.0, 1.0]:
-				var c := d + sx * (DOOR_W / 2.0 + 0.06)
-				_trim(along_x, c, 0.12, wall_c, DOOR_H / 2.0, DOOR_H, WALL_T + 0.08, trim_m)
-			_trim(along_x, d, DOOR_W + 0.24, wall_c, DOOR_H + 0.07, 0.14, WALL_T + 0.08, trim_m)
+				var c := d + sx * (DOOR_W / 2.0 + 0.05)
+				_trim(along_x, c, 0.12, wall_c, DOOR_H / 2.0 - 0.005, DOOR_H - 0.01, WALL_T + 0.04, trim_m)
+			_trim(along_x, d, DOOR_W + 0.22, wall_c, DOOR_H + 0.06, 0.14, WALL_T + 0.04, trim_m)
 
 
 ## A trim strip: centred at `mid` along the wall, `depth` out from the wall line `at`.
@@ -360,7 +365,7 @@ func _plant(pos: Vector3, size_k := 1.0) -> void:
 	var pot := Kit.tmat(Color(0.62, 0.36, 0.25), "plaster", 3.0, 0.85)
 	Kit.add_cylinder(self, 0.17 * s, 0.42 * s, pos + Vector3(0, 0.21 * s, 0), pot, Kit.LAYER_FURNITURE, 0.22 * s, 16)
 	Kit.add_cylinder(self, 0.235 * s, 0.06 * s, pos + Vector3(0, 0.42 * s, 0), pot, 0, 0.235 * s, 16)
-	Kit.add_cylinder(self, 0.2 * s, 0.02 * s, pos + Vector3(0, 0.44 * s, 0), Kit.mat(Color(0.18, 0.12, 0.08)), 0, -1.0, 14)
+	Kit.add_cylinder(self, 0.2 * s, 0.02 * s, pos + Vector3(0, 0.425 * s, 0), Kit.mat(Color(0.18, 0.12, 0.08)), 0, -1.0, 14)
 	# Stems and a crown of leaves (one MultiMesh).
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(pos.x * 100 + pos.z * 7)
@@ -509,7 +514,7 @@ func _grand_hall() -> void:
 		Kit.add_box(self, Vector3(0.25, 0.01, 11.2), Vector3(x, 0.005, 0), dark)
 	Kit.add_rbox(self, Vector3(6.0, 0.014, 4.2), Vector3(0, 0.007, -0.6), Kit.tmat(Color("6d1a27"), "carpet", 3.0, 1.0), 0.006)
 	Kit.add_rbox(self, Vector3(5.5, 0.016, 3.7), Vector3(0, 0.008, -0.6), Kit.tmat(Color("9a2b3a"), "carpet", 3.0, 1.0), 0.006)
-	Kit.add_box(self, Vector3(5.0, 0.017, 3.2), Vector3(0, 0.009, -0.6), Kit.tmat(Color("a8354a"), "carpet", 3.0, 1.0))
+	Kit.add_box(self, Vector3(5.0, 0.02, 3.2), Vector3(0, 0.01, -0.6), Kit.tmat(Color("a8354a"), "carpet", 3.0, 1.0))
 	var gold := Kit.mat(Color("c9a227"), 0.35, 0.8)
 	for x: float in [-5.4, 5.4]:
 		for z: float in [-5.4, 5.4]:
@@ -600,8 +605,8 @@ func _grand_hall() -> void:
 	var board := _pivot(Vector3(-2.3, 0, 3.0), 0.75)
 	Kit.add_rbox(board, Vector3(0.05, 1.1, 0.05), Vector3(0, 0.55, -0.02), _wood(Color(0.2, 0.15, 0.1)), 0.015)
 	Kit.add_rbox(board, Vector3(1.36, 0.92, 0.05), Vector3(0, 1.45, -0.005), gold, 0.02)
-	Kit.add_box(board, Vector3(1.28, 0.84, 0.04), Vector3(0, 1.45, 0), Kit.mat(Color(0.14, 0.18, 0.24), 0.6))
-	var help := Kit.add_label(board, "WELCOME TO %s!\n\nLeft stick:  walk     Right stick:  turn\nGrip:  grab things     Trigger:  press buttons\nY / Menu button:  menu (room code, travel, voice)\n\nOut back: fire pit, BBQ, pool, cornhole, music.\nTry the cake on the table..." % NAME, 0.042, Vector3(0, 1.45, 0.025))
+	Kit.add_box(board, Vector3(1.28, 0.84, 0.04), Vector3(0, 1.45, 0.01), Kit.mat(Color(0.14, 0.18, 0.24), 0.6))
+	var help := Kit.add_label(board, "WELCOME TO %s!\n\nLeft stick:  walk     Right stick:  turn\nGrip:  grab things     Trigger:  press buttons\nY / Menu button:  menu (room code, travel, voice)\n\nOut back: fire pit, BBQ, pool, hot tub, cornhole, music.\nTry the cake on the table..." % NAME, 0.042, Vector3(0, 1.45, 0.045))
 	help.width = 1.2 / help.pixel_size
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
@@ -780,7 +785,7 @@ func _bar() -> void:
 	for s in 3:
 		var y := 1.35 + s * 0.45
 		Kit.add_box(self, Vector3(0.24, 0.02, length - 1.2), Vector3(wall_x + 0.14, y, zc), Kit.mat(Color(0.7, 0.85, 0.9, 0.5), 0.05))
-		Kit.add_box(self, Vector3(0.02, 0.012, length - 1.2), Vector3(wall_x + 0.25, y - 0.015, zc), Kit.flat(Color(1.0, 0.75, 0.45) if s != 1 else Color(0.4, 0.8, 1.0)))
+		Kit.add_box(self, Vector3(0.02, 0.012, length - 1.2), Vector3(wall_x + 0.245, y - 0.015, zc), Kit.flat(Color(1.0, 0.75, 0.45) if s != 1 else Color(0.4, 0.8, 1.0)))
 		var z := z0 + 0.7
 		while z < z1 - 0.7:
 			var h := rng.randf_range(0.85, 1.25)
@@ -857,9 +862,9 @@ func _lounge() -> void:
 	Kit.add_box(self, Vector3(0.55, 4.0, 0.75), Vector3(face_x - 0.275, 2.0, -1.05), plaster, Kit.LAYER_FURNITURE)
 	Kit.add_box(self, Vector3(0.55, 4.0, 0.75), Vector3(face_x - 0.275, 2.0, 1.05), plaster, Kit.LAYER_FURNITURE)
 	Kit.add_box(self, Vector3(0.55, 3.0, 1.4), Vector3(face_x - 0.275, 2.5, 0), plaster, Kit.LAYER_FURNITURE)
-	Kit.add_box(self, Vector3(0.04, 1.0, 1.4), Vector3(-20.78, 0.5, 0), soot)
+	Kit.add_box(self, Vector3(0.05, 1.0, 1.4), Vector3(-20.775, 0.5, 0), soot)
 	for sz: float in [-0.68, 0.68]:
-		Kit.add_box(self, Vector3(0.55, 1.0, 0.04), Vector3(face_x - 0.275, 0.5, sz), soot)
+		Kit.add_box(self, Vector3(0.53, 1.0, 0.04), Vector3(face_x - 0.275, 0.5, sz), soot)
 	Kit.add_box(self, Vector3(0.6, 0.04, 1.4), Vector3(face_x - 0.27, 0.02, 0), Kit.mat(Color(0.08, 0.07, 0.06)), Kit.LAYER_FURNITURE)
 	# Marble surround.
 	for sz: float in [-1.0, 1.0]:
@@ -1034,12 +1039,13 @@ func _patio() -> void:
 		_window(Vector3(x, 5.6, 7.12), 0.0, Vector2(1.2, 1.4), Color(1.0, 0.85, 0.6))
 	var trim := Kit.mat(Color(0.95, 0.94, 0.9), 0.5)
 	for sx: float in [-1.0, 1.0]:
-		Kit.add_rbox(self, Vector3(0.16, DOOR_H + 0.1, 0.12), Vector3(sx * (DOOR_W / 2.0 + 0.08), DOOR_H / 2.0, 7.14), trim, 0.02)
+		# 1 cm into the opening and back to the hall's casing, so no wall ends show flush.
+		Kit.add_rbox(self, Vector3(0.16, DOOR_H + 0.1, 0.2), Vector3(sx * (DOOR_W / 2.0 + 0.07), DOOR_H / 2.0, 7.1), trim, 0.02)
 		var lamp := Vector3(sx * (DOOR_W / 2.0 + 0.45), 2.4, 7.2)
 		Kit.add_rbox(self, Vector3(0.14, 0.24, 0.1), lamp, Kit.mat(Color(0.08, 0.08, 0.08), 0.5, 0.5), 0.02)
 		Kit.add_sphere(self, 0.05, lamp + Vector3(0, 0, 0.06), Kit.mat(Color(1.0, 0.82, 0.5), 0.5, 0.0, 4.0), 0, 10)
 		Kit.add_sphere(self, 0.22, lamp + Vector3(0, 0, 0.06), Kit.halo_mat(Color(1.0, 0.7, 0.35), 0.5), 0, 12)
-	Kit.add_rbox(self, Vector3(DOOR_W + 0.5, 0.18, 0.16), Vector3(0, DOOR_H + 0.1, 7.14), trim, 0.03)
+	Kit.add_rbox(self, Vector3(DOOR_W + 0.5, 0.18, 0.2), Vector3(0, DOOR_H + 0.08, 7.1), trim, 0.03)
 	Kit.add_rbox(self, Vector3(43.0, 0.35, 0.8), Vector3(0, 7.65, 7.3), Kit.mat(Color("5c4a3c"), 0.8), 0.05)
 	Kit.add_rbox(self, Vector3(43.0, 0.08, 0.3), Vector3(0, 0.04, 7.2), trim, 0.02)
 	# Fire pit: a ring of rounded stones round a sunken bed, sofas round it.
@@ -1111,38 +1117,38 @@ func _lounger(pos: Vector3, yaw: float, towel := false) -> void:
 	if towel:
 		Kit.add_rbox(p, Vector3(0.5, 0.015, 0.8), Vector3(0, 0.43, 0.35), _fabric(Color("f2c14e")), 0.006)
 		for i in 3:
-			Kit.add_box(p, Vector3(0.5, 0.017, 0.06), Vector3(0, 0.432, 0.05 + i * 0.25), Kit.mat(Color("e05a47"), 0.9))
+			Kit.add_box(p, Vector3(0.49, 0.017, 0.06), Vector3(0, 0.434, 0.05 + i * 0.25), Kit.mat(Color("e05a47"), 0.9))
 	_collider(p, Vector3(0.7, 0.45, 1.9), Vector3(0, 0.22, 0))
 
 
-## The patio railing: posts, top and bottom rails and balusters (a MultiMesh) round three
-## sides, with a gap at the back leading down to the lawn. Invisible walls stop you.
+## The patio railing: glass panels between slim posts, with a handrail on top, round three
+## sides, and a wide gap at the back leading down to the lawn. Invisible walls stop you.
 func _railing() -> void:
 	var white := Kit.mat(Color("f3eee6"), 0.55)
+	# One faint, glossy glass material for every panel: a single merged transparent mesh,
+	# and only a thin sheet of overdraw when you look through it.
+	var glass := Kit.mat(Color(0.78, 0.92, 0.95, 0.16), 0.05)
 	var segs: Array = [   # [from, to] at floor level
 		[Vector3(-10, 0, 7.2), Vector3(-10, 0, 21)],
 		[Vector3(10, 0, 7.2), Vector3(10, 0, 21)],
-		[Vector3(-10, 0, 21), Vector3(-1.4, 0, 21)],
-		[Vector3(1.4, 0, 21), Vector3(10, 0, 21)],
+		[Vector3(-10, 0, 21), Vector3(-PATIO_GAP, 0, 21)],
+		[Vector3(PATIO_GAP, 0, 21), Vector3(10, 0, 21)],
 	]
-	var balusters: Array[Transform3D] = []
 	for s: Array in segs:
 		var a: Vector3 = s[0]
 		var b: Vector3 = s[1]
 		var length := a.distance_to(b)
 		var mid := (a + b) / 2.0
 		var along_x := absf(b.x - a.x) > absf(b.z - a.z)
-		var size := Vector3(length, 0.07, 0.16) if along_x else Vector3(0.16, 0.07, length)
-		_s(Kit.add_rbox(self, size, mid + Vector3(0, 1.0, 0), white, 0.025))
-		_s(Kit.add_box(self, size * Vector3(1, 0.7, 0.6) if along_x else size * Vector3(0.6, 0.7, 1), mid + Vector3(0, 0.12, 0), white))
-		var n := int(length / 0.16)
-		for i in n:
-			balusters.append(Transform3D(Basis.IDENTITY, a.lerp(b, (i + 0.5) / n) + Vector3(0, 0.56, 0)))
+		var size := Vector3(length, 0.05, 0.1) if along_x else Vector3(0.1, 0.05, length)
+		_s(Kit.add_rbox(self, size, mid + Vector3(0, 1.045, 0), white, 0.02))
+		_s(Kit.add_box(self, size * Vector3(1, 1.2, 0.6) if along_x else size * Vector3(0.6, 1.2, 1), mid + Vector3(0, 0.07, 0), white))
+		var pane := Vector3(length, 0.92, 0.012) if along_x else Vector3(0.012, 0.92, length)
+		_s(Kit.add_box(self, pane, mid + Vector3(0, 0.555, 0), glass))
 		var posts := int(ceil(length / 2.4))
 		for i in posts + 1:
 			var pp := a.lerp(b, float(i) / posts)
-			_s(Kit.add_rbox(self, Vector3(0.16, 1.1, 0.16), pp + Vector3(0, 0.55, 0), white, 0.02))
-			_s(Kit.add_sphere(self, 0.07, pp + Vector3(0, 1.16, 0), white, 0, 10))
+			_s(Kit.add_rbox(self, Vector3(0.09, 1.06, 0.09), pp + Vector3(0, 0.53, 0), white, 0.015))
 		var wall := StaticBody3D.new()
 		wall.collision_layer = Kit.LAYER_STRUCTURE
 		wall.collision_mask = 0
@@ -1153,10 +1159,9 @@ func _railing() -> void:
 		wall.position = mid + Vector3(0, 0.55, 0)
 		wall.add_child(cs)
 		add_child(wall)
-	_s(Kit.add_multimesh(self, Kit.cylinder_mesh(0.028, 0.82, 0.022, 8), balusters, white))
 	# Steps down to the lawn through the gap.
 	for i in 2:
-		_s(Kit.add_rbox(self, Vector3(2.8, 0.05, 0.4), Vector3(0, -0.03 - i * 0.02, 21.25 + i * 0.4), Kit.tmat(Color("cbbfab"), "pavers", 0.4, 0.85), 0.01))
+		_s(Kit.add_rbox(self, Vector3(PATIO_GAP * 2.0, 0.05, 0.4), Vector3(0, -0.03 - i * 0.02, 21.25 + i * 0.4), Kit.tmat(Color("cbbfab"), "pavers", 0.4, 0.85), 0.01))
 
 
 func _pool() -> void:
@@ -1322,12 +1327,22 @@ func _string_lights() -> void:
 
 
 func _grounds() -> void:
-	# The ground, in four pieces round the pool so you can see into it.
+	# The ground, in pieces round the pool and the hot tub's deck (the tub is sunk into it) so
+	# you can see down into them.
 	var grass := Kit.tmat(Color("4f7d3b"), "grass", 0.3, 1.0)
-	var px0 := POOL.position.x
-	var px1 := POOL.end.x
-	for r: Array in [[-80.0, px0, -50.0, 110.0], [px1, 80.0, -50.0, 110.0], [px0, px1, -50.0, POOL.position.y], [px0, px1, POOL.end.y, 110.0]]:
-		_s(Kit.add_box(self, Vector3(r[1] - r[0], 0.1, r[3] - r[2]), Vector3((r[0] + r[1]) / 2.0, -0.1, (r[2] + r[3]) / 2.0), grass, Kit.LAYER_STRUCTURE))
+	# The tub's deck rect (its local x, z) turned into world space.
+	var tub: Array = anchors["hot_tub"]
+	var deck: Rect2 = HotTub.DECK
+	var tb := Basis(Vector3.UP, tub[1])
+	var a: Vector3 = tub[0] + tb * Vector3(deck.position.x, 0, deck.position.y)
+	var b: Vector3 = tub[0] + tb * Vector3(deck.end.x, 0, deck.end.y)
+	var deck_world := Rect2(minf(a.x, b.x), minf(a.z, b.z), absf(b.x - a.x), absf(b.z - a.z))
+	var pieces: Array = [Rect2(-80, -50, 160, 160)]
+	for hole: Rect2 in [POOL, deck_world]:
+		pieces = Kit.cut_rects(pieces, hole)
+	for r: Rect2 in pieces:
+		var mid := r.get_center()
+		_s(Kit.add_box(self, Vector3(r.size.x, 0.1, r.size.y), Vector3(mid.x, -0.1, mid.y), grass, Kit.LAYER_STRUCTURE))
 	# Trees: trunks and leafy crowns of several overlapping balls, all MultiMeshes.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7

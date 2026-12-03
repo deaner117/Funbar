@@ -25,12 +25,13 @@ common/physics_ticks_per_second=90
 renderer/rendering_method="mobile"
 renderer/rendering_method.mobile="mobile"
 textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=2
 
 [xr]
 
 openxr/enabled=true
 openxr/reference_space=2
-openxr/foveation_level=1
-openxr/foveation_dynamic=true
+openxr/foveation_level=0
+openxr/foveation_dynamic=false
 shaders/enabled=true
 openxr/extensions/meta/passthrough=true
