@@ -1,0 +1,673 @@
+extends Node3D
+## The hot tub on the lawn: a cosy tub sunk into a cedar deck, with rounded sides so everyone
+## on the curved benches faces the middle, clear, steaming, bubbling water lit from underneath,
+## a flat solid lip all round (set a drink on it), stairs with handrails down into it at the
+## front, and a swim-up bar across the straight back. The bartender (a second bartender.gd,
+## "bt2") works the bar from a sunken service pit behind the counter; underwater stools face it.
+## Walk in down the stairs (or over the side): the floor drops step by step, so the water
+## comes to your chest sitting on a real chair (about your waist standing) with your head well
+## out. While you're in it the water refracts what's under it, so the steps, benches and
+## friends' bodies wobble; from outside it's see-through instead (cheaper: see WATER_SHADER).
+## JETS and LIGHTS are shared ("ht_" messages). Where people are needs nothing extra: their
+## heads are synced anyway, so friends in the tub show low in the water.
+## seat_transform() gives bench spots for characters (NPCs) to sit on.
+## Local frame: the stairs are at the front (+z), the bar at the back (-z). The round sides are
+## arcs about (0, ZC); angles are measured from +z toward +x. The node sits on the lawn
+## (y = -0.05), so local y = world y + 0.05, and the player's floor outside is GROUND.
+
+const Kit := preload("res://kit.gd")
+const Button3D := preload("res://button3d.gd")
+
+const GROUND := 0.05      # the player's floor (world y 0) in local coordinates
+const DECK_Y := 0.12      # top of the deck
+const DECK := Rect2(-2.0, -3.0, 4.0, 6.6)   # deck x, z (mansion cuts the lawn out under it)
+const R := 1.35           # the round sides' inside face: a circle about (0, ZC)
+const ZC := 0.1
+const WALL := 0.12
+const RO := R + WALL      # outside of the walls
+const RF := RO + 0.04     # outside of the cedar facing above the deck
+const RL := RO + 0.1      # outer edge of the lip
+const Z_BACK := -0.95     # the straight back wall, under the bar counter
+const Z_FRONT := 2.5      # the inside of the front wall: the sill you step over into the tub
+const RIM_Y := 0.43       # top of the walls; the lip sits on them
+const LIP_TOP := RIM_Y + 0.06
+const WATER_Y := 0.35
+const DEPTH := 0.92       # chest-high sitting on a chair, waist-high standing
+const FLOOR_Y := WATER_Y - DEPTH
+const BENCH_Y := FLOOR_Y + 0.45   # seat height
+const BENCH_R := 0.95     # the benches curve along the sides, from BENCH_R out to the wall,
+const BENCH_A := Vector2(0.85, 2.2)   # between these angles on each side
+const STAIR_HALF := 0.6   # stairs: |x| < STAIR_HALF, in an alcove at the front
+# Treads down from the sill (LIP_TOP) to the floor, about 18 cm each: [inner edge z, top].
+const STAIRS := [[2.22, 0.313], [1.94, 0.137], [1.66, -0.04], [1.38, -0.217], [1.1, -0.393]]
+const STEP_TOP := 0.3     # the step up from the deck to the sill, outside the front wall
+const STEP_HALF := STAIR_HALF + WALL + 0.04
+const STEP_Z := Z_FRONT + WALL + 0.4   # its outer edge
+const COUNTER_TOP := FLOOR_Y + 1.10   # the bar counter: bar height for the bartender in the pit
+const COUNTER_Z := Vector2(Z_BACK - 0.25, Z_BACK + 0.18)
+const PIT := Rect2(-1.0, Z_BACK - 1.15, 2.0, 0.9)   # the service pit's floor (x, z), at FLOOR_Y
+const BAR_HOME := Vector3(0, FLOOR_Y, Z_BACK - 0.65)
+const SEATS := 6
+const LIGHTS := [
+	["OFF", Color(0, 0, 0)],
+	["AQUA", Color(0.2, 0.85, 1.0)],
+	["VIOLET", Color(0.68, 0.32, 1.0)],
+	["RAINBOW", Color(1, 1, 1)],
+]
+
+## Clear water, with foam and popping bubbles from the jets and a fresnel sheen of the sunset
+## sky at grazing angles. With REFRACT defined, what's under the surface (the screen behind it)
+## is sampled with an offset taken from the wave normals, so the tub's inside wobbles like real
+## water. That read of the screen is costly on the Quest (60-70 fps with the house in view), so
+## it's only used while your head is over the tub; otherwise the water is see-through instead.
+const WATER_SHADER := """
+shader_type spatial;
+render_mode blend_mix, cull_disabled, depth_draw_opaque, shadows_disabled;
+#ifdef REFRACT
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
+#endif
+uniform vec4 tint : source_color = vec4(0.55, 0.85, 0.85, 1.0);
+uniform vec4 glow : source_color = vec4(0.2, 0.85, 1.0, 1.0);
+uniform vec4 sky : source_color = vec4(0.95, 0.68, 0.62, 1.0);
+uniform float glow_on = 1.0;
+uniform float jets = 1.0;
+uniform vec3 centre = vec3(0.0);
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+	float v = 0.0;
+	float a = 0.5;
+	mat2 m = mat2(vec2(1.6, 1.2), vec2(-1.2, 1.6));
+	for (int i = 0; i < 3; i++) {
+		v += a * noise(p);
+		p = m * p;
+		a *= 0.5;
+	}
+	return v;
+}
+void fragment() {
+	vec3 w = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	vec2 p = w.xz - centre.xz;
+	float r = length(p);
+	float t = TIME;
+	// Waves: gentle when the jets are off, choppy when they're on.
+	float k = 0.05 + 0.09 * jets;
+	vec3 n = normalize(vec3(
+		(sin(p.x * 9.0 + t * 2.0) + sin(p.y * 11.0 - t * 2.4) + 0.6 * sin((p.x + p.y) * 17.0 + t * 3.1)) * k,
+		1.0,
+		(cos(p.x * 8.0 - p.y * 5.0 - t * 2.2) + 0.6 * cos(p.y * 15.0 + t * 2.7)) * k));
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	vec3 flat_n = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+#ifdef REFRACT
+	// Refraction: look up what's behind the surface, bent by the waves.
+	vec2 uv = clamp(SCREEN_UV + (NORMAL.xy - flat_n.xy) * 0.06, vec2(0.0), vec2(1.0));
+	vec3 under = textureLod(screen_tex, uv, 0.0).rgb;
+	vec3 water = under * tint.rgb + glow.rgb * glow_on * 0.06;
+#else
+	// Mixed half and half over what is under it, this comes out close to the refracting tint.
+	vec3 water = vec3(0.08, 0.6, 0.66) + glow.rgb * glow_on * 0.08;
+#endif
+	// Churning foam, more out toward the walls where the jets are, and bubbles popping.
+	float warp = fbm(p * 3.0 - vec2(t * 0.5, t * 0.3));
+	float churn = fbm(p * 6.0 + vec2(t * 1.1, -t * 0.8) + warp * 1.5);
+	float edge = smoothstep(0.8, 1.8, r);
+	float foam = smoothstep(0.55, 0.8, churn + edge * 0.15) * jets;
+	vec2 cell = p * 16.0;
+	vec2 id = floor(cell);
+	float h = hash(id);
+	float phase = fract(t * (0.6 + h) + h * 7.0);
+	vec2 off = vec2(hash(id + 3.1), hash(id + 7.7)) - 0.5;
+	float d = length(fract(cell) - 0.5 - off * 0.5);
+	float bubble = smoothstep(0.06, 0.0, abs(d - 0.14 * phase)) * step(0.78 - 0.35 * jets, h) * (1.0 - phase);
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 4.0);
+	vec3 col = mix(water, sky.rgb * 0.8, fres * 0.6);
+	col = mix(col, vec3(0.92, 0.96, 0.97), clamp(foam * 0.45 + bubble * 0.4, 0.0, 1.0));
+	ALBEDO = vec3(0.0);
+	EMISSION = col;
+	ROUGHNESS = 0.06;
+	SPECULAR = 0.6;
+#ifdef REFRACT
+	ALPHA = 1.0;
+#else
+	ALPHA = clamp(0.5 + fres * 0.5 + foam * 0.45 + bubble * 0.4, 0.0, 1.0);
+#endif
+}
+"""
+
+var main: Node
+var jets := true
+var light_mode := 1
+
+var _water: MeshInstance3D
+var _water_mats: Array[ShaderMaterial] = []   # see-through, refracting
+var _led_mat: StandardMaterial3D
+var _light: OmniLight3D
+var _hum: AudioStreamPlayer3D
+var _jets_b: Button3D
+var _lights_b: Button3D
+var _applied := 0.0   # how far the local player's view is lowered right now
+var _t := 0.0
+
+
+func setup(anchor: Array) -> void:
+	position = anchor[0]
+	rotation.y = anchor[1]
+	_build()
+	_apply()
+
+
+## Where the swim-up bar's bartender stands (world), and her settings (see bartender.gd).
+func bar_anchor() -> Array:
+	return [global_transform * BAR_HOME, rotation.y]
+
+
+func bar_config() -> Dictionary:
+	var homes: Array = []
+	for i in 6:
+		homes.append(Vector3(0.7 - i * 0.28, 0.945, -0.45))
+	return {"prefix": "bt2", "walk": Vector2(-0.6, 0.6), "serve": Vector2(0.66, 1.112),
+		"customers": Vector2(0.85, 2.6), "drink_homes": homes, "layers": Kit.VIS_OUTDOOR}
+
+
+# ---------------------------------------------------------------- shape
+
+## Points on a circle of radius r about (0, ZC), from angle a0 to a1 (0 = toward +z, the
+## front; positive toward +x).
+static func _arc(r: float, a0: float, a1: float) -> PackedVector2Array:
+	var n := maxi(2, ceili(absf(a1 - a0) / 0.08))
+	var out := PackedVector2Array()
+	for i in n + 1:
+		var a := lerpf(a0, a1, float(i) / n)
+		out.append(Vector2(r * sin(a), ZC + r * cos(a)))
+	return out
+
+
+## The angle on radius r where the circle crosses x (front side) or z (back side).
+static func _at_x(r: float, x: float) -> float:
+	return asin(x / r)
+
+
+static func _at_z(r: float, z: float) -> float:
+	return acos((z - ZC) / r)
+
+
+## The same shape on the left (x mirrored).
+static func _mx(poly: PackedVector2Array) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	for i in range(poly.size() - 1, -1, -1):
+		out.append(Vector2(-poly[i].x, poly[i].y))
+	return out
+
+
+## The water's outline: the round sides of radius r, the straight back at zback, the stair
+## alcove (|x| < xs) out to zfront.
+static func _outline(r: float, xs: float, zback: float, zfront: float) -> PackedVector2Array:
+	var p := PackedVector2Array([Vector2(-xs, zfront), Vector2(xs, zfront)])
+	p.append_array(_arc(r, _at_x(r, xs), _at_z(r, zback)))
+	p.append_array(_arc(r, -_at_z(r, zback), -_at_x(r, xs)))
+	return p
+
+
+# ---------------------------------------------------------------- building
+
+## A box from corner a to corner b (local).
+func _slab(a: Vector3, b: Vector3, m: Material, layer := 0) -> Node3D:
+	var lo := Vector3(minf(a.x, b.x), minf(a.y, b.y), minf(a.z, b.z))
+	var hi := Vector3(maxf(a.x, b.x), maxf(a.y, b.y), maxf(a.z, b.z))
+	return Kit.add_box(self, hi - lo, (lo + hi) / 2.0, m, layer)
+
+
+func _rslab(a: Vector3, b: Vector3, m: Material, radius := 0.02, layer := 0) -> Node3D:
+	var lo := Vector3(minf(a.x, b.x), minf(a.y, b.y), minf(a.z, b.z))
+	var hi := Vector3(maxf(a.x, b.x), maxf(a.y, b.y), maxf(a.z, b.z))
+	return Kit.add_rbox(self, hi - lo, (lo + hi) / 2.0, m, radius, layer)
+
+
+## A prism from a right-hand outline, and its mirror on the left.
+func _pair(right: PackedVector2Array, y0: float, y1: float, m: Material, layer := 0) -> Array:
+	return [Kit.add_prism(self, right, y0, y1, m, layer), Kit.add_prism(self, _mx(right), y0, y1, m, layer)]
+
+
+func _build() -> void:
+	var prev := Kit.vis_layers
+	Kit.vis_layers = Kit.VIS_OUTDOOR
+	var cedar := Kit.tmat(Color("9c5f37"), "planks", 1.2, 0.7)
+	var lip_m := Kit.tmat(Color("8a5030"), "grain", 2.0, 0.55)
+	var skirt := Kit.mat(Color("5e3a22"), 0.8)
+	var acrylic := Kit.mat(Color(0.82, 0.91, 0.94), 0.3)
+	var tile := Kit.tmat(Color(0.12, 0.35, 0.6), "tiles", 6.0, 0.3)
+	var steel := Kit.mat(Color(0.85, 0.86, 0.88), 0.2, 0.95)
+	var xs := STAIR_HALF
+	var xso := STAIR_HALF + WALL   # outside of the stair alcove's side walls
+	var zb := Z_BACK - WALL
+	var zf := Z_FRONT + WALL
+	var bottom := FLOOR_Y - 0.1
+	var xbo := sqrt(RO * RO - pow(Z_BACK - ZC, 2.0))   # where the walls' outside meets the back
+	var xbf := sqrt(RF * RF - pow(Z_BACK - ZC, 2.0))   # ... and the facing's
+	var hole_x := RF + 0.05
+
+	# Deck: boards round the tub and the bar's service pit, curving in to meet the tub's rounded
+	# sides, with a skirt round the outside.
+	var pieces: Array = [DECK]
+	for hole: Rect2 in [Rect2(-hole_x, COUNTER_Z.x, hole_x * 2.0, zf - COUNTER_Z.x), Rect2(PIT.position.x - WALL, PIT.position.y - WALL, PIT.size.x + WALL * 2.0, PIT.size.y + WALL)]:
+		pieces = Kit.cut_rects(pieces, hole)
+	for r: Rect2 in pieces:
+		_slab(Vector3(r.position.x, GROUND - 0.05, r.position.y), Vector3(r.end.x, DECK_Y, r.end.y), cedar, Kit.LAYER_FURNITURE)
+	var fill := PackedVector2Array([Vector2(hole_x, COUNTER_Z.x), Vector2(hole_x, zf), Vector2(xso + 0.04, zf)])
+	fill.append_array(_arc(RF, _at_x(RF, xso + 0.04), _at_z(RF, Z_BACK)))
+	fill.append(Vector2(xbf, COUNTER_Z.x))
+	_pair(fill, GROUND - 0.05, DECK_Y, cedar, Kit.LAYER_FURNITURE)
+	var d0 := DECK.position
+	var d1 := DECK.end
+	for e: Array in [[Vector3(d0.x - 0.02, 0, d0.y - 0.02), Vector3(d1.x + 0.02, 0, d0.y + 0.02)], [Vector3(d0.x - 0.02, 0, d1.y - 0.02), Vector3(d1.x + 0.02, 0, d1.y + 0.02)],
+			[Vector3(d0.x - 0.02, 0, d0.y), Vector3(d0.x + 0.02, 0, d1.y)], [Vector3(d1.x - 0.02, 0, d0.y), Vector3(d1.x + 0.02, 0, d1.y)]]:
+		_slab((e[0] as Vector3) + Vector3(0, GROUND - 0.04, 0), (e[1] as Vector3) + Vector3(0, DECK_Y - 0.01, 0), skirt)
+
+	# The tub: acrylic floor, round side walls, the stair alcove's walls, the back wall.
+	_slab(Vector3(-RO, bottom, zb), Vector3(RO, FLOOR_Y, zf), acrylic)
+	var wall := _arc(R, _at_x(R, xs), _at_z(R, Z_BACK))
+	wall.append_array(_arc(RO, _at_z(RO, Z_BACK), _at_x(RO, xso)))
+	wall.append(Vector2(xs, ZC + sqrt(RO * RO - xso * xso)))
+	_pair(wall, bottom, RIM_Y, acrylic)
+	var z_alcove := ZC + sqrt(R * R - xs * xs)   # where the stair alcove opens into the round part
+	for s: float in [-1.0, 1.0]:
+		_slab(Vector3(s * xs, bottom, z_alcove), Vector3(s * xso, RIM_Y, zf), acrylic)
+	# The front wall holds the water in: step up onto it from the deck, then down the treads.
+	_slab(Vector3(-xs, bottom, Z_FRONT), Vector3(xs, RIM_Y, zf), acrylic)
+	_rslab(Vector3(-STEP_HALF, GROUND - 0.05, zf + 0.04), Vector3(STEP_HALF, STEP_TOP, STEP_Z), cedar, 0.02, Kit.LAYER_FURNITURE)
+	_slab(Vector3(-xbo, bottom, zb), Vector3(xbo, COUNTER_TOP - 0.06, Z_BACK), acrylic)
+	# Benches curving round the sides, so people sitting on them face each other.
+	var bench := _arc(BENCH_R, BENCH_A.x, BENCH_A.y)
+	bench.append_array(_arc(R + 0.02, BENCH_A.y, BENCH_A.x))
+	_pair(bench, FLOOR_Y - 0.02, BENCH_Y, acrylic)
+	# Stairs.
+	for st: Array in STAIRS:
+		var e: float = st[0]
+		_rslab(Vector3(-xs, FLOOR_Y - 0.02, e), Vector3(xs, st[1], Z_FRONT), acrylic, 0.02)
+	# A dark tile band at the waterline.
+	var band := _arc(R - 0.004, _at_x(R - 0.004, xs - 0.004), _at_z(R - 0.004, Z_BACK + 0.004))
+	band.append_array(_arc(R + 0.01, _at_z(R + 0.01, Z_BACK + 0.004), _at_x(R + 0.01, xs - 0.004)))
+	_pair(band, WATER_Y - 0.07, WATER_Y + 0.05, tile)
+	for s: float in [-1.0, 1.0]:
+		_slab(Vector3(s * (xs - 0.004), WATER_Y - 0.07, z_alcove), Vector3(s * xs, WATER_Y + 0.05, Z_FRONT), tile)
+	var xbi := sqrt(R * R - pow(Z_BACK - ZC, 2.0))
+	_slab(Vector3(-xbi, WATER_Y - 0.07, Z_BACK), Vector3(xbi, WATER_Y + 0.05, Z_BACK + 0.004), tile)
+	_slab(Vector3(-xs, WATER_Y - 0.07, Z_FRONT - 0.004), Vector3(xs, WATER_Y + 0.05, Z_FRONT), tile)
+
+	# The lip: flat, solid cedar on top of the walls (things you put down stay put), and a cedar
+	# facing above the deck outside.
+	var lip := PackedVector2Array([Vector2(0, zf + 0.1), Vector2(0, Z_FRONT - 0.04), Vector2(xs, Z_FRONT - 0.04)])
+	lip.append_array(_arc(R - 0.04, _at_x(R - 0.04, xs), _at_z(R - 0.04, Z_BACK)))
+	lip.append_array(_arc(RL, _at_z(RL, Z_BACK), _at_x(RL, xso + 0.1)))
+	lip.append(Vector2(xso + 0.1, zf + 0.1))
+	_pair(lip, RIM_Y, LIP_TOP, lip_m, Kit.LAYER_FURNITURE)
+	var facing := PackedVector2Array([Vector2(0, zf), Vector2(0, zf + 0.04), Vector2(xso + 0.04, zf + 0.04)])
+	facing.append_array(_arc(RF, _at_x(RF, xso + 0.04), _at_z(RF, Z_BACK)))
+	facing.append_array(PackedVector2Array([Vector2(xbf, zb), Vector2(xbo, zb)]))
+	facing.append_array(_arc(RO, _at_z(RO, Z_BACK), _at_x(RO, xso)))
+	facing.append(Vector2(xso, zf))
+	_pair(facing, DECK_Y, RIM_Y, cedar)
+
+	# Handrails down the stairs: one smooth bent tube each side, from a post on the deck past the
+	# step, over the sill, down along the treads (0.9 m above their front edges) to the floor.
+	for s: float in [-1.0, 1.0]:
+		var x := s * (xs - 0.08)
+		var post_z := STEP_Z + 0.12
+		var slope: float = (STAIRS[0][1] - STAIRS[-1][1]) / (STAIRS[0][0] - STAIRS[-1][0])
+		var over := func(z: float) -> float: return STAIRS[0][1] + 0.9 + (z - STAIRS[0][0]) * slope
+		var foot_z: float = STAIRS[-1][0] - 0.1
+		var path := PackedVector3Array([Vector3(x, DECK_Y, post_z), Vector3(x, 1.3, post_z), Vector3(x, 1.3, Z_FRONT - 0.1),
+			Vector3(x, over.call(foot_z), foot_z), Vector3(x, FLOOR_Y, foot_z)])
+		var rm := MeshInstance3D.new()
+		rm.mesh = Kit.smooth_tube_mesh(path, 0.022, 0.16, 12)
+		rm.material_override = steel
+		rm.layers = Kit.vis_layers
+		add_child(rm)
+		for base: Vector3 in [Vector3(x, DECK_Y + 0.006, post_z), Vector3(x, FLOOR_Y + 0.006, foot_z)]:
+			Kit.add_cylinder(self, 0.045, 0.012, base, steel, 0, -1.0, 16)
+	# A few things on the deck.
+	var towels := [Color("f4f1ea"), Color("3e8fb0"), Color("f2c14e")]
+	for i in towels.size():
+		Kit.add_rbox(self, Vector3(0.42, 0.07, 0.3), Vector3(-1.55, DECK_Y + 0.035 + i * 0.07, 2.5), Kit.tmat(towels[i], "fabric", 6.0, 1.0), 0.03, 0,
+			Vector3(0, 0.15 * (i - 1), 0))
+	var glass := Kit.mat(Color(0.85, 0.95, 1.0), 0.05, 0.3)
+	for a: float in [1.3, -2.0]:
+		var gp := Vector3(1.45 * sin(a), LIP_TOP + 0.07, ZC + 1.45 * cos(a))
+		Kit.add_cylinder(self, 0.035, 0.14, gp, glass, 0, 0.042, 12)
+		Kit.add_cylinder(self, 0.033, 0.09, gp + Vector3(0, -0.02, 0), Kit.mat(Color(0.95, 0.45, 0.2), 0.3), 0, 0.038, 12)
+
+	# Jets in the round walls above the benches, LED strips along the bench fronts, a light below.
+	var jets_tf: Array[Transform3D] = []
+	for s: float in [-1.0, 1.0]:
+		for a: float in [1.1, 1.55, 2.0]:
+			var out := Vector3(s * sin(a), 0, cos(a))
+			var b := Basis(Vector3.UP, atan2(out.x, out.z)) * Basis(Vector3.RIGHT, PI / 2)
+			jets_tf.append(Transform3D(b, out * (R - 0.005) + Vector3(0, BENCH_Y + 0.22, ZC)))
+	Kit.add_multimesh(self, Kit.cylinder_mesh(0.035, 0.02, 0.028, 12), jets_tf, Kit.mat(Color(0.85, 0.87, 0.9), 0.15, 0.95))
+	_led_mat = StandardMaterial3D.new()
+	_led_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var strip := _arc(BENCH_R - 0.006, BENCH_A.x + 0.04, BENCH_A.y - 0.04)
+	strip.append_array(_arc(BENCH_R + 0.01, BENCH_A.y - 0.04, BENCH_A.x + 0.04))
+	var led_y := (FLOOR_Y + BENCH_Y) / 2.0 + 0.08
+	var leds: Array = _pair(strip, led_y - 0.0125, led_y + 0.0125, _led_mat)
+	for led: MeshInstance3D in leds:
+		led.layers = Kit.VIS_ALL
+	_light = Kit.omni(self, Vector3(0, FLOOR_Y + 0.35, ZC), Color(0.2, 0.85, 1.0), 1.4, 3.2)
+
+	# Water, shaped like the tub (reaching just into the walls).
+	var water := MeshInstance3D.new()
+	water.mesh = Kit.flat_mesh(_outline(R + 0.01, xs + 0.01, Z_BACK - 0.01, Z_FRONT), WATER_Y)
+	for refract: bool in [false, true]:
+		var sh := Shader.new()
+		sh.code = WATER_SHADER.replace("shader_type spatial;", "shader_type spatial;\n#define REFRACT") if refract else WATER_SHADER
+		var wm := ShaderMaterial.new()
+		wm.shader = sh
+		_water_mats.append(wm)
+	water.material_override = _water_mats[0]
+	water.layers = Kit.VIS_ALL
+	add_child(water)
+	_water = water
+	# Balls and props settle just under the surface instead of sinking. (Players aren't stopped
+	# by it: their body only collides with structure.)
+	Kit.add_prism(self, _outline(R, xs, Z_BACK, Z_FRONT), WATER_Y - 0.3, WATER_Y - 0.08, null, Kit.LAYER_FURNITURE).visible = false
+	# Steam drifting off the water.
+	var steam := CPUParticles3D.new()
+	steam.amount = 10
+	steam.lifetime = 4.5
+	steam.preprocess = 4.5
+	steam.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	steam.emission_box_extents = Vector3(R - 0.4, 0.02, R - 0.4)
+	steam.direction = Vector3.UP
+	steam.spread = 12.0
+	steam.initial_velocity_min = 0.1
+	steam.initial_velocity_max = 0.22
+	steam.gravity = Vector3(0.03, 0.015, 0.02)
+	steam.scale_amount_min = 0.6
+	steam.scale_amount_max = 1.0
+	var grow := Curve.new()
+	grow.add_point(Vector2(0.0, 0.5))
+	grow.add_point(Vector2(1.0, 1.0))
+	steam.scale_amount_curve = grow
+	var fade := Gradient.new()
+	fade.set_color(0, Color(1, 1, 1, 0))
+	fade.set_color(1, Color(1, 1, 1, 0))
+	fade.add_point(0.25, Color(1, 1, 1, 0.16))
+	steam.color_ramp = fade
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.55, 0.55)
+	steam.mesh = quad
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	sm.vertex_color_use_as_albedo = true
+	sm.albedo_texture = Kit.soft_texture()
+	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	steam.material_override = sm
+	steam.position = Vector3(0, WATER_Y + 0.05, ZC)
+	steam.layers = Kit.VIS_ALL
+	add_child(steam)
+
+	_build_bar(cedar, lip_m, steel, xbo, xbf)
+
+	# Control panel on a post at the front corner of the deck.
+	var post := Vector3(1.6, 0, 2.5)
+	Kit.add_rbox(self, Vector3(0.09, 1.05, 0.09), post + Vector3(0, DECK_Y + 0.52, 0), cedar, 0.015)
+	Kit.add_rbox(self, Vector3(0.46, 0.36, 0.04), post + Vector3(0, DECK_Y + 1.12, 0), skirt, 0.015)
+	var panel := Node3D.new()
+	panel.position = post + Vector3(0, DECK_Y + 1.12, 0.025)
+	add_child(panel)
+	Kit.add_label(panel, "HOT TUB", 0.06, Vector3(0, 0.12, 0.002), 0.0, Color(1.0, 0.9, 0.7))
+	Kit.add_label(panel, "walk on in", 0.03, Vector3(0, 0.06, 0.002), 0.0, Color(0.95, 0.9, 0.8))
+	_jets_b = Button3D.new("JETS", Vector2(0.19, 0.09), Color(0.2, 0.36, 0.55), _on_jets)
+	_jets_b.position = Vector3(-0.105, -0.06, 0)
+	panel.add_child(_jets_b)
+	_lights_b = Button3D.new("LIGHTS", Vector2(0.19, 0.09), Color(0.42, 0.26, 0.55), _on_lights)
+	_lights_b.position = Vector3(0.105, -0.06, 0)
+	panel.add_child(_lights_b)
+	# The bubbling sound while the jets run.
+	_hum = AudioStreamPlayer3D.new()
+	_hum.stream = _bubbling()
+	_hum.volume_db = -6.0
+	_hum.unit_size = 2.5
+	_hum.max_distance = 14.0
+	_hum.position = Vector3(0, WATER_Y, ZC)
+	add_child(_hum)
+	Kit.vis_layers = prev
+	# One mesh per material: the Quest is limited by draw calls.
+	var skip: Array = [water, panel]
+	skip.append_array(leds)
+	Kit.merge_static(self, skip, func(_p: Vector3) -> String: return "tub")
+
+
+## The swim-up bar: a stone-topped counter across the straight back of the tub, three stools
+## under the water in front of it, and behind it a sunken service pit (the bartender's floor
+## is level with the tub's, so the counter is bar height for her and chest height for you), a
+## back bar where the drinks wait, a shelf of bottles and a sign.
+func _build_bar(cedar: Material, lip_m: Material, steel: Material, xbo: float, xbf: float) -> void:
+	var stone := Kit.tmat(Color("3b3633"), "plaster", 3.0, 0.3)
+	var zb := Z_BACK - WALL
+	# Counter (it's the lip on this side), and the cabinet under it on the pit side.
+	_rslab(Vector3(-xbf - 0.1, COUNTER_TOP - 0.06, COUNTER_Z.x), Vector3(xbf + 0.1, COUNTER_TOP, COUNTER_Z.y), stone, 0.02, Kit.LAYER_FURNITURE)
+	_slab(Vector3(-xbf, FLOOR_Y - 0.1, COUNTER_Z.x), Vector3(xbf, COUNTER_TOP - 0.06, zb), cedar)
+	# Stools under the water.
+	var seat := Kit.mat(Color("2fa6a0"), 0.4)
+	var stool_z := Z_BACK + 0.42
+	for x: float in [-0.45, 0.0, 0.45]:
+		Kit.add_cylinder(self, 0.035, 0.55, Vector3(x, FLOOR_Y + 0.275, stool_z), steel, 0, -1.0, 10)
+		Kit.add_cylinder(self, 0.17, 0.06, Vector3(x, FLOOR_Y + 0.55, stool_z), seat, 0, -1.0, 20)
+		Kit.add_cylinder(self, 0.14, 0.02, Vector3(x, FLOOR_Y + 0.01, stool_z), steel, 0, -1.0, 16)
+	# The pit: floor and walls in cedar.
+	var p0 := PIT.position
+	var p1 := PIT.end
+	_slab(Vector3(p0.x - WALL, FLOOR_Y - 0.1, p0.y - WALL), Vector3(p1.x + WALL, FLOOR_Y, COUNTER_Z.x), cedar)
+	_slab(Vector3(p0.x - WALL, FLOOR_Y, p0.y - WALL), Vector3(p1.x + WALL, DECK_Y, p0.y), cedar)
+	for s: float in [-1.0, 1.0]:
+		_slab(Vector3(s * p1.x, FLOOR_Y, p0.y), Vector3(s * (p1.x + WALL), DECK_Y, COUNTER_Z.x), cedar)
+	# Back bar along the pit's back wall: the drinks wait on top (bartender.gd drink_homes).
+	_rslab(Vector3(-0.9, FLOOR_Y, p0.y), Vector3(0.9, FLOOR_Y + 0.94, p0.y + 0.23), lip_m, 0.015, Kit.LAYER_FURNITURE)
+	# A shelf of bottles on the deck behind the pit, a sign above, and a warm light over the bar.
+	var shelf_z := p0.y - WALL - 0.13
+	_rslab(Vector3(-1.0, DECK_Y, shelf_z - 0.12), Vector3(1.0, DECK_Y + 0.55, shelf_z + 0.12), cedar, 0.015)
+	var bottles: Array[Transform3D] = []
+	var bottle_c: Array = []
+	var palette := [Color(0.25, 0.5, 0.2), Color(0.55, 0.3, 0.1), Color(0.85, 0.85, 0.9), Color(0.6, 0.15, 0.2), Color(0.2, 0.3, 0.6)]
+	for i in 9:
+		bottles.append(Transform3D(Basis.IDENTITY, Vector3(-0.8 + i * 0.2, DECK_Y + 0.55 + 0.14, shelf_z)))
+		bottle_c.append(palette[i % palette.size()])
+	Kit.add_multimesh(self, Kit.cylinder_mesh(0.04, 0.28, 0.015, 10), bottles, Kit.mm_mat(0.15), bottle_c)
+	for s: float in [-1.0, 1.0]:
+		Kit.add_rbox(self, Vector3(0.08, 1.9, 0.08), Vector3(s * 1.05, DECK_Y + 0.95, shelf_z), cedar, 0.015)
+	Kit.add_rbox(self, Vector3(2.2, 0.34, 0.06), Vector3(0, DECK_Y + 1.85, shelf_z), Kit.mat(Color("5e3a22"), 0.7), 0.02)
+	Kit.add_label(self, "SWIM-UP BAR", 0.16, Vector3(0, DECK_Y + 1.85, shelf_z + 0.035), 0.0, Color(1.0, 0.85, 0.55))
+	Kit.omni(self, Vector3(0, DECK_Y + 1.6, BAR_HOME.z + 0.25), Color(1.0, 0.78, 0.5), 0.7, 3.5)
+	# Nobody walks into the pit: not across the counter from the tub, not in from the deck.
+	for b: Array in [[Vector3(-xbf, -1.0, COUNTER_Z.x), Vector3(xbf, 2.5, Z_BACK)], [Vector3(p0.x - WALL, -1.0, p0.y - WALL - 0.1), Vector3(p1.x + WALL, 2.5, p0.y)],
+			[Vector3(p0.x - WALL - 0.05, -1.0, p0.y), Vector3(p0.x + 0.05, 2.5, COUNTER_Z.x)], [Vector3(p1.x - 0.05, -1.0, p0.y), Vector3(p1.x + WALL + 0.05, 2.5, COUNTER_Z.x)]]:
+		_slab(b[0], b[1], null, Kit.LAYER_BLOCKER).visible = false
+
+
+## Three seconds of looping bubbling: rumbling brown noise plus random little "blups".
+static func _bubbling() -> AudioStreamWAV:
+	var rate := 22050
+	var n := rate * 3
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var brown := 0.0
+	var lp := 0.0
+	for i in n:
+		brown = clampf(brown + rng.randf_range(-0.025, 0.025), -1.0, 1.0) * 0.997
+		lp += (rng.randf_range(-1.0, 1.0) - lp) * 0.1
+		buf[i] = brown * 0.55 + lp * 0.3
+	for b in 45:
+		var start := rng.randi_range(0, n - 2500)
+		var f := rng.randf_range(250.0, 850.0)
+		var length := rng.randi_range(500, 2200)
+		for k in length:
+			var tt := float(k) / rate
+			buf[start + k] += sin(TAU * f * tt * (1.0 + 3.0 * tt)) * sin(PI * k / length) * 0.22
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var edge := 400
+	for i in n:
+		var env := minf(1.0, minf(float(i) / edge, float(n - 1 - i) / edge))
+		data.encode_s16(i * 2, int(clampf(buf[i] * env, -1.0, 1.0) * 20000.0))
+	var w := AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.data = data
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_end = n
+	return w
+
+
+# ---------------------------------------------------------------- walking in
+
+## How far your floor is moved at world point p (your head): 0 on the deck and lawn; up onto the
+## step and the sill at the front, then down the treads one by one; the tub's floor once you're
+## in. Stepping over the side drops you straight in. (The benches and stools are for sitting
+## on, not standing: in a real chair you'd be on the tub floor with the water at your chest.)
+func floor_drop(p: Vector3) -> float:
+	var l := to_local(p)
+	var ax := absf(l.x)
+	var round_part := minf(R - Vector2(l.x, l.z - ZC).length(), l.z - Z_BACK)
+	var alcove := minf(minf(STAIR_HALF - ax, Z_FRONT - l.z), l.z - ZC)
+	var h := lerpf(GROUND, FLOOR_Y, smoothstep(-0.1, 0.1, maxf(round_part, alcove)))
+	if l.z > ZC and ax < STEP_HALF + 0.1:
+		# The way in, from the tub's floor up the treads, over the sill, down the step.
+		var s := FLOOR_Y
+		for i in range(STAIRS.size() - 1, -1, -1):
+			var e: float = STAIRS[i][0]
+			s = lerpf(s, STAIRS[i][1], smoothstep(e - 0.06, e + 0.06, l.z))
+		s = lerpf(s, LIP_TOP, smoothstep(Z_FRONT - 0.08, Z_FRONT, l.z))
+		s = lerpf(s, STEP_TOP, smoothstep(Z_FRONT + WALL + 0.06, Z_FRONT + WALL + 0.14, l.z))
+		s = lerpf(s, GROUND, smoothstep(STEP_Z - 0.06, STEP_Z + 0.06, l.z))
+		# The treads are as wide as the alcove; the sill and step a little wider.
+		var half := lerpf(STAIR_HALF, STEP_HALF, smoothstep(Z_FRONT - 0.1, Z_FRONT, l.z))
+		h = lerpf(h, s, 1.0 - smoothstep(half - 0.05, half + 0.08, ax))
+	return h - GROUND
+
+
+func _physics_process(_delta: float) -> void:
+	if main == null or main.camera == null:
+		return
+	var drop := floor_drop(main.camera.global_position)
+	if absf(drop - _applied) > 0.0005:
+		main.origin.position.y += drop - _applied
+		_applied = drop
+
+
+## A spot on a bench for a character to sit (i of SEATS: even on the left, odd on the right,
+## back to front): origin on the seat's front edge, -z facing the middle of the tub.
+func seat_transform(i: int) -> Transform3D:
+	var s := -1.0 if i % 2 == 0 else 1.0
+	var a := lerpf(BENCH_A.y, BENCH_A.x, (float(i / 2) + 0.5) / (SEATS / 2.0))
+	var out := Vector3(s * sin(a), 0, cos(a))
+	var pos := out * (BENCH_R + 0.12) + Vector3(0, BENCH_Y, ZC)
+	return global_transform * Transform3D(Basis.looking_at(-out), pos)
+
+
+# ---------------------------------------------------------------- buttons and effects
+
+func _on_jets() -> void:
+	jets = not jets
+	_apply()
+	main.send(_set_msg())
+
+
+func _on_lights() -> void:
+	light_mode = (light_mode + 1) % LIGHTS.size()
+	_apply()
+	main.send(_set_msg())
+
+
+func _set_msg() -> Dictionary:
+	return {"t": "ht_set", "j": jets, "l": light_mode}
+
+
+func _apply() -> void:
+	_water_param("jets", 1.0 if jets else 0.0)
+	_water_param("centre", global_transform * Vector3(0, 0, ZC))
+	_water_param("glow_on", 0.0 if light_mode == 0 else 1.0)
+	_light.visible = light_mode != 0
+	if light_mode != 3:
+		_set_glow(LIGHTS[light_mode][1])
+	if is_inside_tree():
+		if jets and not _hum.playing:
+			_hum.play()
+		elif not jets:
+			_hum.stop()
+	_refresh_buttons()
+
+
+func _water_param(n: String, v: Variant) -> void:
+	for wm in _water_mats:
+		wm.set_shader_parameter(n, v)
+
+
+func _set_glow(c: Color) -> void:
+	_water_param("glow", c)
+	_light.light_color = c
+	_led_mat.albedo_color = c if light_mode != 0 else Color(0.25, 0.27, 0.3)
+
+
+func _refresh_buttons() -> void:
+	if _jets_b == null:
+		return
+	_jets_b.set_text("JETS %s" % ("ON" if jets else "OFF"))
+	_jets_b.active = jets
+	_lights_b.set_text(LIGHTS[light_mode][0])
+	_lights_b.active = light_mode != 0
+
+
+func _ready() -> void:
+	if jets and _hum and not _hum.playing:
+		_hum.play()
+
+
+func _process(delta: float) -> void:
+	_t += delta
+	if light_mode == 3:
+		_set_glow(Color.from_hsv(fmod(_t * 0.07, 1.0), 0.75, 1.0))
+	# Refracting water only while this headset's head is over the tub (see WATER_SHADER).
+	if main and main.camera:
+		var wm := _water_mats[1] if head_over_water(main.camera.global_position) else _water_mats[0]
+		if _water.material_override != wm:
+			_water.material_override = wm
+
+
+## Whether a point (a head) is over the water, inside the tub's walls.
+func head_over_water(p: Vector3) -> bool:
+	var l := to_local(p)
+	if absf(l.x) < STAIR_HALF and l.z > ZC and l.z < Z_FRONT:
+		return true
+	return Vector2(l.x, l.z - ZC).length() < R and l.z > Z_BACK
+
+
+# ---------------------------------------------------------------- network
+
+func handle(msg: Dictionary, _from: int) -> void:
+	match str(msg.get("t", "")):
+		"ht_set", "ht_full":
+			jets = bool(msg.get("j", jets))
+			light_mode = clampi(int(msg.get("l", light_mode)), 0, LIGHTS.size() - 1)
+			_apply()
+
+
+func full_state() -> Dictionary:
+	return {"t": "ht_full", "j": jets, "l": light_mode}
+
+
+func on_identity_changed(_old_id: int, _new_id: int) -> void:
+	pass
+
+
+func on_peer_left(_slot: int) -> void:
+	pass

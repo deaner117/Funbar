@@ -53,6 +53,16 @@ func _wait(sec: float) -> void:
 	await create_timer(sec).timeout
 
 
+## [visuals under root, how many of them are drawn (layers not 0)].
+func _drawn(root: Node) -> Vector2i:
+	var n := Vector2i.ZERO
+	for v in root.find_children("*", "GeometryInstance3D", true, false):
+		n.x += 1
+		if (v as GeometryInstance3D).layers != 0:
+			n.y += 1
+	return n
+
+
 func check(ok: bool, what: String) -> void:
 	if ok:
 		passed += 1
@@ -164,10 +174,83 @@ func _run() -> void:
 	a.modules["jb"]._on_play()
 	await _wait(0.5)
 	check(b.modules["jb"].playing, "jukebox: Bob's starts too")
-	var t0 := Time.get_ticks_msec()
-	while not a.modules["jb"]._streams.has(0) and Time.get_ticks_msec() - t0 < 30000:
-		await _wait(0.2)
-	check(a.modules["jb"]._streams.has(0), "jukebox: song rendered in %.1f s" % ((Time.get_ticks_msec() - t0) / 1000.0))
+	check(a.modules["jb"]._streams.get(0) is AudioStreamMP3, "jukebox: bundled song loaded")
+	a.modules["jb"]._on_song(3)
+	await _wait(0.5)
+	check(b.modules["jb"].song == 3 and b.modules["jb"].playing, "jukebox: picking a song plays it for Bob too")
+
+	# Gym: scoreboard and gravity are shared.
+	a.modules["gy"]._on_points(0, 3)
+	a.modules["gy"]._on_planet(2)
+	await _wait(0.5)
+	check(b.modules["gy"].home == 3, "gym: Bob's scoreboard shows HOME 3")
+	check(b.modules["gy"].planet == 2 and is_equal_approx(b.modules["bb"].balls[0].gravity_scale, 1.62 / 9.81), "gym: Moon gravity on Bob's balls")
+
+	# Chairs: a moved chair moves for Bob.
+	var ch: Node = a.modules["fu"].chairs[0]
+	ch.position = Vector3(-12.0, 0, -2.5)
+	a.modules["fu"]._send(ch, false)
+	await _wait(0.8)
+	check(b.modules["fu"].chairs[0].position.distance_to(Vector3(-12.0, 0, -2.5)) < 0.05, "chairs: Bob sees the chair moved")
+
+	# Arcade: scores and games are shared.
+	var ask: Node = a.modules["sk"]
+	ask._on_start(1)
+	await _wait(0.4)
+	ask._landed(1, ask.lanes[1]["balls"][0], 50)
+	await _wait(0.5)
+	check(b.modules["sk"].lanes[1]["score"] == 50 and b.modules["sk"].lanes[1]["rolls"] == 1, "skee-ball: Bob sees 50 on lane 2")
+	a.modules["hs"]._on_start()
+	await _wait(0.3)
+	a.modules["hs"]._basket()
+	await _wait(0.5)
+	check(b.modules["hs"].score == 2 and b.modules["hs"].running, "hoops: Bob sees the basket")
+	var asg: Node = a.modules["sg"]
+	asg._on_start()
+	var ti := -1
+	for i in asg.targets.size():
+		if asg.targets[i]["node"].visible and asg.targets[i]["rail"] == 1:
+			ti = i
+			break
+	var tpos: Vector3 = asg.targets[ti]["node"].global_position + Vector3(0, 0.05, 0)
+	var blaster: Node3D = asg.blasters[0]
+	blaster.freeze = true
+	blaster.global_transform = Transform3D(Basis.looking_at(Vector3(0, 0, -1)), tpos + Vector3(0, -0.05, 2.45))
+	asg._fire(blaster, null)
+	await _wait(0.5)
+	check(asg.scores[0] == 25 and b.modules["sg"].scores[0] == 25, "gallery: a rabbit hit scores 25 for red on both")
+	check(b.modules["sg"].targets[ti]["down"] > 0.0, "gallery: the rabbit flips down for Bob")
+	var apb: Node = a.modules["pb"]
+	apb._on_start()
+	await _wait(0.6)
+	check(b.modules["pb"].player_slot == a.me() and a.controls_captured == apb, "pinball: Bob sees Alice playing; her walking pauses")
+	check(b.modules["pb"]._remote_ball.distance_to(apb._ball) < 0.01, "pinball: ball position streams to Bob")
+	apb._on_quit()
+	await _wait(0.4)
+	check(b.modules["pb"].player_slot == -1 and a.controls_captured == null, "pinball: quitting frees the machine and walking")
+	var amz: Node = a.modules["mz"]
+	amz._on_start()
+	await _wait(2.5)
+	check(b.modules["mz"].player_slot == a.me() and b.modules["mz"].me_pos.distance_to(amz.me_pos) < 0.6, "maze: Bob's screen follows Alice's game")
+	check(b.modules["mz"].seeds.size() == amz.seeds.size(), "maze: eaten seeds match (%d / %d)" % [b.modules["mz"].seeds.size(), amz.seeds.size()])
+	amz._on_quit()
+	var arc: Node = a.modules["rc"]
+	arc._on_start()
+	await _wait(0.5)
+	check(b.modules["rc"].running and b.modules["rc"].player_name == arc.player_name, "racer: Bob sees Alice driving")
+	arc._on_quit()
+	await _wait(0.4)
+	check(not b.modules["rc"].running and a.controls_captured == null, "racer: quit frees the cabinet")
+
+	# Bartender: Alice walks up to the bar and gets served; Bob sees the drink on the counter.
+	a.place_at(Vector3(-11.0, 0, -16.4), PI / 2)
+	await _wait(6.0)
+	var served := false
+	for d: Node3D in b.modules["bt"].drinks:
+		if d.visible and d.global_position.distance_to(Vector3(-12.2, 1.11, -16.4)) < 0.3:
+			served = true
+	check(served, "bartender: Alice got a drink, and Bob sees it on the bar")
+	a.place_at(Vector3(0, 0, 4.0), 0.0)
 
 	# Props: index lookups by kind.
 	var apr: Node = a.modules["pr"]
@@ -250,6 +333,75 @@ func _run() -> void:
 	await _wait(1.5)
 	check(apr.props[gi].scored, "props: bag through the hole scored")
 	check(bpr.props[gi].global_position.distance_to(apr.props[gi].global_position) < 0.2, "props: Bob sees the bag where it landed")
+
+	# Hot tub: jets and lights are shared, and so are the seats.
+	var aht: Node = a.modules["ht"]
+	var bht: Node = b.modules["ht"]
+	aht._on_lights()
+	aht._on_jets()
+	await _wait(0.4)
+	check(bht.light_mode == 2 and not bht.jets, "hot tub: Bob sees Alice switch the lights to violet and the jets off")
+	# Alice walks into the tub: her floor drops to the tub's, so the water (0.92 m deep) is at
+	# her waist standing. Bob sees her low in the water.
+	var tub_mid: Vector3 = aht.global_position
+	var water_y: float = aht.global_position.y + aht.WATER_Y
+	a.place_at(Vector3(tub_mid.x, 0, tub_mid.z), 0.0)
+	await _wait(0.8)
+	var a_eye := a.camera.global_position.y
+	check(absf(a.origin.position.y - (aht.FLOOR_Y - aht.GROUND)) < 0.01 and absf(a_eye - 1.6 - (aht.FLOOR_Y - aht.GROUND)) < 0.01,
+		"hot tub: walking in drops Alice to the tub floor (eyes %.2f m above the water)" % (a_eye - water_y))
+	var a_av: Node = b.avatars.get(a.my_slot)
+	check(a_av != null and absf(a_av.head_position().y - a_eye) < 0.05, "hot tub: Bob sees Alice's head low in the water")
+	# The costly refracting water is only drawn for someone in the tub.
+	check(aht._water.material_override == aht._water_mats[1] and b.modules["ht"]._water.material_override == b.modules["ht"]._water_mats[0],
+		"hot tub: Alice (in it) sees refracting water, Bob (outside) the cheaper see-through kind")
+	# Swim-up bar: Alice wades up to the counter and the second bartender serves her there.
+	var at_bar: Vector3 = aht.global_transform * Vector3(0.2, 0, -0.6)
+	a.place_at(Vector3(at_bar.x, 0, at_bar.z), aht.rotation.y)
+	await _wait(6.0)
+	var bt2: Node = b.modules["bt2"]
+	var bar_spot: Vector3 = bt2._frame * Vector3(0.2, 1.112, 0.66)
+	var swim_served := false
+	for d: Node3D in bt2.drinks:
+		if d.visible and d.global_position.distance_to(bar_spot) < 0.35:
+			swim_served = true
+	check(swim_served, "swim-up bar: Alice got a drink at the tub's counter, and Bob sees it")
+	var step: Vector3 = aht.global_transform * Vector3(0, 0, (aht.Z_FRONT + aht.WALL + aht.STEP_Z) / 2.0 + 0.05)
+	a.place_at(Vector3(step.x, 0, step.z), 0.0)
+	await _wait(0.3)
+	check(absf(a.origin.position.y - (aht.STEP_TOP - aht.GROUND)) < 0.01, "hot tub: the step up to the sill lifts Alice")
+	var deck: Vector3 = aht.global_transform * Vector3(0, 0, aht.STEP_Z + 0.4)
+	a.place_at(Vector3(deck.x, 0, deck.z), 0.0)
+	await _wait(0.3)
+	check(absf(a.origin.position.y) < 0.001, "hot tub: walking out puts Alice back at ground level")
+
+	# My room (passthrough) hides the mansion's structure; every node in it must still exist.
+	a.set_passthrough(true)
+	var all_ok := true
+	for n in a.mansion.structure:
+		if not is_instance_valid(n) or n.visible:
+			all_ok = false
+	a.set_passthrough(false)
+	for n in a.mansion.structure:
+		if not is_instance_valid(n) or not n.visible:
+			all_ok = false
+	check(all_ok and a.mansion.structure.size() > 0, "my room: passthrough hides and restores the whole structure")
+
+	# Room culling: from the lawn the gym is out of sight (only the hall's back doorway is in
+	# view), so none of it is drawn; from inside the gym all of it is.
+	a.place_at(Vector3(3.6, 0, 27.0), 0.0)
+	await _wait(0.3)
+	var gym := _drawn(a.modules["gy"])
+	check(gym.x > 0 and gym.y == 0 and a.room_cull.hidden_count > 100, "room culling: from the lawn the gym isn't drawn (%d hidden)" % a.room_cull.hidden_count)
+	a.place_at(Vector3(14.0, 0, 0.5), PI / 2)
+	await _wait(0.3)
+	gym = _drawn(a.modules["gy"])
+	check(gym.x > 0 and gym.y == gym.x, "room culling: standing in the gym, all of it is drawn")
+	a.room_cull.enabled = false
+	check(a.room_cull.hidden_count == 0 and _drawn(a.mansion).y == _drawn(a.mansion).x, "room culling: turned off, everything is drawn")
+	a.room_cull.enabled = true
+	a.place_at(Vector3(0, 0, 2.0), 0.0)
+	await _wait(0.3)
 
 	# Bob leaves.
 	var bob_slot := b.my_slot

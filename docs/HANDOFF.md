@@ -33,8 +33,8 @@ as a separate app).
 | Game Room | north, z -19..-7 | air hockey, Connect Four, arcade cabinets, bar with stools/bottles |
 | Gym | east, x 7..21 | basketball hoop, ball rack, scoreboard, bleachers |
 | Lounge | west, x -21..-7 | recessed stone **fireplace with a real fire**, sofas, bookshelves full of books, card table, **jukebox** |
-| Patio | south, x -10..10, z 7..21 (outdoors, sunset) | sunken **pool** (water shader, ladder, floats), **fire pit** (stone ring, fire, marshmallow stand, woodpile), **gas BBQ** with meat, **drinks cooler**, umbrella tables, loungers, **string lights on wires**, two **outdoor speakers** |
-| Lawn | south of the patio, through a gap in the railing | **cornhole** (2 boards, red/blue bags), hedges, flowers, trees |
+| Patio | south, x -10..10, z 7..21 (outdoors, sunset) | sunken **pool** (water shader, ladder, floats), **fire pit** (stone ring, fire, marshmallow stand, woodpile), **gas BBQ** with meat, **drinks cooler**, umbrella tables, loungers, **string lights on wires**, two **outdoor speakers**, a **glass railing** with a 4.4 m opening (`PATIO_GAP`) to the lawn |
+| Lawn | south of the patio, through a gap in the railing | **cornhole** (2 boards, red/blue bags), **hot tub** with steps and a **swim-up bar** (second bartender, `bt2`) on a deck at x 8, z 26 (`hot_tub.gd`), hedges, flowers, trees |
 
 North is -z and east is +x. The floor is at y = 0 everywhere; the lawn is at y = -0.05.
 
@@ -69,12 +69,17 @@ air_hockey.gd, connect_four.gd, basketball.gd, jukebox.gd   The games (jukebox a
 menu.gd            Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
                    colour), Settings (turning, speed, mute, passthrough, eye height)
 button3d.gd        Laser-pressable 3D button
+room_cull.gd       Hides what's in rooms you can't see into (only through lined-up doorways)
+hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop lowers your view),
+                   water (refracting only while you're in it), steam, LED strips, bubbling sound, a solid lip, a swim-up bar
+                   (bar_anchor/bar_config feed a second Bartender, prefix "bt2"); "ht_" messages
 net.gd             WebSocket client with reconnect/backoff, JSON + binary messages
 voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamGenerator on
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 42 checks across every system
+                   local relay; 69 checks across every system
+tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
 deploy.ps1         Installs and launches on the Quest over USB or Wi-Fi adb (-Build, -Log, -Wifi)
 screenshot.ps1     Takes a screenshot inside the headset (Oculus metacam) and pulls it
@@ -130,8 +135,29 @@ right one in a fist:
 tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<absolute dir>
 ```
 
+**Culling check**: `--nocull` turns the room culling off. Render the shots both ways and diff
+them; only animated things (water, fire, moving targets) should show red:
+```powershell
+tools\Godot_v4.7.2-stable_win64_console.exe --headless --path . -s tests/_imgdiff.gd -- <shots dir> <nocull shots dir> <diff dir>
+```
+
+**Benchmark on the headset** (the headset doesn't need to be worn). `--bench` stands at fixed
+spots (lawn, tub, patio, hall, gym) with culling on and off and logs "Bench:" lines. The
+headset ignores launch arguments, so a file starts it there. The "prox_close" broadcast keeps
+the headset rendering while it's off your head; "automation_disable" puts the proximity sensor
+back to normal afterwards. The log buffer is small, so stream it to a file:
+```powershell
+adb shell run-as com.homebrew.hangoutmansion touch files/bench
+adb shell am broadcast -a com.oculus.vrpowermanager.prox_close
+adb shell am force-stop com.homebrew.hangoutmansion
+adb logcat -c
+adb shell am start -n com.homebrew.hangoutmansion/com.godot.game.GodotAppLauncher
+adb logcat -s godot:* | Select-String "Bench"     # about 3 minutes, ends with "Bench: done"
+adb shell am broadcast -a com.oculus.vrpowermanager.automation_disable
+```
+
 **Two-player test** (run this after any gameplay or network change; it should print
-`42 passed, 0 failed`):
+`69 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -315,12 +341,129 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    - It first ran at 73 fps on the headset (488 draw calls). Static-mesh merging restored
      90 fps (56–124 draw calls).
    - The code was pushed to GitHub at https://github.com/deaner117/Funbar (branch `main`).
+4. **Second feedback round (2026-11-22/23, branch `claude-updates-nov22-2026`)**. The owner
+   asked for a gym scoreboard they can run themselves and a gravity panel, unique
+   optical-illusion art, a detailed jukebox with real (licensed) music, lounge chairs that can
+   be pulled out, more realistic Connect Four, "the dopest arcade" (at minimum real pinball and
+   a Pac-Man-style game, plus skee-ball, a basketball shooter, a shooting gallery and racing), a
+   physically attractive female bartender serving behind the bar, and more definition in the
+   furniture, decor and lounge fire everywhere. What was built:
+   - Gym scoreboard and gravity panel, `illusions.gd` art, the bubble jukebox with CC-BY music
+     (CREDITS.md), movable chairs (`furniture.gd`), and a new Connect Four.
+   - The game room became an arcade hall with original games (no copyrighted names, characters
+     or mazes): `skeeball.gd`, `hoops.gd`, `gallery.gd`, `pinball.gd`, `maze.gd`, `racer.gd`,
+     sharing `arcade_kit.gd` (cabinet builder, CRT screen shader, batched 2D drawing, sounds).
+     Cabinet games set `main.controls_captured` so the sticks drive the game instead of walking.
+   - `bartender.gd`: a rigged Rocketbox model (the only imported asset) posed in code. She
+     breathes, looks at people, wipes the bar, greets people, and serves cocktail props.
+   - Furniture pass: Chesterfield sofas and wingback armchairs, chandelier crystals, a marble
+     fireplace with andirons, tools and a log basket, and decor on the lounge coffee table.
+   - The test grew to 58 checks, all passing. Desktop draw calls: about 800 in the arcade view,
+     about 510 in the hall. **Not yet checked on the headset** (it was offline).
+5. **Headset check and hot tub (2026-12-02/03, branch `feature/hot-tub`)**.
+   - The round-two build ran on the Quest 3 with no script errors. The owner walked every
+     room and found it "smooth enough". Measured: about 70 fps (445–477 draw calls) looking
+     from the hall through the open doorway into the lounge, and 86–90 fps (77–94 draw calls)
+     inside the hall. The battery died before the other rooms were logged.
+   - `hot_tub.gd`: a round cedar hot tub sunk into a deck on the lawn (the lawn is cut out
+     under the deck, now `Kit.cut_rects`). The owner wanted to walk in, like real water, at a depth
+     where sitting on a real chair puts the water at their chest. So there's no wall: as your
+     head crosses the rim, `floor_drop()` lowers the rig (an offset on `origin.position.y`,
+     applied as a delta so eye-height nudges still work) by 0.62 m to the tub floor. The water
+     is 0.92 m deep: chest-high seated on a chair, waist-high standing.
+   - The water refracts: its shader reads `hint_screen_texture` with an offset from the wave
+     normals, so the bench, floor and friends' bodies wobble under it. **Unverified on the
+     Quest**: screen-texture reads cost a copy of the frame while the tub is in view, and if
+     multiview doesn't support it the water could render wrong. If so, fall back to a
+     see-through alpha shader like the pool's.
+   - JETS (foam, bubbles, sound) and LIGHTS (off, aqua, violet, rainbow) are shared
+     (`ht_set`/`ht_full`). `seat_transform(i)` gives 8 bench spots for NPCs: the owner plans to
+     supply character models (.glb preferred) to sit in the tub.
+   - Its static meshes merge to about a dozen draw calls (38 in the desktop view of it).
+     The test grew to 62 checks, all passing. **Not yet checked on the headset.**
+   - Found while doing it: looking toward the house from outdoors draws every room behind the
+     back wall (956 draw calls from inside the tub facing north; the arcade alone is ~800).
+     Nothing culls the interior. Occluders or hiding indoor rooms when you're outside would fix
+     it, and may explain the 70 fps doorway reading.
+   - The refracting water was then checked on the Quest: about 89 fps at the tub, so the
+     screen-texture read is fine.
+6. **Tub v3, anti-aliasing, glass railing, z-fighting (2026-12-03, same branch)**.
+   - The tub got three **steps** down at the front (west) in an alcove with tubular handrails,
+     and a flat **solid cedar lip** with a furniture-layer collider, so a can put down on it
+     stays. `floor_drop()` follows the steps.
+   - Then, at the owner's request, it was made smaller and **rounded**: the sides are arcs of
+     radius 1.35 m about (0, `ZC`) (about 2.7 m across), with curved benches on both sides so
+     people sitting face each other (`seat_transform()` gives 6 spots); the stair alcove and
+     the straight back under the bar stayed. The curved walls, benches, tile band, lip, cedar
+     facing and the deck around them are `Kit.add_prism()` shapes (a polygon extruded, smooth
+     normals on arcs, trimesh collider), and the water is `Kit.flat_mesh()` of the same outline.
+   - Then the entry got a **step up and a sill**: from the deck you step up onto a cedar block
+     (`STEP_TOP`), then over the front wall at lip height (`LIP_TOP`), which holds the water in,
+     then down five treads. `floor_drop()` can now go up as well as down. The two handrails are
+     each one continuous bent tube (`Kit.smooth_tube_mesh()`, parallel-transport frames with
+     rounded corners): up from a deck post, over the sill, down along the treads, to the floor.
+   - **Swim-up bar** at the east end: a stone counter at chest height for someone standing in
+     the tub, three stools under the water, and a sunken service pit behind it whose floor is
+     level with the tub floor. `bartender.gd` became configurable (`setup(anchor, cfg)`:
+     prefix, walk range, serve point, customer zone, drink homes, visual layers), and main
+     creates a second one, `modules["bt2"]`, from `ht.bar_anchor()` / `ht.bar_config()`.
+     The arcade bartender's numbers are unchanged.
+   - **Anti-aliasing**: MSAA 4x now works on the Quest *with foveation off*
+     (`openxr/foveation_level=0`, `foveation_dynamic=false`). MSAA plus any foveation level is
+     what caused the grey screen in item 2. Measured 85–89 fps against 86–90 before. Also,
+     `Kit.tex()` now builds mipmaps for the procedural pattern textures, which stops shimmer on
+     tiles, planks and carpet at a distance.
+   - **Patio railing**: glass panels between slim white posts with a handrail (one transparent
+     material, four panels), replacing the balusters. The opening to the lawn widened from
+     2.8 m to 4.4 m (`PATIO_GAP`), and the BBQ and cooler moved west out of the way.
+   - **Z-fighting**: added `--zfight`, a checker in kit.gd that gathers every flat face of
+     boxes, rounded boxes, cylinder caps and labels before merging, and lists pairs of different
+     materials in the same plane (within 1.5 mm) that overlap and aren't buried in another solid.
+     It found 240; the fixes brought that to about 65, all undersides or specks a few cm wide.
+     The main causes: door casings flush with the wall ends (now 1 cm into the opening, each
+     room casing its own half), the welcome board's panel flush with its frame, the hall rug's
+     two layers, plant soil level with the pot rim, air hockey markings, jukebox record and
+     title strip, skee-ball and hoops cabinet panels, arcade button bezels, the fireplace soot
+     linings, the back-bar LED strips and the swim-up counter's ends.
+   - The test grew to 65 checks (swim-up bar serving, the entry step, My room hiding the structure), all passing.
+   - Fixed: switching to My room (passthrough) threw "previously freed" errors and could leave
+     walls showing, because `Kit.merge_static()` freed merged meshes but left them in
+     `mansion.structure`. It now drops them from the list.
+7. **Lawn frame rate: room culling and cheaper tub water (2026-12-03, same branch)**.
+   - The owner's headset log showed 56–66 fps on the lawn by the tub steps, facing the house
+     (850–970 draw calls), against 90 facing away (about 100).
+   - `room_cull.gd`: the windows are opaque, so you see into a room only through doorways, and
+     every doorway opens onto the Grand Hall. At startup it sorts each mesh, label and particle
+     system under the mansion and the game modules into a room (by where it is then), as one
+     unit each, or one per game per room so a game shows or hides whole. Whenever your head moves
+     8 cm it works out the wedge of angles you can see a room through: the hall's back doorway
+     from outside, then the hall's doorway into the room for a side room, or your own room's
+     doorway from another room. Units outside the wedge get `layers = 0`. Doorways count as
+     25 cm wider each side and units as 40 cm bigger (a bartender as big as her walk), to stay
+     on the safe side. Lights are never hidden (with no shadows they shine through walls, so
+     hiding one changes the next room's look), nor grabbables, nor anything made after startup.
+     About 0.25 ms per update on desktop.
+   - Checked by rendering all 51 `--shots` views with and without culling (`--nocull`) and
+     diffing them (`tests/_imgdiff.gd`). Only animation differs (water, fire, the gallery
+     targets). Draw calls: lawn facing the house 955 → 490, sitting in the tub 913 → 352,
+     patio 598 → 324, hall 509 → 354, arcade back wall 924 → 601.
+   - On the Quest the lawn spot still ran at 68 fps with culling. Hiding one kind of thing at a
+     time found the cause: the tub's refracting water. It reads the rendered screen
+     (`hint_screen_texture`), which with MSAA cost about 20 fps whenever the tub was anywhere in
+     view. Now the water is a see-through version of the same shader (`#ifdef REFRACT`, tuned
+     to the same colour) unless your own head is over the tub (`HotTub.head_over_water()`).
+   - `--bench` (and the headset trigger file, see section 4) measures fixed spots with culling
+     on and off. On the Quest everything is now 89–90 fps, e.g. the lawn by the tub steps
+     60 → 90, in the tub facing the house 80 → 90, lawn west 86 → 90.
+   - The test grew to 69 checks (culling from the lawn, in the gym and switched off; which water
+     each player sees), all passing.
 
 ---
 
 ## 7. Gotchas
 
-- **Quest rendering**: don't turn MSAA back on, and keep foveation at level 1. If the headset
+- **Quest rendering**: MSAA 4x is on and needs foveation OFF (level 0, dynamic off); MSAA plus
+  any foveation gives a grey screen. If the headset
   shows something the desktop doesn't, use `screenshot.ps1` plus the Stats log.
 - **Performance**: the Quest 3 is **draw-call bound**.
   - The detail pass first brought it to 488 draw calls at 73 fps.
@@ -333,7 +476,15 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     mansion node.
   - Use MultiMesh for anything repeated, avoid shadows (all lights have them off), and keep
     transparent overdraw low.
-  - Check the Stats log line after big additions.
+  - Check the Stats log line after big additions (it includes how many visuals the room culling
+    hides).
+  - **Room culling** (`room_cull.gd`, history item 7) sorts visuals into rooms once, at startup,
+    by where they are then. A visual that later moves to another room must be a grabbable or be
+    created after startup, or it may be hidden while in view. A new doorway between rooms, a
+    window you can see through, or a room that doesn't open onto the hall breaks its
+    assumptions: update the doorway list in `setup()`.
+  - **Screen-reading shaders** (`hint_screen_texture`) are very costly on the Quest with MSAA
+    (about 20 fps). The hot tub water only uses one while your head is in the tub.
 - **Two worlds in one tree in tests**: `tests/_multi.gd` runs two Mains with `own_world_3d`, so
   `get_tree().get_nodes_in_group(...)` returns nodes from both players. Filter with
   `main.is_ancestor_of(node)` or compare `get_world_3d()`.
@@ -344,6 +495,13 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   `Node3D`) works dynamically. Avoid naming parameters `scale` and similar in Node3D scripts,
   because they shadow properties.
 - **Labels** are unshaded and single-sided. Face them (`yaw`) toward where people stand.
+- **Arcade**: each machine merges its own static meshes with `AK.merge()` and hides small
+  details past 7 m (`AK.cull_small`). Nodes that move (flippers, the steering wheel, buttons
+  with `press`) must be skipped. MultiMeshes are skipped by `cull_small` because their AABB is
+  zero at build time. `--only=a,b` with `--shots` renders just the named shots, and each shot
+  prints its draw-call count.
+- **Bartender model**: the FBX import warns about missing TGA textures. That's expected:
+  materials are assigned in `bartender.gd` from the 1024 px PNGs.
 - **Props state**: when a prop is restored or teleported, reset transient physics state (e.g.
   `last_speed`), or a hidden cake splats again the moment it reappears.
 
@@ -356,7 +514,11 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   and a network field in `hello`.
 - Look at other VR hangout apps (Rec Room, Horizon Worlds, Bigscreen, VRChat worlds) for more
   backyard and party activities: e.g. beer pong (see the owner's earlier USA vs Vietnam
-  project), a hot tub, a TV or projector, darts, a dance floor with lights.
+  project), a TV or projector, darts, a dance floor with lights.
+- **NPCs in the hot tub**: the owner will provide character models (asked for .glb, rigged,
+  ~10–20k triangles, 1024 px textures, ideally a sitting idle animation) in `models/<name>/`.
+  Seat them at `HotTub.seat_transform(i)` (on the bench, facing the middle); pose them in code
+  like `bartender.gd` if there's no animation.
 - Hands still pass through things. Better grab poses per object (wrap fingers around a can)
   would add realism.
 - The cornhole score is only announced, not kept. A scoreboard like basketball's would help.

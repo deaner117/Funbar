@@ -5,11 +5,12 @@ history, the gotchas and what's next. This file is the short version.
 
 - **What**: a multiplayer social VR mansion for Meta Quest 3. Friends join with a room code and
   get voice chat, avatars with realistic hands, games (air hockey, Connect Four, basketball,
-  cornhole) and hangout props (a fire to roast marshmallows on, a BBQ, a pool, a jukebox,
-  speakers, a throwable cake).
+  cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
+  racer) and hangout props (a fire to roast marshmallows on, a BBQ, a pool, a walk-in hot tub,
+  a jukebox, speakers, a throwable cake), plus a bartender who serves drinks.
 - **Stack**: Godot 4.7.2 (GDScript), OpenXR plus the Meta vendors plugin, mobile renderer, Jolt.
-  Everything is generated in code; there are no art assets. The relay is a Cloudflare Worker in
-  `server/`.
+  Everything is generated in code except the bartender (a Rocketbox model in `models/`, MIT,
+  see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
 - **Names**: the app is "Sam and Dean Worldwide", but the folder, scripts and Android package
   are still `hangout-mansion` / `com.homebrew.hangoutmansion` on purpose.
 
@@ -17,10 +18,11 @@ history, the gotchas and what's next. This file is the short version.
 - Build the APK: `.\build.ps1`. Install and launch on the Quest: `.\deploy.ps1` (`-Build`,
   `-Log`, `-Wifi`).
 - Headset screenshot: `.\screenshot.ps1`. Performance: `adb logcat -d -s godot` shows a
-  "Stats:" line every 2 s.
+  "Stats:" line every 2 s. Headset benchmark (fixed spots, culling on and off, no need to wear
+  it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `42 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `69 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.
@@ -30,12 +32,24 @@ history, the gotchas and what's next. This file is the short version.
   when you can.
 - Run the multiplayer test after any gameplay or network change, and extend it for new
   features.
-- Never re-enable MSAA, and keep foveation at level 1: either one made the Quest show a flat
-  grey screen.
+- MSAA 4x is on, and only works with foveation OFF (`openxr/foveation_level=0`, dynamic off):
+  MSAA with any foveation level made the Quest show a flat grey screen. Don't turn foveation
+  back on without turning MSAA off.
 - Keep to 90 fps on the Quest; it is draw-call bound. `Kit.merge_static()` merges the static
   meshes in mansion.gd per material per room (488 down to about 100 draw calls), so anything
   you animate after build must be skipped from the merge. Use MultiMesh for repeated things,
-  no shadows, and little transparent overdraw.
+  no shadows, and little transparent overdraw. Avoid screen-reading shaders
+  (`hint_screen_texture`): with MSAA they cost 20+ fps on the Quest (the hot tub only uses one
+  while your head is in it).
+- `room_cull.gd` stops drawing what's inside the house when no doorway lines up with your head
+  (it sets `layers` to 0; lights and grabbables are left alone). It sorts visuals into rooms
+  once, at startup, by where they are then. So a visual that moves from room to room must be a
+  grabbable or be made after startup, or it can vanish. Check visual changes with `--shots`
+  and `--nocull` and `tests/_imgdiff.gd` (see docs/HANDOFF.md section 4).
+- Never put two faces in the same plane (a decal flush on a panel, wall ends flush with door
+  trim): they flicker. Set them 2+ mm apart. Check with
+  `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -- --solo --zfight`,
+  which lists coplanar overlaps (about 65 left, all hidden undersides or specks).
 - New networked features become a module with a message prefix: `handle`, `full_state`,
   `on_identity_changed`, `on_peer_left`, registered in `main._build_games`. Grabbables join the
   `grabbable` group with `grab_distance`/`on_grab`/`on_release`.

@@ -8,7 +8,7 @@ extends Node3D
 ##                     |
 ##                   Patio               (outdoors at sunset: pool, fire pit, BBQ, string
 ##                     |                  lights, speakers)
-##                   Lawn                (cornhole)
+##                   Lawn                (cornhole, hot tub: hot_tub.gd)
 ##
 ## Surfaces get detail textures (Kit.tmat), furniture is built from rounded boxes, and
 ## repeated small things (balusters, bulbs, books, leaves, flowers) are MultiMeshes so they
@@ -19,6 +19,8 @@ extends Node3D
 
 const Kit := preload("res://kit.gd")
 const Fire := preload("res://fire.gd")
+const Illusions := preload("res://illusions.gd")
+const HotTub := preload("res://hot_tub.gd")
 
 const NAME := "SAM AND DEAN WORLDWIDE"
 const WALL_T := 0.2
@@ -27,6 +29,7 @@ const DOOR_H := 3.0
 const POOL := Rect2(2, 11, 6, 8)   # x, z, width, length
 const WATER_Y := -0.12
 const POOL_FLOOR := -1.3
+const PATIO_GAP := 2.2   # half-width of the opening from the patio down to the lawn
 
 const WATER_SHADER := """
 shader_type spatial;
@@ -63,18 +66,30 @@ var spawns := {
 ## Where main puts the games and props: name -> [position, yaw] (yaw turns the thing's +z
 ## front), except "pool" -> [Rect2 (x, z), water height].
 var anchors := {
-	"air_hockey": [Vector3(-2.6, 0, -13.0), 0.0],
-	"connect_four": [Vector3(4.6, 0, -13.0), -PI / 2],
+	"air_hockey": [Vector3(-6.5, 0, -13.0), 0.0],
+	"connect_four": [Vector3(-2.8, 0, -11.4), 0.0],
+	"maze": [Vector3(-4.6, 0, -26.25), 0.0],
+	"pinball": [Vector3(-1.6, 0, -25.9), 0.0],
+	"racer": [Vector3(2.4, 0, -25.9), 0.0],
+	"gallery": [Vector3(9.4, 0, -18.4), 0.0],
+	"skee_1": [Vector3(9.2, 0, -15.0), -PI / 2],
+	"skee_2": [Vector3(9.2, 0, -13.9), -PI / 2],
+	"hoops": [Vector3(9.2, 0, -10.2), -PI / 2],
+	"bartender": [Vector3(-12.95, 0, -17.0), PI / 2],
 	"hoop": [Vector3(20.75, 0, 0), -PI / 2],
 	"ball_rack": [Vector3(15.5, 0, 5.2), PI],
-	"jukebox": [Vector3(-11.0, 0, 6.55), PI],
+	"scoreboard": [Vector3(14.0, 3.45, -6.8), 0.0],
+	"scorer_table": [Vector3(11.6, 0, -3.9), 0.0],
+	"gravity_panel": [Vector3(12.0, 0, 6.8), PI],
+	"jukebox": [Vector3(-11.0, 0, 6.42), PI],
 	"cake": [Vector3(0, 0.425, -0.6), 0.3],
-	"bbq": [Vector3(0.0, 0, 19.55), PI],
-	"cooler": [Vector3(-1.35, 0, 20.25), PI],
+	"bbq": [Vector3(-3.7, 0, 19.95), PI],   # beside the opening to the lawn, not in it
+	"cooler": [Vector3(-5.05, 0, 20.4), PI],
 	"woodpile": [Vector3(-8.9, 0, 11.6), PI / 2],
 	"marsh_stand": [Vector3(-3.55, 0, 15.0), PI / 2],
 	"cornhole_a": [Vector3(0, -0.05, 24.5), 0.0],
 	"cornhole_b": [Vector3(0, -0.05, 31.5), PI],
+	"hot_tub": [Vector3(8.0, -0.05, 26.0), -PI / 2],   # steps face west, toward the cornhole
 	"speaker_l": [Vector3(-2.3, 0, 7.75), 0.0],
 	"speaker_r": [Vector3(2.3, 0, 7.75), 0.0],
 	"pool": [POOL, WATER_Y],
@@ -82,13 +97,15 @@ var anchors := {
 ## Which room a point is in (by floor area), for "where's my friend".
 var rooms := {
 	"Grand Hall": Rect2(-7, -7, 14, 14),
-	"Game Room": Rect2(-7, -19, 14, 12),
+	"Game Room": Rect2(-14, -27, 28, 20),
 	"Gym": Rect2(7, -7, 14, 14),
 	"Lounge": Rect2(-21, -7, 14, 14),
 	"Patio": Rect2(-10, 7, 20, 14),
 	"Lawn": Rect2(-14, 21, 28, 16),
 }
 var structure: Array[Node3D] = []
+## Movable chairs for furniture.gd: [position, yaw, wood Material, seat Material].
+var chairs: Array = []
 var _floats: Array[Node3D] = []
 var _t := 0.0
 
@@ -169,7 +186,7 @@ func _room(x0: float, x1: float, z0: float, z1: float, h: float, floor_m: Materi
 		var face: float = side[1]
 		var dir: float = side[2]
 		var door: Variant = doors.get(side[0], null)
-		for piece: Array in _spans(a0, a1, h, door, DOOR_W + 0.24):
+		for piece: Array in _spans(a0, a1, h, door, DOOR_W + 0.22):
 			if piece[2] > 0.0 or piece[1] - piece[0] < 0.05:
 				continue
 			var mid: float = (piece[0] + piece[1]) / 2.0
@@ -179,14 +196,16 @@ func _room(x0: float, x1: float, z0: float, z1: float, h: float, floor_m: Materi
 				_trim(along_x, mid, length, face + dir * 0.03, 1.0, 0.05, 0.06, trim_m)
 			_trim(along_x, mid, length, face + dir * 0.02, 0.07, 0.14, 0.04, trim_m)
 		_trim(along_x, (a0 + a1) / 2.0, a1 - a0, face + dir * 0.04, h - 0.07, 0.14, 0.08, trim_m)
-		# Door casing (covers both sides of the doorway).
+		# Door casing: wraps this room's half of the doorway, from the back of its wall to 4 cm
+		# proud of it, and stands 1 cm into the opening so it hides the wall's cut ends (flush
+		# faces flicker). The room next door cases its own half.
 		if door != null:
 			var d := float(door)
-			var wall_c := face - dir * t
+			var wall_c := face - dir * (WALL_T - 0.04) / 2.0
 			for sx: float in [-1.0, 1.0]:
-				var c := d + sx * (DOOR_W / 2.0 + 0.06)
-				_trim(along_x, c, 0.12, wall_c, DOOR_H / 2.0, DOOR_H, WALL_T + 0.08, trim_m)
-			_trim(along_x, d, DOOR_W + 0.24, wall_c, DOOR_H + 0.07, 0.14, WALL_T + 0.08, trim_m)
+				var c := d + sx * (DOOR_W / 2.0 + 0.05)
+				_trim(along_x, c, 0.12, wall_c, DOOR_H / 2.0 - 0.005, DOOR_H - 0.01, WALL_T + 0.04, trim_m)
+			_trim(along_x, d, DOOR_W + 0.22, wall_c, DOOR_H + 0.06, 0.14, WALL_T + 0.04, trim_m)
 
 
 ## A trim strip: centred at `mid` along the wall, `depth` out from the wall line `at`.
@@ -247,35 +266,76 @@ func _fabric(color: Color) -> Material:
 	return Kit.tmat(color, "fabric", 6.0, 0.95)
 
 
-## Sofa facing +z (rotated by yaw), seat 0.45 high: rounded frame on wooden legs, plump
-## seat and back cushions, and throw pillows on the longer ones.
-func _sofa(pos: Vector3, yaw: float, color: Color, length := 2.1, pillow := Color(0, 0, 0, 0)) -> void:
+## A Chesterfield-style sofa facing +z turned by yaw: a wooden plinth on turned bun feet,
+## rolled arms with brass nailheads down their fronts, a button-tufted back with a rolled top,
+## piped seat cushions and throw pillows.
+## wing makes an armchair with a tall wingback.
+func _sofa(pos: Vector3, yaw: float, color: Color, length := 2.1, pillow := Color(0, 0, 0, 0), wing := false) -> void:
 	var p := _pivot(pos, yaw)
 	var frame := _fabric(color)
-	var cushion := _fabric(color.lightened(0.1))
-	var legs := _wood(Color("2a1a10"), 0.4)
-	Kit.add_rbox(p, Vector3(length, 0.22, 0.86), Vector3(0, 0.21, 0), frame, 0.05)
-	Kit.add_rbox(p, Vector3(length, 0.56, 0.2), Vector3(0, 0.56, -0.33), frame, 0.08, 0, Vector3(-0.06, 0, 0))
-	for side: float in [-1.0, 1.0]:
-		Kit.add_rbox(p, Vector3(0.18, 0.32, 0.86), Vector3(side * (length / 2.0 - 0.09), 0.46, 0), frame, 0.07)
-		for sz: float in [-0.36, 0.36]:
-			Kit.add_cylinder(p, 0.024, 0.1, Vector3(side * (length / 2.0 - 0.08), 0.05, sz), legs, 0, 0.018, 8)
-	var seats := 1 if length < 1.4 else (3 if length > 2.3 else 2)
-	var seat_w := (length - 0.36) / seats
+	var cushion := _fabric(color.lightened(0.08))
+	var deep := _fabric(color.darkened(0.35))
+	var wood := _wood(Color("2a1a10"), 0.35)
+	var brass := Kit.mat(Color(0.8, 0.62, 0.3), 0.35, 0.7)
+	var depth := 0.9
+	var arm_w := 0.2
+	var inner := length - 2.0 * arm_w
+	# Plinth and feet.
+	Kit.add_rbox(p, Vector3(length - 0.02, 0.07, depth - 0.02), Vector3(0, 0.115, 0), wood, 0.02)
+	var foot := PackedVector2Array([Vector2(0.0, 0.0), Vector2(0.03, 0.0), Vector2(0.042, 0.025), Vector2(0.04, 0.05),
+		Vector2(0.03, 0.07), Vector2(0.034, 0.08), Vector2(0.0, 0.08)])
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			Kit.add_lathe(p, foot, Vector3(sx * (length / 2.0 - 0.08), 0.0, sz * (depth / 2.0 - 0.08)), wood, 12)
+	# Seat base (deck) and the back with tufting.
+	Kit.add_rbox(p, Vector3(length - 0.04, 0.2, depth - 0.04), Vector3(0, 0.25, 0.0), frame, 0.05)
+	var back_h := 0.95 if wing else 0.52
+	var back_y := 0.35 + back_h / 2.0
+	Kit.add_rbox(p, Vector3(inner + 0.02, back_h, 0.2), Vector3(0, back_y, -depth / 2.0 + 0.12), frame, 0.07, 0, Vector3(-0.07, 0, 0))
+	Kit.add_cylinder(p, 0.085, inner + 0.08, Vector3(0, 0.35 + back_h + 0.0, -depth / 2.0 + 0.1), frame, 0, -1.0, 16, Vector3(0, 0, PI / 2))
+	var rows := 3 if wing else 2
+	var cols := maxi(2, int(inner / 0.17))
+	for r in rows:
+		for c in cols + (r % 2):
+			var x := -inner / 2.0 + (c + (0.5 if r % 2 == 0 else 0.0) + 0.0) * inner / cols
+			if absf(x) > inner / 2.0 - 0.04:
+				continue
+			var y := 0.62 + r * 0.15
+			var z := -depth / 2.0 + 0.22 + (y - back_y) * -0.07
+			Kit.add_sphere(p, 0.013, Vector3(x, y, z + 0.005), deep, 0, 6)
+			# Pleat dimples between buttons.
+			Kit.add_box(p, Vector3(0.006, 0.08, 0.006), Vector3(x, y - 0.075, z), deep, 0, Vector3(-0.07, 0, 0.6 if c % 2 == 0 else -0.6))
+	if wing:
+		for sx: float in [-1.0, 1.0]:
+			Kit.add_rbox(p, Vector3(0.12, 0.5, 0.34), Vector3(sx * (inner / 2.0 + 0.02), 0.95, -depth / 2.0 + 0.27), frame, 0.06, 0,
+				Vector3(0, sx * -0.25, 0))
+	# Rolled arms.
+	for sx: float in [-1.0, 1.0]:
+		var ax := sx * (length / 2.0 - arm_w / 2.0)
+		Kit.add_rbox(p, Vector3(arm_w - 0.02, 0.34, depth - 0.06), Vector3(ax, 0.48, 0.0), frame, 0.05)
+		Kit.add_cylinder(p, arm_w / 2.0 + 0.02, depth - 0.04, Vector3(ax + sx * 0.015, 0.66, 0.0), frame, 0, -1.0, 16, Vector3(PI / 2, 0, 0))
+		Kit.add_cylinder(p, arm_w / 2.0 + 0.005, 0.02, Vector3(ax + sx * 0.015, 0.66, depth / 2.0 - 0.01), _fabric(color.darkened(0.12)), 0, -1.0, 16, Vector3(PI / 2, 0, 0))
+		for k in 7:
+			Kit.add_sphere(p, 0.008, Vector3(ax + sx * 0.015, 0.36 + k * 0.045, depth / 2.0 - 0.012), brass, 0, 6)
+	# Seat cushions with piping along the front.
+	var seats := 1 if inner < 1.0 else (3 if inner > 1.9 else 2)
+	var seat_w := inner / seats
 	for i in seats:
-		var x := -(length - 0.36) / 2.0 + seat_w * (i + 0.5)
-		Kit.add_rbox(p, Vector3(seat_w - 0.02, 0.14, 0.64), Vector3(x, 0.39, 0.08), cushion, 0.05)
-		Kit.add_rbox(p, Vector3(seat_w - 0.03, 0.4, 0.14), Vector3(x, 0.66, -0.19), cushion, 0.06, 0, Vector3(-0.16, 0, 0))
+		var x := -inner / 2.0 + seat_w * (i + 0.5)
+		Kit.add_rbox(p, Vector3(seat_w - 0.015, 0.14, depth - 0.24), Vector3(x, 0.42, 0.08), cushion, 0.055)
+		Kit.add_cylinder(p, 0.008, seat_w - 0.06, Vector3(x, 0.49, depth / 2.0 - 0.04), deep, 0, -1.0, 6, Vector3(0, 0, PI / 2))
+	# Throw pillows on the longer ones.
 	if length >= 1.6:
 		var pc := pillow if pillow.a > 0.0 else color.lightened(0.45)
 		for side: float in [-1.0, 1.0]:
-			Kit.add_rbox(p, Vector3(0.36, 0.34, 0.1), Vector3(side * (length / 2.0 - 0.36), 0.64, -0.06), _fabric(pc), 0.045, 0,
-				Vector3(-0.3, side * 0.35, side * 0.12))
-	_collider(p, Vector3(length, 0.45, 0.9), Vector3(0, 0.22, 0))
+			Kit.add_rbox(p, Vector3(0.38, 0.36, 0.12), Vector3(side * (inner / 2.0 - 0.2), 0.66, -0.2), _fabric(pc), 0.05, 0,
+				Vector3(-0.3, side * 0.3, side * 0.1))
+			Kit.add_sphere(p, 0.018, Vector3(side * (inner / 2.0 - 0.2), 0.68, -0.13), _fabric(pc.darkened(0.25)), 0, 8)
+	_collider(p, Vector3(length, 0.5, depth), Vector3(0, 0.25, 0))
 
 
 func _armchair(pos: Vector3, yaw: float, color: Color) -> void:
-	_sofa(pos, yaw, color, 1.0)
+	_sofa(pos, yaw, color, 1.0, Color(0, 0, 0, 0), true)
 
 
 ## Table with a rounded wooden top, an apron and tapered legs.
@@ -305,7 +365,7 @@ func _plant(pos: Vector3, size_k := 1.0) -> void:
 	var pot := Kit.tmat(Color(0.62, 0.36, 0.25), "plaster", 3.0, 0.85)
 	Kit.add_cylinder(self, 0.17 * s, 0.42 * s, pos + Vector3(0, 0.21 * s, 0), pot, Kit.LAYER_FURNITURE, 0.22 * s, 16)
 	Kit.add_cylinder(self, 0.235 * s, 0.06 * s, pos + Vector3(0, 0.42 * s, 0), pot, 0, 0.235 * s, 16)
-	Kit.add_cylinder(self, 0.2 * s, 0.02 * s, pos + Vector3(0, 0.44 * s, 0), Kit.mat(Color(0.18, 0.12, 0.08)), 0, -1.0, 14)
+	Kit.add_cylinder(self, 0.2 * s, 0.02 * s, pos + Vector3(0, 0.425 * s, 0), Kit.mat(Color(0.18, 0.12, 0.08)), 0, -1.0, 14)
 	# Stems and a crown of leaves (one MultiMesh).
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(pos.x * 100 + pos.z * 7)
@@ -331,15 +391,50 @@ func _plant(pos: Vector3, size_k := 1.0) -> void:
 	add_child(sm)
 
 
-## A framed painting hung on a wall, facing along +z turned by yaw.
-func _painting(pos: Vector3, yaw: float, size: Vector2, a: Color, b: Color) -> void:
+## A framed optical-illusion artwork (Illusions.INFO[kind]) hung on a wall, facing along +z
+## turned by yaw: a moulded gold frame with a linen liner, a brass picture light above and a
+## brass plaque with the title underneath.
+func _painting(pos: Vector3, yaw: float, size: Vector2, kind: int, plaque := true) -> void:
 	var p := _pivot(pos, yaw)
-	var gold := Kit.mat(Color(0.75, 0.6, 0.2), 0.35, 0.8)
-	Kit.add_rbox(p, Vector3(size.x + 0.16, size.y + 0.16, 0.05), Vector3.ZERO, gold, 0.02)
-	Kit.add_box(p, Vector3(size.x + 0.04, size.y + 0.04, 0.02), Vector3(0, 0, 0.022), Kit.mat(Color(0.95, 0.93, 0.88)))
-	Kit.add_box(p, Vector3(size.x, size.y, 0.02), Vector3(0, 0, 0.026), Kit.tmat(a, "fabric", 8.0, 0.9))
-	Kit.add_box(p, Vector3(size.x * 0.45, size.y * 0.5, 0.01), Vector3(size.x * 0.12, -size.y * 0.1, 0.04), Kit.tmat(b, "fabric", 8.0, 0.9))
-	Kit.add_sphere(p, size.y * 0.16, Vector3(-size.x * 0.22, size.y * 0.2, 0.035), Kit.mat(b.lightened(0.3), 0.9), 0, 12)
+	var gold := Kit.mat(Color(0.86, 0.66, 0.26), 0.32, 0.45)
+	var gold_dark := Kit.mat(Color(0.6, 0.43, 0.15), 0.4, 0.4)
+	var fw := 0.11
+	# Frame: four mitred-looking rails (outer bead, cove, inner lip) round a linen liner.
+	for side in 4:
+		var horiz := side < 2
+		var sgn := 1.0 if side % 2 == 0 else -1.0
+		var length := size.x + fw * 2.0 if horiz else size.y
+		var off := (size.y / 2.0 + fw / 2.0) * sgn if horiz else (size.x / 2.0 + fw / 2.0) * sgn
+		var at := Vector3(0, off, 0) if horiz else Vector3(off, 0, 0)
+		var dims := Vector3(length, fw, 0.06) if horiz else Vector3(fw, length, 0.06)
+		Kit.add_rbox(p, dims, at + Vector3(0, 0, 0.03), gold, 0.025)
+		var bead := Vector3(length, 0.022, 0.02) if horiz else Vector3(0.022, length, 0.02)
+		var bead_at := at + (Vector3(0, -sgn * fw * 0.32, 0.065) if horiz else Vector3(-sgn * fw * 0.32, 0, 0.065))
+		Kit.add_rbox(p, bead, bead_at, gold_dark, 0.008)
+	Kit.add_box(p, Vector3(size.x + 0.02, size.y + 0.02, 0.02), Vector3(0, 0, 0.012), Kit.tmat(Color(0.9, 0.87, 0.8), "fabric", 10.0, 0.95))
+	var canvas := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = size - Vector2(0.08, 0.08)
+	canvas.mesh = qm
+	canvas.material_override = Illusions.material(kind, qm.size.x / qm.size.y)
+	canvas.position = Vector3(0, 0, 0.024)
+	canvas.layers = Kit.vis_layers
+	p.add_child(canvas)
+	# Picture light: a brass arm and a hood with a warm glowing strip.
+	var brass := Kit.mat(Color(0.7, 0.55, 0.28), 0.25, 0.9)
+	Kit.add_box(p, Vector3(0.05, 0.05, 0.04), Vector3(0, size.y / 2.0 + fw + 0.06, 0.02), brass)
+	Kit.add_cylinder(p, 0.008, 0.16, Vector3(0, size.y / 2.0 + fw + 0.07, 0.1), brass, 0, -1.0, 6, Vector3(PI / 2 - 0.4, 0, 0))
+	var hood_w := minf(size.x * 0.55, 0.9)
+	Kit.add_cylinder(p, 0.035, hood_w, Vector3(0, size.y / 2.0 + fw + 0.03, 0.18), brass, 0, -1.0, 12, Vector3(0, 0, PI / 2))
+	Kit.add_box(p, Vector3(hood_w - 0.02, 0.012, 0.03), Vector3(0, size.y / 2.0 + fw + 0.0, 0.18), Kit.mat(Color(1.0, 0.9, 0.7), 0.5, 0.0, 3.0))
+	if plaque:
+		var info: Array = Illusions.INFO[kind]
+		var py := -size.y / 2.0 - fw - 0.13
+		Kit.add_rbox(p, Vector3(0.62, 0.13, 0.015), Vector3(0, py, 0.008), Kit.mat(Color(0.82, 0.68, 0.38), 0.35, 0.15), 0.006)
+		Kit.add_label(p, info[0], 0.034, Vector3(0, py + 0.025, 0.017), 0.0, Color(0.12, 0.08, 0.03))
+		var cap := Kit.add_label(p, info[1], 0.019, Vector3(0, py - 0.028, 0.017), 0.0, Color(0.15, 0.1, 0.05))
+		cap.width = 0.58 / cap.pixel_size
+		cap.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 ## A glowing window (it shows daylight; you can't see through it).
@@ -419,7 +514,7 @@ func _grand_hall() -> void:
 		Kit.add_box(self, Vector3(0.25, 0.01, 11.2), Vector3(x, 0.005, 0), dark)
 	Kit.add_rbox(self, Vector3(6.0, 0.014, 4.2), Vector3(0, 0.007, -0.6), Kit.tmat(Color("6d1a27"), "carpet", 3.0, 1.0), 0.006)
 	Kit.add_rbox(self, Vector3(5.5, 0.016, 3.7), Vector3(0, 0.008, -0.6), Kit.tmat(Color("9a2b3a"), "carpet", 3.0, 1.0), 0.006)
-	Kit.add_box(self, Vector3(5.0, 0.017, 3.2), Vector3(0, 0.009, -0.6), Kit.tmat(Color("a8354a"), "carpet", 3.0, 1.0))
+	Kit.add_box(self, Vector3(5.0, 0.02, 3.2), Vector3(0, 0.01, -0.6), Kit.tmat(Color("a8354a"), "carpet", 3.0, 1.0))
 	var gold := Kit.mat(Color("c9a227"), 0.35, 0.8)
 	for x: float in [-5.4, 5.4]:
 		for z: float in [-5.4, 5.4]:
@@ -456,15 +551,46 @@ func _grand_hall() -> void:
 	for b in bulbs:
 		halos.append(Transform3D(Basis.IDENTITY, b.origin))
 	Kit.add_multimesh(self, Kit.sphere_mesh(0.14, 12), halos, Kit.halo_mat(Color(1.0, 0.75, 0.4), 0.6))
+	# Crystals: garlands of beads swagged between the arms and an inner ring, a prism drop
+	# under every arm, and a tiered cascade with a crystal ball at the bottom.
+	var beads: Array[Transform3D] = []
+	var drops: Array[Transform3D] = []
+	for i in 8:
+		var a0 := TAU * i / 8.0
+		var a1 := TAU * (i + 1) / 8.0
+		var t0 := Vector3(cos(a0) * 0.7, 4.8, sin(a0) * 0.7)
+		var t1 := Vector3(cos(a1) * 0.7, 4.8, sin(a1) * 0.7)
+		for q: Vector3 in Kit.catenary(t0, t1, 0.16, 11):
+			beads.append(Transform3D(Basis.IDENTITY, q))
+		for q: Vector3 in Kit.catenary(Vector3(0, 4.66, 0), t0 - Vector3(0, 0.1, 0), 0.12, 7):
+			beads.append(Transform3D(Basis.IDENTITY, q))
+		for k in 3:
+			drops.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.022, 0.06, 0.022)), t0 - Vector3(0, 0.16 + k * 0.1, 0)))
+	for tier in 3:
+		var r := 0.28 - tier * 0.08
+		var y := 4.45 - tier * 0.16
+		for k in 12 - tier * 3:
+			var a := TAU * k / (12 - tier * 3) + tier * 0.3
+			drops.append(Transform3D(Basis.IDENTITY.scaled(Vector3(0.02, 0.07, 0.02)), Vector3(cos(a) * r, y, sin(a) * r)))
+			for j in 3:
+				beads.append(Transform3D(Basis.IDENTITY, Vector3(cos(a) * r, y + 0.07 + j * 0.035, sin(a) * r)))
+	var crystal := Kit.mat(Color(0.93, 0.96, 1.0), 0.05, 0.5, 0.25)
+	Kit.add_multimesh(self, Kit.sphere_mesh(0.012, 6), beads, crystal)
+	Kit.add_multimesh(self, Kit.sphere_mesh(1.0, 4), drops, crystal)
+	Kit.add_sphere(self, 0.06, Vector3(0, 3.95, 0), crystal, 0, 12)
+	Kit.add_cylinder(self, 0.012, 0.1, Vector3(0, 4.05, 0), gold, 0, -1.0, 6)
 	Kit.omni(self, Vector3(0, 4.4, 0), Color(1.0, 0.9, 0.75), 2.2, 13.0)
 	Kit.omni(self, Vector3(0, 2.6, 5.0), Color(1.0, 0.92, 0.8), 0.7, 7.0)
 	# Plants, paintings and windows.
 	for p: Vector3 in [Vector3(-6.2, 0, -6.2), Vector3(6.2, 0, -6.2), Vector3(-6.2, 0, 6.2), Vector3(6.2, 0, 6.2)]:
 		_plant(p, 1.2)
-	_painting(Vector3(-3.8, 2.6, -6.77), 0.0, Vector2(1.6, 1.1), Color("21405e"), Color("e9a23b"))
-	_painting(Vector3(3.8, 2.6, -6.77), 0.0, Vector2(1.6, 1.1), Color("5a2340"), Color("63c6b5"))
-	_painting(Vector3(-6.77, 2.6, -3.8), PI / 2, Vector2(1.4, 1.0), Color("2f5d3a"), Color("f2d17c"))
-	_painting(Vector3(6.77, 2.6, 3.8), -PI / 2, Vector2(1.4, 1.0), Color("4a3b6b"), Color("f08a5d"))
+	# Six optical-illusion artworks, each one different.
+	_painting(Vector3(-3.8, 2.5, -6.77), 0.0, Vector2(2.1, 1.5), 0)
+	_painting(Vector3(3.8, 2.5, -6.77), 0.0, Vector2(1.6, 1.6), 3)
+	_painting(Vector3(-6.77, 2.5, -3.8), PI / 2, Vector2(2.0, 1.4), 1)
+	_painting(Vector3(-6.77, 2.5, 3.8), PI / 2, Vector2(1.5, 1.5), 8)
+	_painting(Vector3(6.77, 2.5, -3.8), -PI / 2, Vector2(1.6, 1.6), 6)
+	_painting(Vector3(6.77, 2.5, 3.8), -PI / 2, Vector2(2.0, 1.4), 2)
 	_window(Vector3(-3.8, 2.6, 6.77), PI, Vector2(1.6, 2.2), Color(1.0, 0.82, 0.62))
 	_window(Vector3(3.8, 2.6, 6.77), PI, Vector2(1.6, 2.2), Color(1.0, 0.82, 0.62))
 	# Signs over the doorways, and the name.
@@ -479,61 +605,205 @@ func _grand_hall() -> void:
 	var board := _pivot(Vector3(-2.3, 0, 3.0), 0.75)
 	Kit.add_rbox(board, Vector3(0.05, 1.1, 0.05), Vector3(0, 0.55, -0.02), _wood(Color(0.2, 0.15, 0.1)), 0.015)
 	Kit.add_rbox(board, Vector3(1.36, 0.92, 0.05), Vector3(0, 1.45, -0.005), gold, 0.02)
-	Kit.add_box(board, Vector3(1.28, 0.84, 0.04), Vector3(0, 1.45, 0), Kit.mat(Color(0.14, 0.18, 0.24), 0.6))
-	var help := Kit.add_label(board, "WELCOME TO %s!\n\nLeft stick:  walk     Right stick:  turn\nGrip:  grab things     Trigger:  press buttons\nY / Menu button:  menu (room code, travel, voice)\n\nOut back: fire pit, BBQ, pool, cornhole, music.\nTry the cake on the table..." % NAME, 0.042, Vector3(0, 1.45, 0.025))
+	Kit.add_box(board, Vector3(1.28, 0.84, 0.04), Vector3(0, 1.45, 0.01), Kit.mat(Color(0.14, 0.18, 0.24), 0.6))
+	var help := Kit.add_label(board, "WELCOME TO %s!\n\nLeft stick:  walk     Right stick:  turn\nGrip:  grab things     Trigger:  press buttons\nY / Menu button:  menu (room code, travel, voice)\n\nOut back: fire pit, BBQ, pool, hot tub, cornhole, music.\nTry the cake on the table..." % NAME, 0.042, Vector3(0, 1.45, 0.045))
 	help.width = 1.2 / help.pixel_size
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
+const CARPET_SHADER := """
+shader_type spatial;
+// Arcade carpet: neon shapes (rings, triangles, zigzags, dots) scattered on black.
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+varying vec3 wpos;
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	vec2 p = wpos.xz * 2.2;
+	float fw = length(fwidth(p));
+	vec3 col = vec3(0.02, 0.015, 0.04);
+	float glow = 0.0;
+	vec3 neon = vec3(0.0);
+	for (int k = 0; k < 2; k++) {
+		vec2 q = p + float(k) * vec2(0.37, 0.71);
+		vec2 cell = floor(q);
+		vec2 f = fract(q) - 0.5;
+		float h = hash(cell + float(k) * 17.0);
+		float h2 = hash(cell + 3.7);
+		vec3 c = 0.5 + 0.5 * cos(6.2831 * (h2 + vec3(0.0, 0.33, 0.67)));
+		c = normalize(c + 0.05) * 1.1;
+		float ang = h * 6.2831;
+		vec2 r = vec2(cos(ang) * f.x - sin(ang) * f.y, sin(ang) * f.x + cos(ang) * f.y);
+		float d;
+		if (h < 0.3) { d = abs(length(r) - 0.22) - 0.035; }
+		else if (h < 0.55) { vec2 a = abs(r); d = max(a.x * 0.866 + r.y * 0.5, -r.y) - 0.16; d = abs(d) - 0.03; }
+		else if (h < 0.8) { d = abs(r.y - 0.08 * sin(r.x * 28.0)) - 0.025; d = max(d, abs(r.x) - 0.32); }
+		else { d = length(r) - 0.07; }
+		float m = 1.0 - smoothstep(0.0, max(0.015, fw * 0.6), d);
+		neon = mix(neon, c, m);
+		glow = max(glow, m);
+	}
+	// Far away the shapes would shimmer: fade to their average colour.
+	float fade = smoothstep(0.05, 0.15, fw);
+	glow = mix(glow, 0.0, fade);
+	neon = mix(neon, vec3(0.6, 0.55, 0.75), fade);
+	ALBEDO = mix(col, neon * 0.8, glow);
+	EMISSION = neon * glow * 0.4;
+	ROUGHNESS = 1.0;
+	SPECULAR = 0.0;
+}
+"""
+
+
 func _game_room() -> void:
-	var carpet := Kit.tmat(Color("2a2e3d"), "carpet", 2.0, 1.0)
-	var wall := Kit.tmat(Color("1d3a4a"), "plaster", 0.5, 0.9)
-	var ceiling := Kit.mat(Color("181b22"), 0.9)
-	_room(-7, 7, -19, -7, 4.0, carpet, wall, ceiling, Kit.mat(Color("101418"), 0.5), {"s": 0.0})
-	# Neon trim and sign.
-	for z: float in [-18.74, -7.26]:
-		Kit.add_box(self, Vector3(13.4, 0.04, 0.03), Vector3(0, 3.6, z), Kit.flat(Color(0.2, 0.9, 1.0)))
-	for x: float in [-6.74, 6.74]:
-		Kit.add_box(self, Vector3(0.03, 0.04, 11.4), Vector3(x, 3.6, -13), Kit.flat(Color(1.0, 0.3, 0.8)))
-	_sign(Vector3(0, 3.0, -18.76), 0.0, "GAME ROOM", 0.45, Color(1.0, 0.35, 0.85))
-	# Arcade cabinets along the north wall (decoration).
-	var screens := [Color(0.2, 0.9, 0.5), Color(1.0, 0.6, 0.2), Color(0.4, 0.6, 1.0), Color(1.0, 0.3, 0.4)]
-	var cab := Kit.mat(Color(0.1, 0.1, 0.14), 0.4, 0.2)
+	# The arcade: a big dark hall (28 x 20 m) with a neon carpet, neon tubes and the bar.
+	var carpet := ShaderMaterial.new()
+	carpet.shader = Shader.new()
+	carpet.shader.code = CARPET_SHADER
+	var wall := Kit.tmat(Color("1b1530"), "plaster", 0.5, 0.9)
+	var ceiling := Kit.mat(Color("0c0b14"), 0.9)
+	_room(-14, 14, -27, -7, 4.5, carpet, wall, ceiling, Kit.mat(Color("0a0a12"), 0.5), {"s": 0.0})
+	# Neon tubes along the walls (two colours), and ceiling light panels.
+	var cyan := Kit.flat(Color(0.2, 0.95, 1.0))
+	var pink := Kit.flat(Color(1.0, 0.25, 0.75))
+	var tube := func(a: Vector3, b: Vector3, m: Material) -> void:
+		var mi := MeshInstance3D.new()
+		mi.mesh = Kit.tube_mesh([PackedVector3Array([a, b])], 0.018, 6)
+		mi.material_override = m
+		mi.layers = Kit.vis_layers
+		add_child(mi)
+	for y: Array in [[4.0, cyan], [2.4, pink]]:
+		tube.call(Vector3(-13.75, y[0], -26.75), Vector3(13.75, y[0], -26.75), y[1])
+		tube.call(Vector3(-13.75, y[0], -26.75), Vector3(-13.75, y[0], -7.25), y[1])
+		tube.call(Vector3(13.75, y[0], -26.75), Vector3(13.75, y[0], -7.25), y[1])
+		tube.call(Vector3(-13.75, y[0], -7.25), Vector3(-1.4, y[0], -7.25), y[1])
+		tube.call(Vector3(1.4, y[0], -7.25), Vector3(13.75, y[0], -7.25), y[1])
+	var panel := Kit.flat(Color(0.75, 0.78, 0.95))
+	for x: float in [-8.0, 0.0, 8.0]:
+		for z: float in [-11.5, -17.0, -22.5]:
+			Kit.add_box(self, Vector3(1.6, 0.03, 0.5), Vector3(x, 4.47, z), panel)
+	var title := _sign(Vector3(0, 3.35, -26.76), 0.0, "WORLDWIDE ARCADE", 0.6, Color(1.0, 0.3, 0.85))
+	title.outline_size = 24
+	title.outline_modulate = Color(1.0, 0.1, 0.6, 0.35)
+	var sub := _sign(Vector3(0, 2.85, -26.76), 0.0, "★  HIGH SCORES  ·  NO QUARTERS NEEDED  ★", 0.16, Color(0.3, 0.95, 1.0))
+	sub.outline_size = 12
+	sub.outline_modulate = Color(0.1, 0.6, 1.0, 0.3)
+	# Optical illusions with an arcade feel.
+	_painting(Vector3(-6.0, 2.2, -7.23), PI, Vector2(1.5, 1.5), 14)
+	_painting(Vector3(6.0, 2.2, -7.23), PI, Vector2(2.0, 1.0), 15)
+	_painting(Vector3(-9.0, 3.0, -26.77), 0.0, Vector2(1.6, 1.1), 10)
+	_painting(Vector3(13.77, 2.3, -22.0), -PI / 2, Vector2(1.5, 1.2), 5)
+	_bar()
+	# High-top tables with neon-ringed tops and chrome stools in the middle of the hall.
+	var chrome := Kit.mat(Color(0.82, 0.84, 0.88), 0.15, 0.7)
+	var top := Kit.mat(Color(0.05, 0.05, 0.07), 0.15, 0.3)
+	for t: Array in [[Vector3(-2.6, 0, -17.2), Color(0.2, 0.95, 1.0)], [Vector3(2.6, 0, -17.2), Color(1.0, 0.25, 0.75)],
+			[Vector3(0.0, 0, -20.6), Color(1.0, 0.8, 0.2)]]:
+		var c: Vector3 = t[0]
+		Kit.add_cylinder(self, 0.3, 0.03, c + Vector3(0, 0.015, 0), chrome, 0, 0.26, 24)
+		Kit.add_cylinder(self, 0.04, 1.05, c + Vector3(0, 0.55, 0), chrome, Kit.LAYER_FURNITURE, -1.0, 12)
+		Kit.add_cylinder(self, 0.4, 0.04, c + Vector3(0, 1.08, 0), top, Kit.LAYER_FURNITURE, -1.0, 32)
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.392
+		tm.outer_radius = 0.412
+		tm.rings = 40
+		tm.ring_segments = 6
+		ring.mesh = tm
+		ring.material_override = Kit.flat(t[1])
+		ring.position = c + Vector3(0, 1.08, 0)
+		ring.layers = Kit.vis_layers
+		add_child(ring)
+		for k in 3:
+			var a := TAU * k / 3.0 + 0.4
+			_stool(c + Vector3(cos(a), 0, sin(a)) * 0.68, _fabric(t[1].darkened(0.45)))
+	# A sofa and a table for watching.
+	_sofa(Vector3(4.5, 0, -7.75), PI, Color("4b2a6b"), 2.1, Color("2ed6d6"))
+	_sofa(Vector3(-4.5, 0, -7.75), PI, Color("4b2a6b"), 2.1, Color("ff6fb5"))
+	for x: float in [-8.0, 0.0, 8.0]:
+		for z: float in [-12.0, -21.5]:
+			Kit.omni(self, Vector3(x, 4.1, z), Color(0.85, 0.85, 1.0), 1.0, 9.0)
+
+
+## A chrome bar stool: round base, column, foot ring, padded seat.
+func _stool(p: Vector3, seat: Material) -> void:
+	var chrome := Kit.mat(Color(0.82, 0.84, 0.88), 0.15, 0.7)
+	Kit.add_cylinder(self, 0.22, 0.025, p + Vector3(0, 0.0125, 0), chrome, 0, 0.18, 20)
+	Kit.add_cylinder(self, 0.028, 0.72, p + Vector3(0, 0.37, 0), chrome, Kit.LAYER_FURNITURE, -1.0, 10)
+	var ring := MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.15
+	tm.outer_radius = 0.17
+	ring.mesh = tm
+	ring.material_override = chrome
+	ring.position = p + Vector3(0, 0.3, 0)
+	ring.layers = Kit.vis_layers
+	add_child(ring)
+	Kit.add_cylinder(self, 0.2, 0.09, p + Vector3(0, 0.77, 0), seat, 0, 0.21, 20)
+	Kit.add_cylinder(self, 0.205, 0.02, p + Vector3(0, 0.72, 0), chrome, 0, -1.0, 20)
+
+
+## The arcade bar along the west wall: a curved-front counter with a lit strip, a polished top
+## with taps, a mirrored back bar with glowing shelves of bottles, and chrome stools.
+func _bar() -> void:
+	var z0 := -21.0
+	var z1 := -13.0
+	var zc := (z0 + z1) / 2.0
+	var length := z1 - z0
+	var front_x := -11.9
+	var wood := _wood(Color("2a1810"), 0.35)
+	var chrome := Kit.mat(Color(0.82, 0.84, 0.88), 0.15, 0.7)
+	var black := Kit.mat(Color(0.03, 0.03, 0.04), 0.3, 0.2)
+	# Counter body with vertical panels, a foot rail, a glowing strip and a granite top.
+	Kit.add_rbox(self, Vector3(0.6, 1.05, length), Vector3(front_x - 0.3, 0.525, zc), wood, 0.03, Kit.LAYER_FURNITURE)
+	for i in int(length / 0.8):
+		Kit.add_rbox(self, Vector3(0.02, 0.8, 0.7), Vector3(front_x + 0.005, 0.5, z0 + 0.4 + i * 0.8), Kit.tmat(Color("3d2416"), "grain", 3.0, 0.3), 0.01)
+	Kit.add_box(self, Vector3(0.02, 0.03, length), Vector3(front_x + 0.02, 0.95, zc), Kit.flat(Color(1.0, 0.35, 0.8)))
+	Kit.add_cylinder(self, 0.025, length, Vector3(front_x + 0.2, 0.22, zc), chrome, 0, -1.0, 12, Vector3(PI / 2, 0, 0))
+	for i in 6:
+		Kit.add_cylinder(self, 0.012, 0.2, Vector3(front_x + 0.1, 0.22, z0 + 0.5 + i * 1.4), chrome, 0, -1.0, 6, Vector3(0, 0, PI / 2))
+	var granite := Kit.tmat(Color(0.12, 0.12, 0.14), "pavers", 3.0, 0.12)
+	Kit.add_rbox(self, Vector3(0.8, 0.06, length + 0.1), Vector3(front_x - 0.28, 1.08, zc), granite, 0.025)
+	# Beer taps and a tray of glasses.
 	for i in 4:
-		var p := _pivot(Vector3(-4.5 + i * 1.1, 0, -18.4), 0.0)
-		var screen: Color = screens[i]
-		Kit.add_rbox(p, Vector3(0.8, 1.15, 0.7), Vector3(0, 0.575, 0), cab, 0.03, Kit.LAYER_FURNITURE)
-		Kit.add_rbox(p, Vector3(0.8, 0.75, 0.45), Vector3(0, 1.5, -0.12), cab, 0.03)
-		Kit.add_box(p, Vector3(0.6, 0.45, 0.02), Vector3(0, 1.45, 0.11), Kit.flat(screen), 0, Vector3(-0.2, 0, 0))
-		Kit.add_rbox(p, Vector3(0.74, 0.08, 0.32), Vector3(0, 1.1, 0.3), Kit.mat(Color(0.15, 0.15, 0.2)), 0.02, 0, Vector3(0.25, 0, 0))
-		Kit.add_sphere(p, 0.025, Vector3(-0.15, 1.17, 0.3), Kit.mat(Color(0.9, 0.1, 0.1), 0.3), 0, 8)
-		for b in 3:
-			Kit.add_cylinder(p, 0.018, 0.02, Vector3(0.05 + b * 0.07, 1.155, 0.32), Kit.mat(screen, 0.3), 0, -1.0, 10)
-		Kit.add_rbox(p, Vector3(0.82, 0.18, 0.5), Vector3(0, 1.95, -0.1), Kit.flat(screen.darkened(0.3)), 0.02)
-	# A bar along the west wall with stools, bottles on a back shelf.
-	var wood := _wood(Color("3b2618"), 0.4)
-	Kit.add_rbox(self, Vector3(0.6, 1.05, 4.0), Vector3(-6.2, 0.525, -13.0), wood, 0.03, Kit.LAYER_FURNITURE)
-	Kit.add_rbox(self, Vector3(0.78, 0.05, 4.1), Vector3(-6.15, 1.07, -13.0), Kit.mat(Color("111111"), 0.15, 0.3), 0.02)
-	Kit.add_rbox(self, Vector3(0.25, 0.03, 3.4), Vector3(-6.66, 1.6, -13.0), wood, 0.01)
+		var tz := z0 + 0.6 + i * 0.3
+		Kit.add_cylinder(self, 0.025, 0.35, Vector3(front_x - 0.5, 1.28, tz), chrome, 0, -1.0, 10)
+		Kit.add_cylinder(self, 0.012, 0.12, Vector3(front_x - 0.43, 1.42, tz), chrome, 0, -1.0, 8, Vector3(0, 0, PI / 2))
+		Kit.add_rbox(self, Vector3(0.03, 0.12, 0.03), Vector3(front_x - 0.37, 1.5, tz), Kit.mat([Color(0.85, 0.15, 0.15), Color(0.95, 0.8, 0.2),
+			Color(0.15, 0.4, 0.85), Color(0.1, 0.6, 0.3)][i], 0.4), 0.01)
+	# Back bar on the wall: a dark mirror, three glass shelves lit from below, rows of bottles.
+	var wall_x := -13.78
+	Kit.add_box(self, Vector3(0.03, 1.7, length - 1.0), Vector3(wall_x + 0.02, 2.05, zc), Kit.mat(Color(0.25, 0.27, 0.32), 0.05, 0.9))
+	Kit.add_rbox(self, Vector3(0.5, 0.9, length - 0.6), Vector3(wall_x + 0.25, 0.45, zc), wood, 0.02, Kit.LAYER_FURNITURE)
+	Kit.add_rbox(self, Vector3(0.52, 0.04, length - 0.5), Vector3(wall_x + 0.26, 0.92, zc), granite, 0.01)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 5
+	rng.seed = 11
 	var bottle_x: Array[Transform3D] = []
 	var bottle_c: Array = []
-	for i in 14:
-		var h := rng.randf_range(0.8, 1.2)
-		bottle_x.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1, h, 1)), Vector3(-6.66, 1.615 + 0.14 * h, -14.6 + i * 0.24)))
-		bottle_c.append([Color(0.2, 0.5, 0.2, 1), Color(0.55, 0.3, 0.1, 1), Color(0.75, 0.75, 0.8, 1), Color(0.5, 0.1, 0.15, 1)][i % 4])
-	Kit.add_multimesh(self, Kit.capsule_mesh(0.035, 0.28, 10), bottle_x, Kit.mm_mat(0.15), bottle_c)
-	for i in 4:
-		var z := -14.4 + i * 0.95
-		Kit.add_cylinder(self, 0.03, 0.72, Vector3(-5.5, 0.36, z), Kit.mat(Color(0.7, 0.7, 0.72), 0.3, 0.9), 0, -1.0, 8)
-		Kit.add_cylinder(self, 0.2, 0.025, Vector3(-5.5, 0.015, z), Kit.mat(Color(0.7, 0.7, 0.72), 0.3, 0.9), 0, -1.0, 16)
-		Kit.add_rbox(self, Vector3(0.4, 0.08, 0.4), Vector3(-5.5, 0.76, z), _fabric(Color("b3283a")), 0.035)
-	# A sofa to watch from.
-	_sofa(Vector3(2.4, 0, -8.3), PI, Color("4b2a6b"), 1.6)
-	Kit.omni(self, Vector3(-2.6, 3.4, -13.0), Color(0.9, 0.95, 1.0), 1.5, 8.0)
-	Kit.omni(self, Vector3(3.8, 3.4, -13.0), Color(0.95, 0.9, 1.0), 1.3, 8.0)
-	Kit.omni(self, Vector3(0, 3.0, -9.0), Color(1.0, 0.85, 0.95), 0.6, 6.0)
+	var neck_x: Array[Transform3D] = []
+	var palette := [Color(0.15, 0.45, 0.2), Color(0.6, 0.32, 0.08), Color(0.85, 0.85, 0.9), Color(0.45, 0.08, 0.12),
+		Color(0.2, 0.35, 0.7), Color(0.9, 0.7, 0.25), Color(0.05, 0.05, 0.06)]
+	for s in 3:
+		var y := 1.35 + s * 0.45
+		Kit.add_box(self, Vector3(0.24, 0.02, length - 1.2), Vector3(wall_x + 0.14, y, zc), Kit.mat(Color(0.7, 0.85, 0.9, 0.5), 0.05))
+		Kit.add_box(self, Vector3(0.02, 0.012, length - 1.2), Vector3(wall_x + 0.245, y - 0.015, zc), Kit.flat(Color(1.0, 0.75, 0.45) if s != 1 else Color(0.4, 0.8, 1.0)))
+		var z := z0 + 0.7
+		while z < z1 - 0.7:
+			var h := rng.randf_range(0.85, 1.25)
+			bottle_x.append(Transform3D(Basis.IDENTITY.scaled(Vector3(1, h, 1)), Vector3(wall_x + 0.14, y + 0.01 + 0.12 * h, z)))
+			neck_x.append(Transform3D(Basis.IDENTITY, Vector3(wall_x + 0.14, y + 0.01 + 0.24 * h + 0.04, z)))
+			bottle_c.append(palette[rng.randi() % palette.size()])
+			z += rng.randf_range(0.11, 0.16)
+	Kit.add_multimesh(self, Kit.cylinder_mesh(0.035, 0.24, -1.0, 12), bottle_x, Kit.mm_mat(0.12), bottle_c)
+	Kit.add_multimesh(self, Kit.cylinder_mesh(0.012, 0.08, 0.016, 8), neck_x, Kit.mm_mat(0.12), bottle_c)
+	var sign := _sign(Vector3(wall_x + 0.04, 3.3, zc), PI / 2, "THE  WORLDWIDE  BAR", 0.3, Color(1.0, 0.7, 0.3))
+	sign.outline_size = 16
+	sign.outline_modulate = Color(1.0, 0.4, 0.1, 0.35)
+	# Chrome stools with red seats.
+	var red := _fabric(Color("b3283a"))
+	for i in 6:
+		_stool(Vector3(front_x + 0.55, 0, z0 + 0.8 + i * 1.3), red)
+	var warm := Kit.omni(self, Vector3(-12.6, 2.9, zc), Color(1.0, 0.78, 0.55), 1.1, 6.0)
+	warm.light_cull_mask = Kit.VIS_INDOOR
 
 
 func _gym() -> void:
@@ -579,35 +849,86 @@ func _lounge() -> void:
 	var ceiling := Kit.mat(Color("3a2a20"), 0.9)
 	var panel := Kit.tmat(Color("4a2f1f"), "planks", 1.0, 0.5)
 	_room(-21, -7, -7, 7, 4.0, floor_m, wall, ceiling, _wood(Color("2e1c12"), 0.4), {"e": 0.0}, panel)
-	# Fireplace on the west wall: a stone surround with a real opening, a sooty firebox behind,
-	# a hearth in front and a wooden mantel. The fire burns inside.
-	var stone := Kit.tmat(Color("8d877e"), "pavers", 1.2, 0.95)
+	# Fireplace on the west wall: a plaster chimney breast to the ceiling, a carved marble
+	# surround (pilasters with capitals, a frieze and a moulded mantel shelf), a sooty brick
+	# firebox, a marble hearth, iron andirons, a tool set and a basket of logs.
+	var plaster := Kit.tmat(Color("8a6352"), "plaster", 0.5, 0.9)
+	var marble := Kit.tmat(Color("e9e3d8"), "tiles", 0.12, 0.25)
+	var marble_dk := Kit.tmat(Color("cfc6b6"), "tiles", 0.12, 0.3)
 	var soot := Kit.tmat(Color(0.12, 0.1, 0.09), "bricks", 1.5, 0.95)
-	var face_x := -20.25   # front face of the surround
-	Kit.add_rbox(self, Vector3(0.55, 2.4, 0.75), Vector3(face_x - 0.275, 1.2, -1.05), stone, 0.03, Kit.LAYER_FURNITURE)
-	Kit.add_rbox(self, Vector3(0.55, 2.4, 0.75), Vector3(face_x - 0.275, 1.2, 1.05), stone, 0.03, Kit.LAYER_FURNITURE)
-	Kit.add_rbox(self, Vector3(0.55, 1.4, 1.4), Vector3(face_x - 0.275, 1.7, 0), stone, 0.03, Kit.LAYER_FURNITURE)
-	Kit.add_box(self, Vector3(0.04, 1.0, 1.4), Vector3(-20.78, 0.5, 0), soot)
-	for sz: float in [-0.68, 0.68]:
-		Kit.add_box(self, Vector3(0.55, 1.0, 0.04), Vector3(face_x - 0.275, 0.5, sz), soot)
-	Kit.add_box(self, Vector3(0.6, 0.04, 1.4), Vector3(face_x - 0.27, 0.02, 0), Kit.mat(Color(0.08, 0.07, 0.06)), Kit.LAYER_FURNITURE)
-	Kit.add_rbox(self, Vector3(0.75, 0.08, 2.4), Vector3(face_x + 0.32, 0.04, 0), stone, 0.02, Kit.LAYER_FURNITURE)
-	var mantel := _wood(Color("3b2618"), 0.35)
-	Kit.add_rbox(self, Vector3(0.36, 0.12, 2.9), Vector3(face_x + 0.05, 2.46, 0), mantel, 0.025)
-	Kit.add_rbox(self, Vector3(0.24, 0.06, 2.7), Vector3(face_x + 0.02, 2.37, 0), mantel, 0.02)
+	var iron := Kit.mat(Color(0.08, 0.08, 0.09), 0.6, 0.5)
 	var brass := Kit.mat(Color(0.75, 0.6, 0.3), 0.3, 0.85)
-	for sz: float in [-1.15, 1.15]:
-		Kit.add_cylinder(self, 0.045, 0.03, Vector3(face_x + 0.05, 2.535, sz), brass, 0, 0.035, 12)
-		Kit.add_cylinder(self, 0.014, 0.2, Vector3(face_x + 0.05, 2.65, sz), brass, 0, 0.012, 8)
-		Kit.add_cylinder(self, 0.022, 0.16, Vector3(face_x + 0.05, 2.83, sz), Kit.mat(Color(0.97, 0.95, 0.9)), 0, -1.0, 10)
-		Kit.add_sphere(self, 0.011, Vector3(face_x + 0.05, 2.93, sz), Kit.mat(Color(1.0, 0.8, 0.4), 0.9, 0.0, 4.0), 0, 6)
-	# Mantel clock.
-	Kit.add_rbox(self, Vector3(0.12, 0.24, 0.3), Vector3(face_x + 0.05, 2.64, 0), mantel, 0.04)
-	Kit.add_cylinder(self, 0.09, 0.01, Vector3(face_x + 0.115, 2.66, 0), Kit.mat(Color(0.96, 0.94, 0.88)), 0, -1.0, 16, Vector3(0, 0, PI / 2))
-	var fire := Fire.new(0.75, 2.0, false)
-	fire.position = Vector3(face_x - 0.3, 0.04, 0)
+	var face_x := -20.25   # front face of the chimney breast
+	Kit.add_box(self, Vector3(0.55, 4.0, 0.75), Vector3(face_x - 0.275, 2.0, -1.05), plaster, Kit.LAYER_FURNITURE)
+	Kit.add_box(self, Vector3(0.55, 4.0, 0.75), Vector3(face_x - 0.275, 2.0, 1.05), plaster, Kit.LAYER_FURNITURE)
+	Kit.add_box(self, Vector3(0.55, 3.0, 1.4), Vector3(face_x - 0.275, 2.5, 0), plaster, Kit.LAYER_FURNITURE)
+	Kit.add_box(self, Vector3(0.05, 1.0, 1.4), Vector3(-20.775, 0.5, 0), soot)
+	for sz: float in [-0.68, 0.68]:
+		Kit.add_box(self, Vector3(0.53, 1.0, 0.04), Vector3(face_x - 0.275, 0.5, sz), soot)
+	Kit.add_box(self, Vector3(0.6, 0.04, 1.4), Vector3(face_x - 0.27, 0.02, 0), Kit.mat(Color(0.08, 0.07, 0.06)), Kit.LAYER_FURNITURE)
+	# Marble surround.
+	for sz: float in [-1.0, 1.0]:
+		var z := sz * 0.84
+		Kit.add_box(self, Vector3(0.1, 0.12, 0.3), Vector3(face_x + 0.05, 0.06, z), marble_dk)
+		Kit.add_box(self, Vector3(0.07, 1.0, 0.22), Vector3(face_x + 0.035, 0.6, z), marble)
+		for k in 3:
+			Kit.add_box(self, Vector3(0.012, 0.86, 0.025), Vector3(face_x + 0.072, 0.6, z - 0.06 + k * 0.06), marble_dk)
+		Kit.add_rbox(self, Vector3(0.12, 0.16, 0.28), Vector3(face_x + 0.06, 1.18, z), marble_dk, 0.02)
+		Kit.add_sphere(self, 0.05, Vector3(face_x + 0.1, 1.18, z), marble, 0, 10)
+	Kit.add_box(self, Vector3(0.07, 0.26, 1.46), Vector3(face_x + 0.035, 1.13, 0), marble)
+	Kit.add_rbox(self, Vector3(0.03, 0.12, 0.44), Vector3(face_x + 0.08, 1.13, 0), marble_dk, 0.02)
+	Kit.add_box(self, Vector3(0.025, 0.02, 1.46), Vector3(face_x + 0.075, 1.0, 0), marble_dk)
+	Kit.add_rbox(self, Vector3(0.26, 0.05, 2.1), Vector3(face_x + 0.1, 1.29, 0), marble_dk, 0.015)
+	Kit.add_rbox(self, Vector3(0.34, 0.06, 2.24), Vector3(face_x + 0.12, 1.345, 0), marble, 0.02, Kit.LAYER_FURNITURE)
+	# Hearth.
+	Kit.add_rbox(self, Vector3(0.8, 0.06, 2.3), Vector3(face_x + 0.36, 0.03, 0), marble, 0.015, Kit.LAYER_FURNITURE)
+	Kit.add_box(self, Vector3(0.6, 0.002, 1.4), Vector3(face_x + 0.32, 0.061, 0), marble_dk)
+	# Andirons in front of the logs, and an iron grate.
+	for sz: float in [-0.32, 0.32]:
+		Kit.add_box(self, Vector3(0.5, 0.03, 0.03), Vector3(face_x - 0.28, 0.06, sz), iron)
+		Kit.add_cylinder(self, 0.02, 0.3, Vector3(face_x - 0.04, 0.17, sz), iron, 0, 0.012, 8)
+		Kit.add_sphere(self, 0.04, Vector3(face_x - 0.04, 0.35, sz), brass, 0, 12)
+		Kit.add_cylinder(self, 0.03, 0.04, Vector3(face_x - 0.04, 0.02, sz), iron, 0, 0.04, 8)
+	for k in 5:
+		Kit.add_box(self, Vector3(0.03, 0.03, 0.6), Vector3(face_x - 0.45 + k * 0.08, 0.09, 0), iron)
+	# Fire tools on a stand at the right, a log basket at the left.
+	var tp := Vector3(face_x + 0.35, 0, 1.4)
+	Kit.add_cylinder(self, 0.12, 0.02, tp + Vector3(0, 0.07, 0), iron, 0, -1.0, 16)
+	Kit.add_cylinder(self, 0.012, 0.75, tp + Vector3(0, 0.45, 0), iron, 0, -1.0, 8)
+	Kit.add_sphere(self, 0.03, tp + Vector3(0, 0.84, 0), brass, 0, 10)
+	for k in 3:
+		var a := TAU * k / 3.0
+		var off := Vector3(cos(a) * 0.06, 0, sin(a) * 0.06)
+		Kit.add_cylinder(self, 0.008, 0.66, tp + off + Vector3(0, 0.42, 0), iron, 0, -1.0, 6)
+		Kit.add_sphere(self, 0.018, tp + off + Vector3(0, 0.76, 0), brass, 0, 8)
+	Kit.add_box(self, Vector3(0.1, 0.12, 0.02), tp + Vector3(cos(0.0) * 0.06, 0.13, 0), iron)
+	Kit.add_box(self, Vector3(0.08, 0.1, 0.05), tp + Vector3(cos(TAU / 3.0) * 0.06, 0.12, sin(TAU / 3.0) * 0.06), Kit.mat(Color(0.25, 0.2, 0.14), 0.9))
+	var bp := Vector3(face_x + 0.4, 0, -1.45)
+	Kit.add_cylinder(self, 0.24, 0.32, bp + Vector3(0, 0.16, 0), Kit.tmat(Color(0.55, 0.42, 0.28), "fabric", 10.0, 0.9), Kit.LAYER_FURNITURE, 0.28, 16)
+	var bark := Kit.tmat(Color(0.32, 0.22, 0.14), "grain", 6.0, 0.95)
+	for k in 6:
+		var a := TAU * k / 6.0
+		Kit.add_cylinder(self, 0.045, 0.6, bp + Vector3(cos(a) * 0.12, 0.38 + (k % 2) * 0.05, sin(a) * 0.1), bark, 0, -1.0, 8, Vector3(PI / 2, a * 0.3, 0.15))
+	var mantel := _wood(Color("3b2618"), 0.35)
+	var top_y := 1.375
+	for sz: float in [-0.95, 0.95]:
+		Kit.add_cylinder(self, 0.045, 0.03, Vector3(face_x + 0.12, top_y + 0.015, sz), brass, 0, 0.035, 12)
+		Kit.add_cylinder(self, 0.014, 0.2, Vector3(face_x + 0.12, top_y + 0.13, sz), brass, 0, 0.012, 8)
+		Kit.add_cylinder(self, 0.022, 0.16, Vector3(face_x + 0.12, top_y + 0.31, sz), Kit.mat(Color(0.97, 0.95, 0.9)), 0, -1.0, 10)
+		Kit.add_sphere(self, 0.011, Vector3(face_x + 0.12, top_y + 0.41, sz), Kit.mat(Color(1.0, 0.8, 0.4), 0.9, 0.0, 4.0), 0, 6)
+	# Mantel clock, and a pair of little vases.
+	Kit.add_rbox(self, Vector3(0.12, 0.24, 0.3), Vector3(face_x + 0.1, top_y + 0.12, 0), mantel, 0.04)
+	Kit.add_cylinder(self, 0.09, 0.01, Vector3(face_x + 0.165, top_y + 0.14, 0), Kit.mat(Color(0.96, 0.94, 0.88)), 0, -1.0, 16, Vector3(0, 0, PI / 2))
+	for sz: float in [-0.5, 0.5]:
+		Kit.add_lathe(self, PackedVector2Array([Vector2(0, 0), Vector2(0.03, 0), Vector2(0.05, 0.05), Vector2(0.045, 0.11), Vector2(0.02, 0.15),
+			Vector2(0.03, 0.18), Vector2(0, 0.18)]), Vector3(face_x + 0.1, top_y, sz), Kit.mat(Color(0.15, 0.3, 0.45), 0.2, 0.1), 14)
+	var fire := Fire.new(0.95, 2.4, false)
+	fire.position = Vector3(face_x - 0.3, 0.06, 0)
 	add_child(fire)
-	_painting(Vector3(-20.77, 3.3, 0), PI / 2, Vector2(1.6, 0.8), Color("1c2b3a"), Color("d9822b"))
+	_painting(Vector3(-20.21, 2.35, 0), PI / 2, Vector2(1.3, 0.9), 13, false)
+	_painting(Vector3(-18.6, 2.35, 6.77), PI, Vector2(1.5, 1.1), 9)
+	_painting(Vector3(-7.23, 2.35, -4.0), -PI / 2, Vector2(1.3, 1.3), 7)
+	_painting(Vector3(-7.23, 2.35, 4.0), -PI / 2, Vector2(1.6, 1.1), 4)
 	# Seating round a rug facing the fire.
 	Kit.add_rbox(self, Vector3(4.2, 0.014, 4.6), Vector3(-17.4, 0.007, 0), Kit.tmat(Color("2d4b3e"), "carpet", 3.0, 1.0), 0.006)
 	Kit.add_box(self, Vector3(3.8, 0.016, 4.2), Vector3(-17.4, 0.008, 0), Kit.tmat(Color("3b6150"), "carpet", 3.0, 1.0))
@@ -615,6 +936,54 @@ func _lounge() -> void:
 	_sofa(Vector3(-17.6, 0, -2.3), 0.0, Color("8c2f39"), 2.0, Color("e0c27a"))
 	_sofa(Vector3(-17.6, 0, 2.3), PI, Color("8c2f39"), 2.0, Color("e0c27a"))
 	_table(Vector3(-17.6, 0, 0), Vector3(1.2, 0.4, 1.4), mantel, mantel)
+	# On the coffee table: a stack of books, a tray of candles, a vase of flowers.
+	var ct := Vector3(-17.6, 0.4, 0)
+	for k in 3:
+		Kit.add_rbox(self, Vector3(0.26 - k * 0.03, 0.04, 0.19 - k * 0.02), ct + Vector3(0.2, 0.02 + k * 0.04, -0.35), _fabric([Color("7a2030"),
+			Color("1e3d5c"), Color("c9a65a")][k]), 0.005, 0, Vector3(0, k * 0.25, 0))
+	Kit.add_rbox(self, Vector3(0.36, 0.02, 0.2), ct + Vector3(-0.15, 0.01, 0.3), brass, 0.008)
+	for k in 3:
+		Kit.add_cylinder(self, 0.03, 0.08 + k * 0.04, ct + Vector3(-0.27 + k * 0.12, 0.06 + k * 0.02, 0.3), Kit.mat(Color(0.96, 0.93, 0.86)), 0, -1.0, 10)
+		Kit.add_sphere(self, 0.008, ct + Vector3(-0.27 + k * 0.12, 0.11 + k * 0.04, 0.3), Kit.mat(Color(1.0, 0.8, 0.4), 0.9, 0.0, 4.0), 0, 6)
+	Kit.add_lathe(self, PackedVector2Array([Vector2(0, 0), Vector2(0.05, 0), Vector2(0.07, 0.06), Vector2(0.055, 0.17), Vector2(0.03, 0.22),
+		Vector2(0.04, 0.25), Vector2(0, 0.25)]), ct + Vector3(0.25, 0, 0.25), Kit.mat(Color(0.9, 0.88, 0.82), 0.15, 0.05), 16)
+	var petals: Array[Transform3D] = []
+	var petal_c: Array = []
+	var frng := RandomNumberGenerator.new()
+	frng.seed = 21
+	for k in 9:
+		var a := frng.randf() * TAU
+		var head := ct + Vector3(0.25, 0, 0.25) + Vector3(cos(a) * 0.08, 0.36 + frng.randf() * 0.1, sin(a) * 0.08)
+		Kit.add_cylinder(self, 0.004, head.y - ct.y - 0.2, (head + ct + Vector3(0.25, 0.2, 0.25)) / 2.0, Kit.mat(Color(0.25, 0.4, 0.15)), 0, -1.0, 4,
+			Vector3(sin(a) * 0.2, 0, -cos(a) * 0.2))
+		for j in 5:
+			var pa := TAU * j / 5.0
+			petals.append(Transform3D(Basis(Vector3.UP, pa) * Basis(Vector3.RIGHT, -0.6) * Basis.from_scale(Vector3(0.025, 0.006, 0.04)),
+				head + Vector3(cos(pa) * 0.025, 0, sin(pa) * 0.025)))
+			petal_c.append([Color(0.95, 0.85, 0.9), Color(0.85, 0.2, 0.3), Color(1.0, 0.75, 0.3)][k % 3])
+	Kit.add_multimesh(self, Kit.sphere_mesh(1.0, 6), petals, Kit.mm_mat(0.6), petal_c)
+	# A library globe by the bookshelves.
+	var gp := Vector3(-12.9, 0, -5.7)
+	Kit.add_lathe(self, PackedVector2Array([Vector2(0, 0), Vector2(0.2, 0), Vector2(0.2, 0.03), Vector2(0.05, 0.06), Vector2(0.035, 0.5),
+		Vector2(0.06, 0.6), Vector2(0, 0.62)]), gp, mantel, 16)
+	Kit.add_sphere(self, 0.25, gp + Vector3(0, 0.88, 0), Kit.tmat(Color(0.75, 0.68, 0.48), "plaster", 2.0, 0.5), 0, 24)
+	var meridian := MeshInstance3D.new()
+	var mtm := TorusMesh.new()
+	mtm.inner_radius = 0.265
+	mtm.outer_radius = 0.28
+	mtm.rings = 40
+	meridian.mesh = mtm
+	meridian.material_override = brass
+	meridian.position = gp + Vector3(0, 0.88, 0)
+	meridian.rotation = Vector3(PI / 2, 0, 0.4)
+	meridian.layers = Kit.vis_layers
+	add_child(meridian)
+	# Brass wall sconces with glowing shades either side of the east-wall paintings.
+	for z: float in [-5.2, -2.8, 2.8, 5.2]:
+		var sp := Vector3(-7.25, 2.4, z)
+		Kit.add_box(self, Vector3(0.02, 0.18, 0.08), sp, brass)
+		Kit.add_cylinder(self, 0.01, 0.16, sp + Vector3(-0.08, 0.02, 0), brass, 0, -1.0, 6, Vector3(0, 0, PI / 2))
+		Kit.add_cylinder(self, 0.07, 0.12, sp + Vector3(-0.16, 0.12, 0), Kit.mat(Color(1.0, 0.86, 0.62), 0.9, 0.0, 1.8), 0, 0.045, 14)
 	# Bookshelves along the north wall, full of books.
 	var shelf := _wood(Color("3b2618"), 0.5)
 	var rng := RandomNumberGenerator.new()
@@ -635,9 +1004,10 @@ func _lounge() -> void:
 	# Card table with chairs, lamps, plants.
 	var table_pos := Vector3(-11.5, 0, -4.0)
 	_table(table_pos, Vector3(1.2, 0.75, 1.2), Kit.tmat(Color("1f5a3a"), "fabric", 6.0, 0.95), shelf)
+	# Its chairs can be pulled out and moved (furniture.gd builds them).
 	for a: float in [0.0, PI / 2, PI, -PI / 2]:
 		var out := Vector3(sin(a), 0, cos(a))
-		_chair(table_pos + out * 0.85, a + PI, shelf, _fabric(Color("6b2a30")))
+		chairs.append([table_pos + out * 0.62, a + PI, shelf, _fabric(Color("6b2a30"))])
 	_floor_lamp(Vector3(-14.0, 0, -2.6))
 	_floor_lamp(Vector3(-14.0, 0, 2.6))
 	_plant(Vector3(-20.3, 0, -6.2))
@@ -669,12 +1039,13 @@ func _patio() -> void:
 		_window(Vector3(x, 5.6, 7.12), 0.0, Vector2(1.2, 1.4), Color(1.0, 0.85, 0.6))
 	var trim := Kit.mat(Color(0.95, 0.94, 0.9), 0.5)
 	for sx: float in [-1.0, 1.0]:
-		Kit.add_rbox(self, Vector3(0.16, DOOR_H + 0.1, 0.12), Vector3(sx * (DOOR_W / 2.0 + 0.08), DOOR_H / 2.0, 7.14), trim, 0.02)
+		# 1 cm into the opening and back to the hall's casing, so no wall ends show flush.
+		Kit.add_rbox(self, Vector3(0.16, DOOR_H + 0.1, 0.2), Vector3(sx * (DOOR_W / 2.0 + 0.07), DOOR_H / 2.0, 7.1), trim, 0.02)
 		var lamp := Vector3(sx * (DOOR_W / 2.0 + 0.45), 2.4, 7.2)
 		Kit.add_rbox(self, Vector3(0.14, 0.24, 0.1), lamp, Kit.mat(Color(0.08, 0.08, 0.08), 0.5, 0.5), 0.02)
 		Kit.add_sphere(self, 0.05, lamp + Vector3(0, 0, 0.06), Kit.mat(Color(1.0, 0.82, 0.5), 0.5, 0.0, 4.0), 0, 10)
 		Kit.add_sphere(self, 0.22, lamp + Vector3(0, 0, 0.06), Kit.halo_mat(Color(1.0, 0.7, 0.35), 0.5), 0, 12)
-	Kit.add_rbox(self, Vector3(DOOR_W + 0.5, 0.18, 0.16), Vector3(0, DOOR_H + 0.1, 7.14), trim, 0.03)
+	Kit.add_rbox(self, Vector3(DOOR_W + 0.5, 0.18, 0.2), Vector3(0, DOOR_H + 0.08, 7.1), trim, 0.03)
 	Kit.add_rbox(self, Vector3(43.0, 0.35, 0.8), Vector3(0, 7.65, 7.3), Kit.mat(Color("5c4a3c"), 0.8), 0.05)
 	Kit.add_rbox(self, Vector3(43.0, 0.08, 0.3), Vector3(0, 0.04, 7.2), trim, 0.02)
 	# Fire pit: a ring of rounded stones round a sunken bed, sofas round it.
@@ -746,38 +1117,38 @@ func _lounger(pos: Vector3, yaw: float, towel := false) -> void:
 	if towel:
 		Kit.add_rbox(p, Vector3(0.5, 0.015, 0.8), Vector3(0, 0.43, 0.35), _fabric(Color("f2c14e")), 0.006)
 		for i in 3:
-			Kit.add_box(p, Vector3(0.5, 0.017, 0.06), Vector3(0, 0.432, 0.05 + i * 0.25), Kit.mat(Color("e05a47"), 0.9))
+			Kit.add_box(p, Vector3(0.49, 0.017, 0.06), Vector3(0, 0.434, 0.05 + i * 0.25), Kit.mat(Color("e05a47"), 0.9))
 	_collider(p, Vector3(0.7, 0.45, 1.9), Vector3(0, 0.22, 0))
 
 
-## The patio railing: posts, top and bottom rails and balusters (a MultiMesh) round three
-## sides, with a gap at the back leading down to the lawn. Invisible walls stop you.
+## The patio railing: glass panels between slim posts, with a handrail on top, round three
+## sides, and a wide gap at the back leading down to the lawn. Invisible walls stop you.
 func _railing() -> void:
 	var white := Kit.mat(Color("f3eee6"), 0.55)
+	# One faint, glossy glass material for every panel: a single merged transparent mesh,
+	# and only a thin sheet of overdraw when you look through it.
+	var glass := Kit.mat(Color(0.78, 0.92, 0.95, 0.16), 0.05)
 	var segs: Array = [   # [from, to] at floor level
 		[Vector3(-10, 0, 7.2), Vector3(-10, 0, 21)],
 		[Vector3(10, 0, 7.2), Vector3(10, 0, 21)],
-		[Vector3(-10, 0, 21), Vector3(-1.4, 0, 21)],
-		[Vector3(1.4, 0, 21), Vector3(10, 0, 21)],
+		[Vector3(-10, 0, 21), Vector3(-PATIO_GAP, 0, 21)],
+		[Vector3(PATIO_GAP, 0, 21), Vector3(10, 0, 21)],
 	]
-	var balusters: Array[Transform3D] = []
 	for s: Array in segs:
 		var a: Vector3 = s[0]
 		var b: Vector3 = s[1]
 		var length := a.distance_to(b)
 		var mid := (a + b) / 2.0
 		var along_x := absf(b.x - a.x) > absf(b.z - a.z)
-		var size := Vector3(length, 0.07, 0.16) if along_x else Vector3(0.16, 0.07, length)
-		_s(Kit.add_rbox(self, size, mid + Vector3(0, 1.0, 0), white, 0.025))
-		_s(Kit.add_box(self, size * Vector3(1, 0.7, 0.6) if along_x else size * Vector3(0.6, 0.7, 1), mid + Vector3(0, 0.12, 0), white))
-		var n := int(length / 0.16)
-		for i in n:
-			balusters.append(Transform3D(Basis.IDENTITY, a.lerp(b, (i + 0.5) / n) + Vector3(0, 0.56, 0)))
+		var size := Vector3(length, 0.05, 0.1) if along_x else Vector3(0.1, 0.05, length)
+		_s(Kit.add_rbox(self, size, mid + Vector3(0, 1.045, 0), white, 0.02))
+		_s(Kit.add_box(self, size * Vector3(1, 1.2, 0.6) if along_x else size * Vector3(0.6, 1.2, 1), mid + Vector3(0, 0.07, 0), white))
+		var pane := Vector3(length, 0.92, 0.012) if along_x else Vector3(0.012, 0.92, length)
+		_s(Kit.add_box(self, pane, mid + Vector3(0, 0.555, 0), glass))
 		var posts := int(ceil(length / 2.4))
 		for i in posts + 1:
 			var pp := a.lerp(b, float(i) / posts)
-			_s(Kit.add_rbox(self, Vector3(0.16, 1.1, 0.16), pp + Vector3(0, 0.55, 0), white, 0.02))
-			_s(Kit.add_sphere(self, 0.07, pp + Vector3(0, 1.16, 0), white, 0, 10))
+			_s(Kit.add_rbox(self, Vector3(0.09, 1.06, 0.09), pp + Vector3(0, 0.53, 0), white, 0.015))
 		var wall := StaticBody3D.new()
 		wall.collision_layer = Kit.LAYER_STRUCTURE
 		wall.collision_mask = 0
@@ -788,10 +1159,9 @@ func _railing() -> void:
 		wall.position = mid + Vector3(0, 0.55, 0)
 		wall.add_child(cs)
 		add_child(wall)
-	_s(Kit.add_multimesh(self, Kit.cylinder_mesh(0.028, 0.82, 0.022, 8), balusters, white))
 	# Steps down to the lawn through the gap.
 	for i in 2:
-		_s(Kit.add_rbox(self, Vector3(2.8, 0.05, 0.4), Vector3(0, -0.03 - i * 0.02, 21.25 + i * 0.4), Kit.tmat(Color("cbbfab"), "pavers", 0.4, 0.85), 0.01))
+		_s(Kit.add_rbox(self, Vector3(PATIO_GAP * 2.0, 0.05, 0.4), Vector3(0, -0.03 - i * 0.02, 21.25 + i * 0.4), Kit.tmat(Color("cbbfab"), "pavers", 0.4, 0.85), 0.01))
 
 
 func _pool() -> void:
@@ -957,12 +1327,22 @@ func _string_lights() -> void:
 
 
 func _grounds() -> void:
-	# The ground, in four pieces round the pool so you can see into it.
+	# The ground, in pieces round the pool and the hot tub's deck (the tub is sunk into it) so
+	# you can see down into them.
 	var grass := Kit.tmat(Color("4f7d3b"), "grass", 0.3, 1.0)
-	var px0 := POOL.position.x
-	var px1 := POOL.end.x
-	for r: Array in [[-80.0, px0, -50.0, 110.0], [px1, 80.0, -50.0, 110.0], [px0, px1, -50.0, POOL.position.y], [px0, px1, POOL.end.y, 110.0]]:
-		_s(Kit.add_box(self, Vector3(r[1] - r[0], 0.1, r[3] - r[2]), Vector3((r[0] + r[1]) / 2.0, -0.1, (r[2] + r[3]) / 2.0), grass, Kit.LAYER_STRUCTURE))
+	# The tub's deck rect (its local x, z) turned into world space.
+	var tub: Array = anchors["hot_tub"]
+	var deck: Rect2 = HotTub.DECK
+	var tb := Basis(Vector3.UP, tub[1])
+	var a: Vector3 = tub[0] + tb * Vector3(deck.position.x, 0, deck.position.y)
+	var b: Vector3 = tub[0] + tb * Vector3(deck.end.x, 0, deck.end.y)
+	var deck_world := Rect2(minf(a.x, b.x), minf(a.z, b.z), absf(b.x - a.x), absf(b.z - a.z))
+	var pieces: Array = [Rect2(-80, -50, 160, 160)]
+	for hole: Rect2 in [POOL, deck_world]:
+		pieces = Kit.cut_rects(pieces, hole)
+	for r: Rect2 in pieces:
+		var mid := r.get_center()
+		_s(Kit.add_box(self, Vector3(r.size.x, 0.1, r.size.y), Vector3(mid.x, -0.1, mid.y), grass, Kit.LAYER_STRUCTURE))
 	# Trees: trunks and leafy crowns of several overlapping balls, all MultiMeshes.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7

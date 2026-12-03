@@ -280,6 +280,229 @@ static func tube_mesh(paths: Array, radius: float, sides := 5) -> ArrayMesh:
 	return st.commit()
 
 
+## One continuous, smooth tube along a path: corners are rounded off (corner_r before and after
+## each), and the rings are carried along the path without twisting, so bends have no seams
+## (handrails, pipes). The ends are open: bury them in what they're fixed to.
+static func smooth_tube_mesh(path: PackedVector3Array, radius: float, corner_r := 0.15, sides := 12) -> ArrayMesh:
+	var pts := round_corners(path, corner_r)
+	var n := pts.size()
+	var rings: Array = []
+	var nx := Vector3.ZERO
+	var prev_t := Vector3.ZERO
+	for k in n:
+		var t := (pts[mini(k + 1, n - 1)] - pts[maxi(k - 1, 0)]).normalized()
+		if k == 0:
+			nx = t.cross(Vector3.UP if absf(t.y) < 0.9 else Vector3.RIGHT).normalized()
+		else:
+			# Parallel transport: turn the last ring's frame by the turn from the last direction.
+			var axis := prev_t.cross(t)
+			if axis.length() > 0.000001:
+				nx = nx.rotated(axis.normalized(), prev_t.angle_to(t))
+			nx = (nx - t * nx.dot(t)).normalized()
+		prev_t = t
+		var ny := t.cross(nx)
+		var ring: Array[Vector3] = []
+		for s in sides:
+			var a := TAU * s / sides
+			ring.append(nx * cos(a) + ny * sin(a))
+		rings.append(ring)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in n - 1:
+		var r0: Array[Vector3] = rings[k]
+		var r1: Array[Vector3] = rings[k + 1]
+		for s in sides:
+			var s1 := (s + 1) % sides
+			var p: Array[Vector3] = [pts[k] + r0[s] * radius, pts[k + 1] + r1[s] * radius, pts[k + 1] + r1[s1] * radius, pts[k] + r0[s1] * radius]
+			var nrm: Array[Vector3] = [r0[s], r1[s], r1[s1], r0[s1]]
+			_tri(st, p, nrm, 0, 1, 2)
+			_tri(st, p, nrm, 0, 2, 3)
+	return st.commit()
+
+
+## The path with each corner replaced by a smooth curve from r before it to r after it.
+static func round_corners(path: PackedVector3Array, r: float, steps := 8) -> PackedVector3Array:
+	if path.size() < 3:
+		return path
+	var out := PackedVector3Array([path[0]])
+	for k in range(1, path.size() - 1):
+		var a := path[k - 1]
+		var b := path[k]
+		var c := path[k + 1]
+		var p := b + (a - b).normalized() * minf(r, a.distance_to(b) * 0.5)
+		var q := b + (c - b).normalized() * minf(r, b.distance_to(c) * 0.5)
+		for i in steps + 1:
+			var t := float(i) / steps
+			out.append(p.lerp(b, t).lerp(b.lerp(q, t), t))
+	out.append(path[path.size() - 1])
+	return out
+
+
+## A solid of revolution round +y: `profile` is (radius, y) points from one end to the other
+## (start and finish on the axis for a closed shape). Vases, bottles, turned legs, knobs.
+static func lathe_mesh(profile: PackedVector2Array, sides := 24) -> ArrayMesh:
+	var key := "lathe|%s|%d" % [profile, sides]
+	if _meshes.has(key):
+		return _meshes[key]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Which way round the outline goes decides which side is "outside".
+	var area := 0.0
+	for k in profile.size() - 1:
+		area += profile[k].x * profile[k + 1].y - profile[k + 1].x * profile[k].y
+	var flip := 1.0 if area < 0.0 else -1.0
+	# Segment normals, then smooth ones at each point unless the profile turns a sharp corner.
+	var seg_n: Array[Vector2] = []
+	for k in profile.size() - 1:
+		var d := (profile[k + 1] - profile[k]).normalized()
+		seg_n.append(Vector2(-d.y, d.x) * flip)
+	for k in profile.size() - 1:
+		var a := profile[k]
+		var b := profile[k + 1]
+		if a.distance_to(b) < 0.00001:
+			continue
+		var na := seg_n[k]
+		var nb := seg_n[k]
+		if k > 0 and seg_n[k - 1].dot(na) > 0.6:
+			na = (seg_n[k - 1] + na).normalized()
+		if k < seg_n.size() - 1 and seg_n[k + 1].dot(nb) > 0.6:
+			nb = (seg_n[k + 1] + nb).normalized()
+		for s in sides:
+			var a0 := TAU * s / sides
+			var a1 := TAU * (s + 1) / sides
+			var c0 := Vector3(cos(a0), 0, sin(a0))
+			var c1 := Vector3(cos(a1), 0, sin(a1))
+			var pts: Array[Vector3] = [c0 * a.x + Vector3(0, a.y, 0), c0 * b.x + Vector3(0, b.y, 0),
+				c1 * b.x + Vector3(0, b.y, 0), c1 * a.x + Vector3(0, a.y, 0)]
+			var nrm: Array[Vector3] = [(c0 * na.x + Vector3(0, na.y, 0)).normalized(), (c0 * nb.x + Vector3(0, nb.y, 0)).normalized(),
+				(c1 * nb.x + Vector3(0, nb.y, 0)).normalized(), (c1 * na.x + Vector3(0, na.y, 0)).normalized()]
+			if a.x > 0.00001 or b.x > 0.00001:
+				if b.x > 0.00001:
+					_tri(st, pts, nrm, 0, 1, 2)
+				if a.x > 0.00001:
+					_tri(st, pts, nrm, 0, 2, 3)
+	var mesh := st.commit()
+	_meshes[key] = mesh
+	return mesh
+
+
+## A flat-topped prism: polygon `poly` (x, z; either winding, may be concave) extruded from y0
+## up to y1. Side normals are smoothed where neighbouring edges turn by less than smooth_deg,
+## so arcs look round and corners stay sharp. Not cached (each one is its own shape).
+static func prism_mesh(poly: PackedVector2Array, y0: float, y1: float, smooth_deg := 35.0) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := poly.size()
+	var area := 0.0
+	for i in n:
+		var a := poly[i]
+		var b := poly[(i + 1) % n]
+		area += a.x * b.y - b.x * a.y
+	var sgn := 1.0 if area > 0.0 else -1.0
+	var en: Array[Vector3] = []
+	for i in n:
+		var d := (poly[(i + 1) % n] - poly[i]).normalized()
+		en.append(Vector3(d.y, 0, -d.x) * sgn)
+	var lim := cos(deg_to_rad(smooth_deg))
+	for i in n:
+		var j := (i + 1) % n
+		var a := poly[i]
+		var b := poly[j]
+		if a.distance_to(b) < 0.00001:
+			continue
+		var na := en[i]
+		var nb := en[i]
+		var before := en[(i - 1 + n) % n]
+		if before.dot(na) > lim:
+			na = (before + na).normalized()
+		if en[j].dot(nb) > lim:
+			nb = (en[j] + nb).normalized()
+		var pts: Array[Vector3] = [Vector3(a.x, y0, a.y), Vector3(b.x, y0, b.y), Vector3(b.x, y1, b.y), Vector3(a.x, y1, a.y)]
+		var nrm: Array[Vector3] = [na, nb, nb, na]
+		_tri(st, pts, nrm, 0, 1, 2)
+		_tri(st, pts, nrm, 0, 2, 3)
+	var idx := Geometry2D.triangulate_polygon(poly)
+	if idx.is_empty():
+		push_warning("prism_mesh: couldn't triangulate the polygon's caps")
+	for k in range(0, idx.size(), 3):
+		for top: bool in [false, true]:
+			var y := y1 if top else y0
+			var up := Vector3.UP if top else Vector3.DOWN
+			var pts: Array[Vector3] = []
+			for m in 3:
+				var q := poly[idx[k + m]]
+				pts.append(Vector3(q.x, y, q.y))
+			var nrm: Array[Vector3] = [up, up, up]
+			_tri(st, pts, nrm, 0, 1, 2)
+	return st.commit()
+
+
+## A single flat, upward-facing surface in the shape of poly (x, z) at height y.
+static func flat_mesh(poly: PackedVector2Array, y: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var idx := Geometry2D.triangulate_polygon(poly)
+	var up: Array[Vector3] = [Vector3.UP, Vector3.UP, Vector3.UP]
+	for k in range(0, idx.size(), 3):
+		var pts: Array[Vector3] = []
+		for m in 3:
+			pts.append(Vector3(poly[idx[k + m]].x, y, poly[idx[k + m]].y))
+		_tri(st, pts, up, 0, 1, 2)
+	return st.commit()
+
+
+## A prism (see prism_mesh) under parent; with a collision layer it gets a matching collider.
+static func add_prism(parent: Node, poly: PackedVector2Array, y0: float, y1: float, m: Material, layer := 0) -> Node3D:
+	var mesh := prism_mesh(poly, y0, y1)
+	var shape: Shape3D = mesh.create_trimesh_shape() if layer != 0 else null
+	return _place(parent, mesh, shape, Vector3.ZERO, m, layer, Vector3.ZERO)
+
+
+static func add_lathe(parent: Node, profile: PackedVector2Array, pos: Vector3, m: Material, sides := 24, rot := Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = lathe_mesh(profile, sides)
+	mi.material_override = m
+	mi.layers = vis_layers
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+
+## A flat plate (in the xy plane, `thick` deep in z) of cols x rows square cells, each with a
+## round hole through it: the Connect Four grid. Centred on the origin.
+static func holed_panel_mesh(cols: int, rows: int, cell: float, hole_r: float, thick: float, sides := 24) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half := cell / 2.0
+	for r in rows:
+		for c in cols:
+			var ctr := Vector2((c - (cols - 1) / 2.0) * cell, (r - (rows - 1) / 2.0) * cell)
+			for s in sides:
+				var a0 := TAU * s / sides
+				var a1 := TAU * (s + 1) / sides
+				var d0 := Vector2(cos(a0), sin(a0))
+				var d1 := Vector2(cos(a1), sin(a1))
+				var h0 := ctr + d0 * hole_r
+				var h1 := ctr + d1 * hole_r
+				var b0 := ctr + d0 * (half / maxf(absf(d0.x), absf(d0.y)))
+				var b1 := ctr + d1 * (half / maxf(absf(d1.x), absf(d1.y)))
+				for face: float in [1.0, -1.0]:
+					var z := face * thick / 2.0
+					var pts: Array[Vector3] = [Vector3(h0.x, h0.y, z), Vector3(b0.x, b0.y, z), Vector3(b1.x, b1.y, z), Vector3(h1.x, h1.y, z)]
+					var n := Vector3(0, 0, face)
+					var nrm: Array[Vector3] = [n, n, n, n]
+					_tri(st, pts, nrm, 0, 1, 2)
+					_tri(st, pts, nrm, 0, 2, 3)
+				# The wall of the hole, facing its centre.
+				var w: Array[Vector3] = [Vector3(h0.x, h0.y, thick / 2.0), Vector3(h0.x, h0.y, -thick / 2.0),
+					Vector3(h1.x, h1.y, -thick / 2.0), Vector3(h1.x, h1.y, thick / 2.0)]
+				var wn: Array[Vector3] = [Vector3(-d0.x, -d0.y, 0), Vector3(-d0.x, -d0.y, 0), Vector3(-d1.x, -d1.y, 0), Vector3(-d1.x, -d1.y, 0)]
+				_tri(st, w, wn, 0, 1, 2)
+				_tri(st, w, wn, 0, 2, 3)
+	return st.commit()
+
+
 ## Points of a hanging wire between a and b, sagging `sag` metres in the middle.
 static func catenary(a: Vector3, b: Vector3, sag: float, count: int) -> PackedVector3Array:
 	var out := PackedVector3Array()
@@ -323,7 +546,10 @@ static func tex(kind: String) -> Texture2D:
 	var t: Texture2D
 	match kind:
 		"planks", "tiles", "pavers", "grain", "bricks":
-			t = ImageTexture.create_from_image(_pattern(kind))
+			# Mipmaps, or the patterns shimmer and stair-step in the distance.
+			var img := _pattern(kind)
+			img.generate_mipmaps()
+			t = ImageTexture.create_from_image(img)
 		_:
 			var nt := NoiseTexture2D.new()
 			var n := FastNoiseLite.new()
@@ -445,6 +671,25 @@ static func tmat(color: Color, kind: String, per_m := 1.0, rough := 0.85, metal 
 	return m
 
 
+## Rects (x, z) covering `rects` minus `hole`: each one it overlaps splits into up to four.
+static func cut_rects(rects: Array, hole: Rect2) -> Array:
+	var out: Array = []
+	for r: Rect2 in rects:
+		if not r.intersects(hole):
+			out.append(r)
+			continue
+		var h := r.intersection(hole)
+		if h.position.x > r.position.x:
+			out.append(Rect2(r.position.x, r.position.y, h.position.x - r.position.x, r.size.y))
+		if h.end.x < r.end.x:
+			out.append(Rect2(h.end.x, r.position.y, r.end.x - h.end.x, r.size.y))
+		if h.position.y > r.position.y:
+			out.append(Rect2(h.position.x, r.position.y, h.size.x, h.position.y - r.position.y))
+		if h.end.y < r.end.y:
+			out.append(Rect2(h.position.x, h.end.y, h.size.x, r.end.y - h.end.y))
+	return out
+
+
 ## Many copies of one mesh in a single draw call. colors (optional) tint each copy; the
 ## material must then use vertex colours (see mm_mat).
 static func add_multimesh(parent: Node, mesh: Mesh, transforms: Array[Transform3D], m: Material, colors: Array = []) -> MultiMeshInstance3D:
@@ -515,6 +760,8 @@ void fragment() {
 ## from nodes in `structure` (hidden in passthrough mode) are appended to it. Collision
 ## bodies are kept; only their meshes move. Returns how many meshes were merged away.
 static func merge_static(root: Node3D, skip: Array, region_of: Callable, structure: Array = []) -> int:
+	if zfight:
+		collect_faces(root)
 	var skip_ids := {}
 	for n: Node in skip:
 		skip_ids[n.get_instance_id()] = true
@@ -586,7 +833,153 @@ static func merge_static(root: Node3D, skip: Array, region_of: Callable, structu
 			mi.get_parent().remove_child(mi)
 			mi.queue_free()
 		merged += list.size() - 1
+	# Drop the meshes merged away, or hiding the structure later touches freed nodes.
+	var kept := structure.filter(func(n: Node) -> bool: return not n.is_queued_for_deletion())
+	structure.clear()
+	structure.append_array(kept)
 	return merged
+
+
+# ---------------------------------------------------------------- z-fighting check
+
+## Run with `-- --zfight` to list flat faces of different materials that sit in the same
+## plane and overlap (they flicker, "z-fighting"). Faces are gathered before merging.
+static var zfight := "--zfight" in OS.get_cmdline_user_args()
+static var _faces: Array = []   # [normal, plane offset, centre, half-axis u, half-axis v, material id, what]
+static var _seen := {}
+static var _solids: Array = []   # [world -> local transform, local AABB] of opaque boxes
+
+
+## Gathers the flat faces of boxes, rounded boxes, cylinder caps and labels under root.
+static func collect_faces(root: Node) -> void:
+	var boxes := {}
+	for k: String in _meshes:
+		if k.begins_with("rb|") or k.begins_with("b|"):
+			boxes[(_meshes[k] as Mesh).get_instance_id()] = true
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		if _seen.has(n.get_instance_id()) or not (n is VisualInstance3D) or not (n as Node3D).is_visible_in_tree():
+			continue
+		_seen[n.get_instance_id()] = true
+		var faces_axes: Array = []   # local axes whose faces are flat
+		var sides := [-1.0, 1.0]
+		var mat_id := 0
+		var what := ""
+		if n is Label3D:
+			faces_axes = [2]
+			sides = [1.0]   # labels face their local +z
+			mat_id = -n.get_instance_id()
+			what = "label '%s'" % (n as Label3D).text.left(24).replace("\n", " ")
+		elif n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+			var mi := n as MeshInstance3D
+			if mi.mesh is BoxMesh or boxes.has(mi.mesh.get_instance_id()):
+				faces_axes = [0, 1, 2]
+				var sm := mi.material_override as BaseMaterial3D
+				if mi.material_override is ShaderMaterial or sm != null and sm.transparency == BaseMaterial3D.TRANSPARENCY_DISABLED:
+					_solids.append([mi.global_transform.affine_inverse(), mi.get_aabb(), n.get_instance_id()])
+			elif mi.mesh is CylinderMesh:
+				faces_axes = [1]
+			else:
+				continue
+			var m := mi.material_override
+			mat_id = m.get_instance_id() if m != null else 0
+			var col_s := ""
+			if m is StandardMaterial3D:
+				col_s = (m as StandardMaterial3D).albedo_color.to_html(false)
+			what = "%s %s" % [mi.mesh.get_class().trim_suffix("Mesh"), col_s]
+		else:
+			continue
+		var gt: Transform3D = (n as Node3D).global_transform
+		var nb := gt.basis.inverse().transposed()
+		var ab: AABB = (n as VisualInstance3D).get_aabb()
+		for la: int in faces_axes:
+			var t1 := (la + 1) % 3
+			var t2 := (la + 2) % 3
+			for s: float in sides:
+				var lc := ab.get_center()
+				lc[la] = ab.position[la] if s < 0.0 else ab.end[la]
+				if n is Label3D:
+					lc[la] = 0.0
+				var axis := Vector3.ZERO
+				axis[la] = s
+				var nrm := (nb * axis).normalized()
+				var c := gt * lc
+				var hu := Vector3.ZERO
+				hu[t1] = ab.size[t1] / 2.0
+				var hv := Vector3.ZERO
+				hv[t2] = ab.size[t2] / 2.0
+				_faces.append([nrm, nrm.dot(c), c, gt.basis * hu, gt.basis * hv, mat_id, what])
+
+
+## Prints every pair of faces facing the same way, within 1.5 mm of the same plane, that
+## overlap by more than 2 x 2 cm and have different materials. Bottoms resting on the floor
+## are left out: nobody sees them.
+static func report_coplanar() -> int:
+	var buckets := {}
+	for f: Array in _faces:
+		var nrm: Vector3 = f[0]
+		if nrm.y < -0.9 and (f[2] as Vector3).y < 0.06:
+			continue
+		var key := "%d|%d|%d|%d" % [roundi(nrm.x * 20.0), roundi(nrm.y * 20.0), roundi(nrm.z * 20.0), roundi(float(f[1]) / 0.0015)]
+		if not buckets.has(key):
+			buckets[key] = []
+		buckets[key].append(f)
+	var found := 0
+	for key: String in buckets:
+		var parts := key.split("|")
+		var list: Array = buckets[key].duplicate()
+		var own: int = list.size()
+		var nk := "%s|%s|%s|%d" % [parts[0], parts[1], parts[2], int(parts[3]) + 1]
+		if buckets.has(nk):
+			list.append_array(buckets[nk])
+		for i in own:
+			for j in range(i + 1, list.size()):
+				var f: Array = list[i]
+				var g: Array = list[j]
+				if f[5] == g[5] or (f[0] as Vector3).dot(g[0]) < 0.999 or absf(float(f[1]) - float(g[1])) > 0.0015:
+					continue
+				var ov := _overlap(f, g)
+				if ov[0].x * ov[0].y < 0.0004 or _covered(ov[1] + (f[0] as Vector3) * 0.004):
+					continue
+				found += 1
+				print("zfight %s ~ %s  facing %s  overlap %.2fx%.2f m  at %s" % [f[6], g[6], (f[0] as Vector3).snapped(Vector3.ONE * 0.01), ov[0].x, ov[0].y, (ov[1] as Vector3).snapped(Vector3.ONE * 0.01)])
+	print("zfight: %d coplanar overlaps" % found)
+	return found
+
+
+## True if p is inside one of the opaque boxes (so a face there can't be seen).
+static func _covered(p: Vector3) -> bool:
+	for s: Array in _solids:
+		if (s[1] as AABB).grow(-0.001).has_point((s[0] as Transform3D) * p):
+			return true
+	return false
+
+
+## [size, centre] of the overlap of two coplanar faces, measured in the first face's own axes.
+static func _overlap(f: Array, g: Array) -> Array:
+	var u: Vector3 = f[3]
+	var lu := u.length()
+	var v: Vector3 = f[4]
+	if lu < 0.0001 or v.length() < 0.0001:
+		return [Vector2.ZERO, f[2]]
+	var e1 := u / lu
+	var e2 := (f[0] as Vector3).cross(e1).normalized()
+	var lv := absf(v.dot(e2))
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for su: float in [-1.0, 1.0]:
+		for sv: float in [-1.0, 1.0]:
+			var p: Vector3 = (g[2] as Vector3) + (g[3] as Vector3) * su + (g[4] as Vector3) * sv - (f[2] as Vector3)
+			var q := Vector2(p.dot(e1), p.dot(e2))
+			lo = lo.min(q)
+			hi = hi.max(q)
+	var a := Vector2(maxf(lo.x, -lu), maxf(lo.y, -lv))
+	var b := Vector2(minf(hi.x, lu), minf(hi.y, lv))
+	var mid := (a + b) / 2.0
+	return [(b - a).max(Vector2.ZERO), (f[2] as Vector3) + e1 * mid.x + e2 * mid.y]
 
 
 ## [x, y, z, qx, qy, qz, qw] for sending a transform (scale dropped), rounded to the millimetre.

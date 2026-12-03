@@ -64,9 +64,9 @@ func _ready() -> void:
 			Kit.add_box(self, Vector3(0.1, H - 0.25, 0.1), Vector3(sx * 0.55, (H - 0.25) / 2.0, sz * 1.0), dark)
 	# Playing surface and markings.
 	Kit.add_box(self, Vector3(HALF_W * 2, 0.02, HALF_L * 2), Vector3(0, H - 0.01, 0), Kit.mat(Color(0.93, 0.95, 0.98), 0.25))
-	Kit.add_box(self, Vector3(HALF_W * 2, 0.003, 0.02), Vector3(0, H + 0.001, 0), Kit.flat(Color(0.9, 0.2, 0.25)))
-	Kit.add_cylinder(self, 0.16, 0.002, Vector3(0, H + 0.001, 0), Kit.flat(Color(0.35, 0.55, 0.95)), 0, -1.0, 32)
-	Kit.add_cylinder(self, 0.15, 0.003, Vector3(0, H + 0.0015, 0), Kit.mat(Color(0.93, 0.95, 0.98), 0.25), 0, -1.0, 32)
+	Kit.add_box(self, Vector3(HALF_W * 2, 0.01, 0.02), Vector3(0, H, 0), Kit.flat(Color(0.9, 0.2, 0.25)))
+	Kit.add_cylinder(self, 0.16, 0.004, Vector3(0, H, 0), Kit.flat(Color(0.35, 0.55, 0.95)), 0, -1.0, 32)
+	Kit.add_cylinder(self, 0.15, 0.007, Vector3(0, H, 0), Kit.mat(Color(0.93, 0.95, 0.98), 0.25), 0, -1.0, 32)
 	for s in [-1.0, 1.0]:
 		Kit.add_box(self, Vector3(GOAL_HALF * 2, 0.004, 0.02), Vector3(0, H + 0.002, s * (HALF_L - 0.01)), Kit.flat(Color(0.2, 0.2, 0.25)))
 	# Rails (with gaps at the goals).
