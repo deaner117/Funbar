@@ -110,7 +110,7 @@ func _build_cabinet() -> void:
 		side.material_override = art
 		side.position = Vector3(sx, 0.975, -0.15)
 		add_child(side)
-	Kit.add_box(self, Vector3(0.98, 1.95, 0.9), Vector3(0, 0.975, -0.2), black, Kit.LAYER_FURNITURE)
+	Kit.add_box(self, Vector3(0.98, 1.95, 0.88), Vector3(0, 0.975, -0.19), black, Kit.LAYER_FURNITURE)
 	Kit.add_box(self, Vector3(1.0, 0.3, 0.5), Vector3(0, 2.05, -0.05), black)
 	Kit.add_box(self, Vector3(0.94, 0.24, 0.01), Vector3(0, 2.05, 0.205), Kit.flat(red.lerp(Color.WHITE, 0.1)))
 	var t := Kit.add_label(self, "TURBO STREAK", 0.12, Vector3(0, 2.05, 0.212), 0.0, Color(1.0, 0.95, 0.5))

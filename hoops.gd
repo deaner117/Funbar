@@ -61,10 +61,10 @@ func _build() -> void:
 	base.position = Vector3(0, 0.425, -1.2)
 	_p.add_child(base)
 	_slab(Vector3(1.2, 0.04, 2.65), Vector3(0, 1.065, -1.325), 0.144, Kit.tmat(Color(0.75, 0.5, 0.3), "planks", 2.0, 0.4))
-	_slab(Vector3(1.2, 0.04, 0.38), Vector3(0, 0.83, 0.12), 0.0, black)
+	_slab(Vector3(1.2, 0.04, 0.38), Vector3(0, 0.834, 0.12), 0.0, black)
 	_slab(Vector3(1.2, 0.18, 0.03), Vector3(0, 0.92, 0.3), 0.0, black)
 	for sx: float in [-0.61, 0.61]:
-		_slab(Vector3(0.03, 2.3, 3.05), Vector3(sx, 1.95, -1.2), 0.0, net)
+		_slab(Vector3(0.03, 2.3, 3.0), Vector3(sx, 1.95, -1.2), 0.0, net)
 		Kit.add_box(_p, Vector3(0.05, 0.05, 3.05), Vector3(sx, 3.1, -1.2), steel)
 		for z: float in [0.3, -1.0, -2.7]:
 			Kit.add_box(_p, Vector3(0.05, 2.3, 0.05), Vector3(sx, 1.95, z), steel)
@@ -73,7 +73,7 @@ func _build() -> void:
 	# Backboard, rim (collision spheres), a net that swishes.
 	Kit.add_box(_p, Vector3(0.9, 0.62, 0.03), Vector3(0, RIM.y + 0.26, -2.6), Kit.mat(Color(0.95, 0.97, 1.0, 0.55), 0.1), Kit.LAYER_FURNITURE)
 	Kit.add_box(_p, Vector3(0.34, 0.24, 0.005), Vector3(0, RIM.y + 0.16, -2.583), Kit.flat(orange))
-	Kit.add_box(_p, Vector3(0.3, 0.2, 0.006), Vector3(0, RIM.y + 0.16, -2.582), Kit.mat(Color(0.95, 0.97, 1.0), 0.3))
+	Kit.add_box(_p, Vector3(0.3, 0.2, 0.006), Vector3(0, RIM.y + 0.16, -2.5785), Kit.mat(Color(0.95, 0.97, 1.0), 0.3))
 	var rim := MeshInstance3D.new()
 	var tm := TorusMesh.new()
 	tm.inner_radius = RIM_R - 0.008

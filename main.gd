@@ -5,7 +5,7 @@ extends Node3D
 ## Rooms: Grand Hall (sofas, a throwable cake), Game Room (air hockey, Connect Four), Gym
 ## (basketball), Lounge (fireplace, jukebox, card table), Patio (outdoors at sunset: pool, fire
 ## pit with marshmallows and firewood, BBQ, drinks cooler, string lights, speakers), Lawn
-## (cornhole). Throwable props and their interactions live in props.gd.
+## (cornhole, hot tub). Throwable props and their interactions live in props.gd.
 ## Everyone who enters the same room code shares the mansion: avatars (head, body, hands),
 ## voice chat and the games go through the relay server (server/src/index.js).
 ##
@@ -38,6 +38,8 @@ const Pinball := preload("res://pinball.gd")
 const Maze := preload("res://maze.gd")
 const Racer := preload("res://racer.gd")
 const Bartender := preload("res://bartender.gd")
+const HotTub := preload("res://hot_tub.gd")
+const RoomCull := preload("res://room_cull.gd")
 
 const DEFAULT_SERVER := "wss://hangout-mansion.usa-vs-vietnam-relay.workers.dev"
 const SETTINGS_FILE := "user://settings.cfg"
@@ -63,6 +65,7 @@ var menu: Menu
 var env: Environment
 var mansion: Mansion
 var modules := {}    # message prefix -> game module
+var room_cull: RoomCull
 var avatars := {}    # slot -> Avatar
 
 # Settings (saved to user://settings.cfg).
@@ -119,6 +122,17 @@ func _ready() -> void:
 	voice.muted = _muted_on_load
 	add_child(voice)
 	_build_games()
+	if Kit.zfight:
+		Kit.collect_faces(self)
+		Kit.report_coplanar()
+		get_tree().quit.call_deferred()
+		return
+	# Don't draw the closed-off rooms when they can't be seen (--nocull turns this off).
+	if not args.has("nocull"):
+		room_cull = RoomCull.new()
+		room_cull.main = self
+		add_child(room_cull)
+		room_cull.setup(mansion, modules)
 	menu = Menu.new()
 	menu.main = self
 	add_child(menu)
@@ -142,6 +156,44 @@ func _ready() -> void:
 	_shot_only = str(args.get("only", ""))
 	if args.has("shots"):
 		_take_shots.call_deferred(str(args["shots"]))
+	# The headset ignores launch arguments, so there a file starts it (see docs/HANDOFF.md).
+	if args.has("bench") or FileAccess.file_exists("user://bench"):
+		DirAccess.remove_absolute("user://bench")
+		_bench.call_deferred()
+
+
+## --bench: stands at a few spots in turn and logs the frame rate and draw calls at each, with
+## the room culling on and then off.
+func _bench() -> void:
+	for i in 300:
+		await get_tree().process_frame
+	var spots := [["lawn by the tub steps, facing the house", Vector3(3.6, 0, 27.0), 0.0],
+		["in the tub, facing the house", Vector3(7.25, 0, 25.0), 0.0],
+		["in the tub, facing the steps and patio", Vector3(8.6, 0, 26.0), PI / 2],
+		["lawn west, facing the house", Vector3(-5.0, 0, 28.3), 0.0],
+		["patio, facing the back door", Vector3(0.3, 0, 12.0), 0.0],
+		["hall, facing the arcade", Vector3(0, 0, 4.0), 0.0],
+		["gym, facing the lounge", Vector3(14.0, 0, 0.5), PI / 2]]
+	for round_i in 2:
+		for s: Array in spots:
+			for cull: bool in [true, false]:
+				if room_cull:
+					room_cull.enabled = cull
+				place_at(s[1], s[2])
+				for i in 120:
+					await get_tree().process_frame
+				var t0 := Time.get_ticks_usec()
+				var calls := 0
+				var frames := 0
+				while Time.get_ticks_usec() - t0 < 4000000:
+					await get_tree().process_frame
+					frames += 1
+					calls += int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+				print("Bench: %s, culling %s: %.1f fps, %d draw calls" % [s[0], "on" if cull else "off",
+					frames / ((Time.get_ticks_usec() - t0) / 1000000.0), calls / maxi(frames, 1)])
+	if room_cull:
+		room_cull.enabled = true
+	print("Bench: done")
 
 
 func _parse_args() -> void:
@@ -365,6 +417,17 @@ func _build_games() -> void:
 	add_child(bt)
 	modules["bt"] = bt
 	bt.setup(mansion.anchors["bartender"])
+	var ht := HotTub.new()
+	ht.main = self
+	add_child(ht)
+	modules["ht"] = ht
+	ht.setup(mansion.anchors["hot_tub"])
+	# The swim-up bar's bartender: the same behaviour as the arcade's, in the tub's bar pit.
+	var bt2 := Bartender.new()
+	bt2.main = self
+	add_child(bt2)
+	modules["bt2"] = bt2
+	bt2.setup(ht.bar_anchor(), ht.bar_config())
 
 
 func _request_mic() -> void:
@@ -566,10 +629,11 @@ func _process(delta: float) -> void:
 	_stats_in -= delta
 	if _stats_in <= 0.0:
 		_stats_in = 2.0
-		print("Stats: fps %d, draw calls %d, objects %d, head (tracking) %s, cam %s, origin %s, room %s, spawned %s" % [
+		print("Stats: fps %d, draw calls %d, objects %d, culled %d, head (tracking) %s, cam %s, origin %s, room %s, spawned %s" % [
 			Engine.get_frames_per_second(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
+			room_cull.hidden_count if room_cull else 0,
 			camera.position.snapped(Vector3.ONE * 0.01),
 			camera.global_position.snapped(Vector3.ONE * 0.01), origin.global_position.snapped(Vector3.ONE * 0.01),
 			mansion.room_at(camera.global_position), _spawned])
@@ -829,6 +893,8 @@ func _take_shots(dir: String) -> void:
 	var views := [
 		["hall", Vector3(0, 0, 5.5), 0.0, -0.05],
 		["hall_back", Vector3(0, 0, -4.5), PI, -0.05],
+		["welcome_board", Vector3(-1.4, 0, 4.0), 0.75, -0.12],
+		["doorway", Vector3(-4.6, 0, 2.2), PI / 4, 0.0],
 		["game_room", Vector3(1.0, 0, -8.6), 0.25, -0.2],
 		["air_hockey", Vector3(-2.6, 0, -15.2), PI, -0.45],
 		["connect_four", Vector3(3.3, 0, -13.0), -PI / 2, -0.1],
@@ -837,11 +903,18 @@ func _take_shots(dir: String) -> void:
 		["patio", Vector3(-2.0, 0, 8.8), PI - 0.2, -0.05],
 		["patio_back", Vector3(-1.0, 0, 18.0), 0.2, 0.05],
 		["fire_pit", Vector3(-3.0, 0, 13.2), PI * 0.75, -0.55],
-		["bbq", Vector3(0.0, 0, 18.3), PI, -0.6],
+		["bbq", Vector3(-3.7, 0, 18.7), PI, -0.6],
 		["pool", Vector3(1.2, 0, 10.0), PI * 0.8, -0.4],
 		["lights", Vector3(0, 0, 9.0), PI, 0.45],
 		["fireplace", Vector3(-17.5, 0, 0.8), PI / 2 + 0.2, -0.3],
 		["lawn", Vector3(-1.0, 0, 22.0), PI, -0.15],
+		["hot_tub", Vector3(3.6, 0, 23.6), -2.07, -0.2],
+		["hot_tub_in", Vector3(7.4, 0, 26.0), -PI / 2, -0.15],
+		["swim_bar", Vector3(8.3, 0, 26.3), -PI / 2, -0.1],
+		["tub_bench", Vector3(7.9, 0, 27.05), 0.0, -0.25],
+		["tub_stairs", Vector3(4.4, 0, 26.0), -PI / 2, -0.45],
+		["lawn_house", Vector3(3.6, 0, 27.0), 0.0, 0.0],
+		["patio_door", Vector3(0.3, 0, 12.0), 0.0, 0.0],
 		["cake", Vector3(0, 0, 0.6), 0.0, -0.75],
 		["scoreboard", Vector3(13.0, 0, -1.2), 0.15, 0.2],
 		["gravity", Vector3(12.0, 0, 4.9), PI, -0.15],
@@ -892,6 +965,8 @@ func _take_shots(dir: String) -> void:
 		camera.rotation.x = _pitch
 		if shot == "menu":
 			menu.open_at(camera.global_transform)
+		if shot in ["hot_tub_in", "swim_bar", "tub_bench"]:
+			camera.position.y = 1.2   # sitting on a chair, inside the tub
 		if shot == "hands":
 			# Both hand models in front of the camera, palms toward each other as if holding
 			# controllers: left one open, right one making a fist.
@@ -905,8 +980,10 @@ func _take_shots(dir: String) -> void:
 			await get_tree().process_frame
 		var img := get_viewport().get_texture().get_image()
 		img.save_png("%s/%s.png" % [dir, shot])
-		print("shot %s: %d draw calls" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
+		print("shot %s: %d draw calls, %d culled" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0])
 		menu.close()
+		if shot in ["hot_tub_in", "swim_bar", "tub_bench"]:
+			camera.position.y = 1.6
 		for hm in hand_demo:
 			hm.queue_free()
 		hand_demo.clear()

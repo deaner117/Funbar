@@ -13,8 +13,8 @@ that follow your fingers, name tag), talk with voice chat, and play and mess aro
 | Game Room | Air hockey (2 players), Connect Four, arcade cabinets, bar |
 | Gym | Basketball hoop, ball rack, scoreboard of baskets per player |
 | Lounge | Stone fireplace with a real-looking fire, sofas, bookshelves, jukebox (synthesized songs, shared) |
-| Patio | Outdoors at sunset: sunken pool, fire pit (roast marshmallows, throw logs on), gas BBQ (meat really cooks), drinks cooler, string lights on wires, outdoor speakers |
-| Lawn | Cornhole |
+| Patio | Outdoors at sunset: sunken pool, fire pit (roast marshmallows, throw logs on), gas BBQ (meat really cooks), drinks cooler, string lights on wires, outdoor speakers, a glass railing with a wide opening down to the lawn |
+| Lawn | Cornhole, and a cosy rounded cedar hot tub sunk into a deck, with curved benches so everyone faces the middle: step up over the edge and walk down the steps into it, holding the curved handrails. The clear water comes to your chest if you sit on a real chair (waist-high standing); the jets and coloured lights are shared, the solid lip holds a drink, and a swim-up bar at the far end has its own bartender |
 
 ## Controls
 

@@ -247,9 +247,9 @@ func _build_body() -> void:
 	tt.add_child(_record)
 	Kit.add_cylinder(_record, 0.1, 0.004, Vector3.ZERO, Kit.mat(Color(0.02, 0.02, 0.025), 0.25, 0.3), 0, -1.0, 40)
 	for rr: float in [0.055, 0.072, 0.088]:
-		Kit.add_cylinder(_record, rr, 0.0045, Vector3.ZERO, Kit.mat(Color(0.06, 0.06, 0.07), 0.15, 0.4), 0, rr - 0.0015, 40)
-	Kit.add_cylinder(_record, 0.035, 0.005, Vector3.ZERO, Kit.mat(Color(0.85, 0.12, 0.12), 0.5), 0, -1.0, 24)
-	Kit.add_cylinder(_record, 0.008, 0.0055, Vector3(0.02, 0, 0), cream, 0, -1.0, 8)
+		Kit.add_cylinder(_record, rr, 0.006, Vector3(0, 0.0015, 0), Kit.mat(Color(0.06, 0.06, 0.07), 0.15, 0.4), 0, rr - 0.0015, 40)
+	Kit.add_cylinder(_record, 0.035, 0.009, Vector3(0, 0.002, 0), Kit.mat(Color(0.85, 0.12, 0.12), 0.5), 0, -1.0, 24)
+	Kit.add_cylinder(_record, 0.008, 0.012, Vector3(0.02, 0.003, 0), cream, 0, -1.0, 8)
 	Kit.add_cylinder(_record, 0.003, 0.02, Vector3.ZERO, chrome, 0, -1.0, 8)
 	_arm = Node3D.new()
 	_arm.position = Vector3(0.13, 0.008, -0.08)
@@ -329,8 +329,8 @@ func _build_selector() -> void:
 	add_child(panel)
 	Kit.add_rbox(panel, Vector3(0.86, 0.5, 0.05), Vector3(0, 0, -0.03), Kit.mat(Color(0.88, 0.89, 0.93), 0.12, 0.65), 0.015)
 	Kit.add_box(panel, Vector3(0.82, 0.46, 0.01), Vector3(0, 0, 0.0), Kit.mat(Color(0.97, 0.94, 0.86), 0.6))
-	Kit.add_box(panel, Vector3(0.82, 0.05, 0.012), Vector3(0, 0.205, 0.0), Kit.mat(Color(0.12, 0.08, 0.08), 0.5))
-	_label = Kit.add_label(panel, "", 0.024, Vector3(0, 0.205, 0.008), 0.0, Color(1, 0.85, 0.5))
+	Kit.add_box(panel, Vector3(0.81, 0.048, 0.018), Vector3(0, 0.204, 0.0), Kit.mat(Color(0.12, 0.08, 0.08), 0.5))
+	_label = Kit.add_label(panel, "", 0.024, Vector3(0, 0.205, 0.013), 0.0, Color(1, 0.85, 0.5))
 	var rows := ceili(SONGS.size() / 2.0)
 	for i in SONGS.size():
 		var col := i / rows

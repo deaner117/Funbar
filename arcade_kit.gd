@@ -139,13 +139,13 @@ static func joystick(panel: Node3D, pos: Vector3, ball: Color) -> Node3D:
 	panel.add_child(j)
 	Kit.add_cylinder(j, 0.006, 0.07, Vector3(0, 0.035, 0), Kit.mat(Color(0.7, 0.7, 0.72), 0.3, 0.8), 0, -1.0, 8)
 	Kit.add_sphere(j, 0.022, Vector3(0, 0.075, 0), Kit.mat(ball, 0.25), 0, 14)
-	Kit.add_cylinder(panel, 0.03, 0.004, pos + Vector3(0, 0.027, 0), Kit.mat(Color(0.05, 0.05, 0.05), 0.5), 0, -1.0, 16)
+	Kit.add_cylinder(panel, 0.03, 0.004, pos + Vector3(0, 0.031, 0), Kit.mat(Color(0.05, 0.05, 0.05), 0.5), 0, -1.0, 16)
 	return j
 
 
 static func button_cap(panel: Node3D, pos: Vector3, c: Color) -> void:
 	Kit.add_cylinder(panel, 0.022, 0.012, pos + Vector3(0, 0.03, 0), Kit.mat(c, 0.25), 0, 0.02, 16)
-	Kit.add_cylinder(panel, 0.027, 0.004, pos + Vector3(0, 0.026, 0), Kit.mat(Color(0.85, 0.85, 0.88), 0.3, 0.6), 0, -1.0, 16)
+	Kit.add_cylinder(panel, 0.027, 0.004, pos + Vector3(0, 0.0295, 0), Kit.mat(Color(0.85, 0.85, 0.88), 0.3, 0.6), 0, -1.0, 16)
 
 
 ## Short synthesized effects. kind: "blip", "coin", "hit", "boom", "pew", "ding", "buzz".

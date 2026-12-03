@@ -64,14 +64,14 @@ func _build_lane(p: Node3D, lane: Dictionary, li: int) -> void:
 	_slab(p, Vector3(0.62, 0.05, 0.18), Vector3(0, 0.74, -2.375), 0.49, wood)
 	_slab(p, Vector3(0.66, 0.04, 0.75), BOARD_P0 + BOARD_S * 0.375 - BOARD_N * 0.02, PI / 4, Kit.mat(Color(0.08, 0.06, 0.1), 0.6))
 	_slab(p, Vector3(0.62, 0.04, 0.34), Vector3(0, 0.31, 0.06), 0.0, wood)                   # tray floor
-	_slab(p, Vector3(0.66, 0.16, 0.03), Vector3(0, 0.38, 0.235), 0.0, black)                 # tray lip
+	_slab(p, Vector3(0.66, 0.16, 0.03), Vector3(0, 0.38, 0.245), 0.0, black)                 # tray lip
 	_slab(p, Vector3(0.66, 0.5, 0.04), Vector3(0, 0.49, -2.5), 0.0, black)                   # gutter wall under the board
 	for sx: float in [-0.33, 0.33]:
-		_slab(p, Vector3(0.03, 1.35, 3.4), Vector3(sx, 0.95, -1.45), 0.0, glass)
-		Kit.add_box(p, Vector3(0.05, 0.18, 3.4), Vector3(sx, 0.38, -1.45), black)
+		_slab(p, Vector3(0.03, 1.35, 3.37), Vector3(sx, 0.95, -1.455), 0.0, glass)
+		Kit.add_box(p, Vector3(0.05, 0.18, 3.43), Vector3(sx, 0.38, -1.445), black)
 		Kit.add_box(p, Vector3(0.04, 0.02, 3.4), Vector3(sx, 1.63, -1.45), Kit.flat(neon_a))
 	_slab(p, Vector3(0.66, 1.5, 0.04), Vector3(0, 0.95, -3.17), 0.0, black)
-	_slab(p, Vector3(0.66, 0.04, 0.85), Vector3(0, 1.65, -2.75), 0.0, glass)
+	_slab(p, Vector3(0.64, 0.04, 0.82), Vector3(0, 1.65, -2.74), 0.0, glass)
 	# Target rings on the board (glowing rims) and the 100 pockets.
 	var board := Node3D.new()
 	board.position = BOARD_P0 + BOARD_S * RING_V

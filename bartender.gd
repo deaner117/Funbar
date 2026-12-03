@@ -7,28 +7,37 @@ extends Node3D
 ##
 ## The model has no animations we can use, so she is posed in code: each frame the skeleton
 ## goes back to its rest pose and arms, spine and head are aimed at directions worked out
-## from the rig itself. The host decides when to serve and greet ("bt_s", "bt_say"); everyone
-## plays the same timeline, and the drink moves as a prop.
+## from the rig itself. The host decides when to serve and greet ("<prefix>_s", "<prefix>_say");
+## everyone plays the same timeline, and the drink moves as a prop.
+##
+## There can be more than one (the arcade bar and the hot tub's swim-up bar). Each describes its
+## bar in its own frame, the anchor: she stands at its origin facing +z (the customers) and
+## walks along x. Pass a config to setup() to change any of the defaults below (the arcade bar).
 
 const Kit := preload("res://kit.gd")
 
 const SCENE := "res://models/bartender/Female_Party_01.fbx"
 const TEX := "res://models/bartender/"
 const DRINKS := [Color(0.95, 0.35, 0.55), Color(0.3, 0.7, 1.0), Color(0.45, 0.9, 0.35), Color(1.0, 0.6, 0.15), Color(0.85, 0.2, 0.3), Color(0.95, 0.9, 0.5)]
-## The bar in world space (z range she can walk, where customers stand, where drinks go).
-const Z_MIN := -20.5
-const Z_MAX := -13.5
-const SERVE_X := -12.2
-const SERVE_Y := 1.112
-const CUSTOMER_X := Vector2(-11.9, -10.0)
 const WALK := 0.9
 
 var main: Node
 var drinks: Array = []
+## Message prefix (also her key in main.modules).
+var prefix := "bt"
+## The bar, in the anchor's frame: how far she walks along x, where a served drink goes (out
+## along z, height), where customers stand (z range), where the drinks wait on the back bar,
+## and which visual layers light her.
+var walk := Vector2(-3.5, 3.5)
+var serve := Vector2(0.75, 1.112)
+var customers := Vector2(1.05, 2.95)
+var drink_homes: Array = []
+var layers := Kit.VIS_INDOOR
 
+var _frame := Transform3D.IDENTITY   # the anchor (bar frame) in world space
 var _home := Vector3.ZERO
 var _yaw := 0.0
-var _z := 0.0
+var _z := 0.0          # where she is along the bar (the frame's x)
 var _target_z := 0.0
 var _sk: Skeleton3D
 var _model: Node3D
@@ -55,13 +64,19 @@ var _think := 0.0
 var _wipe := 0.0
 
 
-func setup(anchor: Array) -> void:
+func setup(anchor: Array, cfg := {}) -> void:
 	_home = anchor[0]
 	_yaw = anchor[1]
+	_frame = Transform3D(Basis(Vector3.UP, _yaw), _home)
+	for k: String in cfg:
+		set(k, cfg[k])
+	if drink_homes.is_empty():
+		for i in DRINKS.size():
+			drink_homes.append(Vector3(1.2 - i * 0.28, 0.945, -0.5))
 	position = _home
 	rotation.y = _yaw
-	_z = _home.z
-	_target_z = _z
+	_z = 0.0
+	_target_z = 0.0
 	_build_model()
 	_glass = Node3D.new()
 	add_child(_glass)
@@ -74,9 +89,9 @@ func setup(anchor: Array) -> void:
 	_bubble.visible = false
 	add_child(_bubble)
 	var pr: Node = main.modules["pr"]
-	for i in DRINKS.size():
-		var home := Transform3D(Basis.IDENTITY, Vector3(-13.45, 0.945, -18.2 + i * 0.28))
-		drinks.append(pr.add_prop("cocktail", home, DRINKS[i]))
+	for i in drink_homes.size():
+		var home := Transform3D(Basis.IDENTITY, _frame * (drink_homes[i] as Vector3))
+		drinks.append(pr.add_prop("cocktail", home, DRINKS[i % DRINKS.size()]))
 
 
 func _build_model() -> void:
@@ -107,7 +122,7 @@ func _build_model() -> void:
 			m.cull_mode = BaseMaterial3D.CULL_DISABLED
 			m.roughness = 0.5
 		mi.set_surface_override_material(s, m)
-	mi.layers = Kit.VIS_INDOOR
+	mi.layers = layers
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# Her body frame from the rest pose: up from pelvis to head, right across the shoulders.
 	var head := _rest("Head")
@@ -159,7 +174,7 @@ func _process(delta: float) -> void:
 	# Walk along the bar.
 	var dz := _target_z - _z
 	_z += clampf(dz, -WALK * delta, WALK * delta)
-	position = Vector3(_home.x, _home.y, _z)
+	position = _frame * Vector3(_z, 0, 0)
 	_pose(delta, absf(dz) > 0.02)
 
 
@@ -184,7 +199,8 @@ func _decide() -> void:
 			_greeted[p[0]] = now
 			_say_all(["Hey %s! What can I get you?", "Hi %s! Thirsty?", "Welcome back, %s!"][randi() % 3] % p[1])
 			return
-		var at_bar: bool = pos.x > CUSTOMER_X.x and pos.x < CUSTOMER_X.y and pos.z > Z_MIN - 0.5 and pos.z < Z_MAX + 0.5
+		var l := _frame.affine_inverse() * pos
+		var at_bar: bool = l.z > customers.x and l.z < customers.y and l.x > walk.x - 0.5 and l.x < walk.y + 0.5
 		if not at_bar or now - float(_served.get(p[0], -999.0)) < 25.0:
 			continue
 		if _has_drink_near(pos):
@@ -193,7 +209,7 @@ func _decide() -> void:
 		if di < 0:
 			continue
 		_served[p[0]] = now
-		var msg := {"t": "bt_s", "z": snappedf(clampf(pos.z, Z_MIN, Z_MAX), 0.01), "sl": p[0], "nm": p[1], "d": di}
+		var msg := {"t": prefix + "_s", "z": snappedf(clampf(l.x, walk.x, walk.y), 0.01), "sl": p[0], "nm": p[1], "d": di}
 		main.send(msg)
 		_start_serve(msg)
 		(main.modules["pr"]).take_for_serving(drinks[di])
@@ -262,16 +278,16 @@ func _run_state(delta: float) -> void:
 				_placed = true
 				_glass.visible = false
 				if main.is_host() and _serve_drink >= 0 and _serve_drink < drinks.size():
-					var xf := Transform3D(Basis.IDENTITY, Vector3(SERVE_X, SERVE_Y, _target_z))
+					var xf := Transform3D(Basis.IDENTITY, _frame * Vector3(_target_z, serve.y, serve.x))
 					(main.modules["pr"]).place(drinks[_serve_drink], xf)
 				_say(["Here you go, %s!" % _serve_name, "Enjoy!", "Cheers, %s!" % _serve_name][randi() % 3])
 			if _st > 2.3:
 				_state = "idle"
-				_target_z = clampf(lerpf(_z, _home.z, 0.5), Z_MIN, Z_MAX)
+				_target_z = clampf(lerpf(_z, 0.0, 0.5), walk.x, walk.y)
 
 
 func _say_all(text: String) -> void:
-	main.send({"t": "bt_say", "x": text})
+	main.send({"t": prefix + "_say", "x": text})
 	_say(text)
 
 
@@ -392,15 +408,15 @@ func _pose(delta: float, walking: bool) -> void:
 # ---------------------------------------------------------------- network
 
 func handle(msg: Dictionary, _from: int) -> void:
-	match str(msg.get("t", "")):
-		"bt_s":
+	match str(msg.get("t", "")).trim_prefix(prefix):
+		"_s":
 			_start_serve(msg)
-		"bt_say":
+		"_say":
 			_say(str(msg.get("x", "")))
 
 
 func full_state() -> Dictionary:
-	return {"t": "bt_full"}
+	return {"t": prefix + "_full"}
 
 
 func on_identity_changed(_old_id: int, _new_id: int) -> void:
