@@ -22,6 +22,7 @@ const Fire := preload("res://fire.gd")
 const Illusions := preload("res://illusions.gd")
 const HotTub := preload("res://hot_tub.gd")
 const Facade := preload("res://facade.gd")
+const Upstairs := preload("res://upstairs.gd")
 
 const NAME := "SAM AND DEAN WORLDWIDE"
 const WALL_T := 0.2
@@ -31,6 +32,16 @@ const POOL := Rect2(2, 11, 6, 8)   # x, z, width, length
 const WATER_Y := -0.12
 const POOL_FLOOR := -1.3
 const PATIO_GAP := 2.2   # half-width of the opening from the patio down to the lawn
+## The opening behind the lounge's middle bookshelf into the secret room: (centre x, width,
+## height). The bookshelf (secret_room.gd) covers it, with 5 cm to spare each side.
+const SECRET_DOOR := Vector3(-16.8, 1.9, 2.95)
+## The lounge's three bookshelves stand at x -19, -16.8 (the secret door) and -14.6, z -6.55.
+const SHELF_X := [-19.0, -16.8, -14.6]
+const SHELF_Z := -6.55
+## Free spots on them, where the secret book can start (one at random): [shelf, row, x]. The
+## books leave a SLOT_GAP wide gap at each.
+const BOOK_SLOTS := [[0, 1, -0.42], [0, 2, 0.38], [1, 2, 0.245], [1, 1, -0.5], [2, 1, 0.3], [2, 2, -0.35]]
+const SLOT_GAP := 0.058
 
 const WATER_SHADER := """
 shader_type spatial;
@@ -77,6 +88,7 @@ var anchors := {
 	"skee_2": [Vector3(9.2, 0, -13.9), -PI / 2],
 	"hoops": [Vector3(9.2, 0, -10.2), -PI / 2],
 	"bartender": [Vector3(-12.95, 0, -17.0), PI / 2],
+	"secret_shelf": [Vector3(SHELF_X[1], 0, SHELF_Z), 0.0],   # the lounge's middle bookshelf (its door)
 	"hoop": [Vector3(20.75, 0, 0), -PI / 2],
 	"ball_rack": [Vector3(15.5, 0, 5.2), PI],
 	"scoreboard": [Vector3(14.0, 3.45, -6.8), 0.0],
@@ -95,6 +107,7 @@ var anchors := {
 	"speaker_l": [Vector3(-1.95, 0, 7.85), 0.0],   # between the doorway and the columns
 	"speaker_r": [Vector3(1.95, 0, 7.85), 0.0],
 	"sky_panel": [Vector3(4.875, 0, 7.75), 0.0],   # in the first arch right of the back door, between the columns
+	"sky_panel_upstairs": Upstairs.SKY_PANEL,   # in the upstairs hallway's end wall, by the arch onto the balcony
 	# Yard speakers on stands: just off the hot tub deck's north edge, facing the tub and a little
 	# toward the steps, and beside the cornhole lane (west of the stepping stones) facing it.
 	"speaker_tub": [Vector3(6.2, -0.05, 23.05), -0.35],
@@ -111,6 +124,7 @@ var anchors := {
 	"ceiling_speaker_2": [Vector3(-4.0, 4.5, -21.5), 0.0],
 	"ceiling_speaker_3": [Vector3(4.0, 4.5, -21.5), 0.0],
 	"games_volume": [Vector3(2.1, 1.35, -7.2), PI],
+	"hookah": [Upstairs.HOOKAH, 0.0],   # on the balcony over the patio door, between the chairs
 	"pool": [POOL, WATER_Y],
 }
 ## Which room a point is in (by floor area), for "where's my friend".
@@ -121,6 +135,8 @@ var rooms := {
 	"Lounge": Rect2(-21, -7, 14, 14),
 	"Patio": Rect2(-10, 7, 20, 14),
 	"Lawn": Rect2(-14, 21, 28, 16),
+	"Secret Room": Rect2(-21, -17, 7, 10),
+	"Stair Tower": Upstairs.TOWER_RECT,
 }
 var structure: Array[Node3D] = []
 ## Movable chairs for furniture.gd: [position, yaw, wood Material, seat Material].
@@ -138,8 +154,11 @@ func build() -> void:
 	_game_room()
 	_gym()
 	_lounge()
+	_secret_room()
+	Upstairs.build_inside(self)
 	Kit.vis_layers = Kit.VIS_OUTDOOR
 	_patio()
+	Upstairs.build_balcony(self)
 	_pool()
 	_string_lights()
 	_grounds()
@@ -151,7 +170,11 @@ func build() -> void:
 			skip.append(f)
 	for a: Array in _art:
 		skip.append(a[0])   # each has its own material anyway; kept so it can be switched
-	var merged := Kit.merge_static(self, skip, room_at, structure)
+	# The hallway upstairs merges as two rooms (its run east to the arch apart), the way room_cull
+	# sorts it: one mesh across both would be culled as the run south, out of sight of the arch.
+	var merged := Kit.merge_static(self, skip, func(p: Vector3) -> String:
+		var r := room_at(p)
+		return r + " East" if r == "Upper Hall" and Upstairs.EAST_RECT.has_point(Vector2(p.x, p.z)) else r, structure)
 	print("Mansion: merged %d meshes" % merged)
 	_bake_art.call_deferred()
 
@@ -231,6 +254,11 @@ func set_structure_visible(on: bool) -> void:
 
 
 func room_at(p: Vector3) -> String:
+	var xz := Vector2(p.x, p.z)
+	if (rooms["Stair Tower"] as Rect2).has_point(xz):
+		return "Stair Tower"
+	if p.y > Upstairs.TOP - 0.08 and Upstairs.in_hall(xz):
+		return "Upper Hall"
 	for rn: String in rooms:
 		if (rooms[rn] as Rect2).has_point(Vector2(p.x, p.z)):
 			return rn
@@ -255,7 +283,8 @@ func _s(n: Node3D) -> Node3D:
 
 
 ## A room: floor, ceiling, four walls inset inside the bounds, baseboards, crown moulding and
-## door casings. doors: side ("n", "s", "w", "e") -> centre coordinate along that wall.
+## door casings. doors: side ("n", "s", "w", "e") -> centre coordinate along that wall, or a
+## plain opening with no casing: Vector3(centre, width, height) (the secret room's).
 ## wainscot: optional material for a panelled lower metre of wall.
 func _room(x0: float, x1: float, z0: float, z1: float, h: float, floor_m: Material, wall_m: Material, ceil_m: Material,
 		trim_m: Material, doors: Dictionary, wainscot: Material = null) -> void:
@@ -294,7 +323,7 @@ func _room(x0: float, x1: float, z0: float, z1: float, h: float, floor_m: Materi
 		# Door casing: wraps this room's half of the doorway, from the back of its wall to 4 cm
 		# proud of it, and stands 1 cm into the opening so it hides the wall's cut ends (flush
 		# faces flicker). The room next door cases its own half.
-		if door != null:
+		if door != null and not door is Vector3:
 			var d := float(door)
 			var wall_c := face - dir * (WALL_T - 0.04) / 2.0
 			for sx: float in [-1.0, 1.0]:
@@ -314,6 +343,10 @@ func _trim(along_x: bool, mid: float, length: float, at: float, y: float, height
 func _spans(a0: float, a1: float, h: float, door: Variant, door_w := DOOR_W, door_h := DOOR_H) -> Array:
 	if door == null:
 		return [[a0, a1, 0.0, h]]
+	if door is Vector3:
+		door_w = door.y
+		door_h = door.z
+		door = door.x
 	var d := float(door)
 	return [[a0, d - door_w / 2.0, 0.0, h], [d + door_w / 2.0, a1, 0.0, h], [d - door_w / 2.0, d + door_w / 2.0, door_h, h]]
 
@@ -629,21 +662,48 @@ func _column(pos: Vector3, h: float, m: Material) -> void:
 	Kit.add_rbox(self, Vector3(0.72, 0.3, 0.72), pos + Vector3(0, h - 0.15, 0), m, 0.03)
 
 
-## Little MultiMesh of books filling a shelf row from x0 to x1 (shelf top at y, spines facing +z).
-func _books(parent: Node3D, x0: float, x1: float, y: float, z: float, rng: RandomNumberGenerator, xforms: Array[Transform3D], colors: Array) -> void:
+## A row of books on one of the lounge's bookshelves (0 west, 1 the secret door, 2 east; row 0
+## the bottom), in the shelf's own frame: spines facing +z, leaving a gap at each BOOK_SLOTS spot
+## in that row. base turns them into the frame the MultiMesh is in.
+static func row_books(base: Transform3D, shelf_i: int, row: int, rng: RandomNumberGenerator, xforms: Array[Transform3D], colors: Array) -> void:
+	var gaps: Array = []
+	for s: Array in BOOK_SLOTS:
+		if s[0] == shelf_i and s[1] == row:
+			gaps.append(float(s[2]))
+	gaps.sort()
+	var x0 := -0.92
+	var y := 0.12 + row * 0.68
+	for g: float in gaps:
+		_fill_books(base, x0, g - SLOT_GAP / 2.0, y, rng, xforms, colors)
+		x0 = g + SLOT_GAP / 2.0
+	_fill_books(base, x0, 0.92, y, rng, xforms, colors)
+
+
+## Books from x0 to x1 on a shelf top at y (spines facing +z), none past x1, and none leaning
+## near either end (into a gap, or out past the shelf's side).
+static func _fill_books(base: Transform3D, x0: float, x1: float, y: float, rng: RandomNumberGenerator, xforms: Array[Transform3D], colors: Array) -> void:
 	var palette := [Color("8c2f39"), Color("2f5fa8"), Color("e9b23b"), Color("2f9d62"), Color("efe7da"), Color("5a2340"),
 		Color("1f3b5a"), Color("7a5230"), Color("3d6b5e")]
 	var x := x0
-	while x < x1 - 0.03:
+	while true:
 		var w := rng.randf_range(0.025, 0.06)
+		if x + w > x1:
+			break
 		var h := rng.randf_range(0.24, 0.36)
-		var lean := 0.0 if rng.randf() > 0.1 else rng.randf_range(-0.25, 0.25)
+		var lean := 0.0
+		if rng.randf() < 0.1 and x - x0 > 0.12 and x1 - x > 0.12:
+			lean = rng.randf_range(-0.25, 0.25)
 		var basis := Basis(Vector3.BACK, lean).scaled(Vector3(w, h, rng.randf_range(0.2, 0.26)))
-		xforms.append(parent.transform * Transform3D(basis, Vector3(x + w / 2.0, y + h / 2.0, z)))
+		xforms.append(base * Transform3D(basis, Vector3(x + w / 2.0, y + h / 2.0, 0.0)))
 		colors.append((palette[rng.randi() % palette.size()] as Color).darkened(rng.randf_range(0.0, 0.3)))
 		x += w + 0.003
 		if rng.randf() < 0.05:
 			x += 0.12
+
+
+## Where on a lounge bookshelf a book of height h stands at a BOOK_SLOTS spot, in the shelf's frame.
+static func slot_local(slot: Array, h: float) -> Transform3D:
+	return Transform3D(Basis.IDENTITY, Vector3(slot[2], 0.1 + int(slot[1]) * 0.68 + 0.0175 + h / 2.0 + 0.001, 0.0))
 
 
 # ---------------------------------------------------------------- rooms
@@ -1008,7 +1068,7 @@ func _lounge() -> void:
 	var wall := Kit.tmat(Color("7a5444"), "plaster", 0.5, 0.9)
 	var ceiling := Kit.mat(Color("3a2a20"), 0.9)
 	var panel := Kit.tmat(Color("4a2f1f"), "planks", 1.0, 0.5)
-	_room(-21, -7, -7, 7, 4.0, floor_m, wall, ceiling, _wood(Color("2e1c12"), 0.4), {"e": 0.0}, panel)
+	_room(-21, -7, -7, 7, 4.0, floor_m, wall, ceiling, _wood(Color("2e1c12"), 0.4), {"e": 0.0, "n": SECRET_DOOR}, panel)
 	# Fireplace on the west wall: a plaster chimney breast to the ceiling, a carved marble
 	# surround (pilasters with capitals, a frieze and a moulded mantel shelf), a sooty brick
 	# firebox, a marble hearth, iron andirons, a tool set and a rack of logs.
@@ -1140,22 +1200,23 @@ func _lounge() -> void:
 		Kit.add_box(self, Vector3(0.02, 0.18, 0.08), sp, brass)
 		Kit.add_cylinder(self, 0.01, 0.16, sp + Vector3(-0.08, 0.02, 0), brass, 0, -1.0, 6, Vector3(0, 0, PI / 2))
 		Kit.add_cylinder(self, 0.07, 0.12, sp + Vector3(-0.16, 0.12, 0), Kit.mat(Color(1.0, 0.86, 0.62), 0.9, 0.0, 1.8), 0, 0.045, 14)
-	# Bookshelves along the north wall, full of books.
+	# Bookshelves along the north wall, full of books. The middle one is the secret room's door:
+	# secret_room.gd builds it (anchor "secret_shelf"). Their shelves collide, so things put on
+	# them stay (the secret book starts on one).
 	var shelf := _wood(Color("3b2618"), 0.5)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 3
 	var book_x: Array[Transform3D] = []
 	var book_c: Array = []
-	for i in 3:
-		var x := -19.0 + i * 2.2
-		var p := _pivot(Vector3(x, 0, -6.55), 0.0)
-		Kit.add_box(p, Vector3(2.0, 3.0, 0.04), Vector3(0, 1.5, -0.2), shelf)
+	for i: int in [0, 2]:
+		var p := _pivot(Vector3(SHELF_X[i], 0, SHELF_Z), 0.0)
+		Kit.add_box(p, Vector3(2.0, 3.0, 0.04), Vector3(0, 1.5, -0.2), shelf, Kit.LAYER_FURNITURE)
 		for sx: float in [-0.98, 0.98]:
 			Kit.add_rbox(p, Vector3(0.05, 3.0, 0.42), Vector3(sx, 1.5, 0), shelf, 0.01, Kit.LAYER_FURNITURE)
 		for row in 5:
-			Kit.add_rbox(p, Vector3(1.92, 0.035, 0.4), Vector3(0, 0.1 + row * 0.68, 0), shelf, 0.008)
+			Kit.add_rbox(p, Vector3(1.92, 0.035, 0.4), Vector3(0, 0.1 + row * 0.68, 0), shelf, 0.008, Kit.LAYER_FURNITURE)
 			if row < 4:
-				_books(p, -0.92, 0.92, 0.12 + row * 0.68, 0.0, rng, book_x, book_c)
+				row_books(p.transform, i, row, rng, book_x, book_c)
 	Kit.add_multimesh(self, Kit.box_mesh(Vector3.ONE), book_x, Kit.mm_mat(0.8), book_c)
 	# Card table with chairs, lamps, plants.
 	var table_pos := Vector3(-11.5, 0, -4.0)
@@ -1175,6 +1236,42 @@ func _lounge() -> void:
 
 # ---------------------------------------------------------------- outdoors
 
+## The secret room: behind the lounge's middle bookshelf, north of the lounge and behind the
+## games room's bar wall (secret_room.gd builds the bookshelf door and its book). The lounge's
+## wall and this room's own both have the opening (SECRET_DOOR), and a wooden lining 1 cm proud
+## of both hides their cut ends. Everything here is on its own visual layer, VIS_SECRET, lit only
+## by its own lamp: no light shows through the walls either way. Empty for now.
+func _secret_room() -> void:
+	Kit.vis_layers = Kit.VIS_SECRET
+	var floor_m := Kit.tmat(Color("5a3a26"), "planks", 0.5, 0.45)
+	var wall := Kit.tmat(Color("2f4a3c"), "plaster", 0.5, 0.9)
+	var ceiling := Kit.mat(Color("2a2420"), 0.9)
+	var panel := Kit.tmat(Color("3a2418"), "planks", 1.0, 0.5)
+	var trim := _wood(Color("2e1c12"), 0.4)
+	var brass := Kit.mat(Color(0.75, 0.6, 0.3), 0.3, 0.85)
+	_room(-21, -14, -17, -7, 3.6, floor_m, wall, ceiling, trim, {"s": SECRET_DOOR, "n": Upstairs.ROOM_DOOR}, panel)
+	# The opening through both walls (z -7.2 to -6.8): jambs and a head, from 1.2 cm proud of this
+	# room's wall to 3 mm short of the lounge's face (the bookshelf's back covers that end).
+	var d: Vector3 = SECRET_DOOR
+	var depth := 0.409
+	var zc := -7.212 + depth / 2.0
+	for sx: float in [-1.0, 1.0]:
+		_s(Kit.add_box(self, Vector3(0.02, d.z + 0.01, depth), Vector3(d.x + sx * d.y / 2.0, (d.z + 0.01) / 2.0, zc), trim))
+	_s(Kit.add_box(self, Vector3(d.y + 0.02, 0.02, depth), Vector3(d.x, d.z, zc), trim))
+	# A casing round it on this side, as deep as the chair rail.
+	for sx: float in [-1.0, 1.0]:
+		_s(Kit.add_box(self, Vector3(0.1, d.z + 0.07, 0.075), Vector3(d.x + sx * (d.y / 2.0 + 0.04), (d.z + 0.07) / 2.0, -7.2375), trim))
+	_s(Kit.add_box(self, Vector3(d.y + 0.2, 0.12, 0.075), Vector3(d.x, d.z + 0.07, -7.2375), trim))
+	# A pendant lamp in the middle.
+	var lamp := Vector3(-17.5, 3.6, -12.0)
+	Kit.add_cylinder(self, 0.08, 0.03, lamp + Vector3(0, -0.015, 0), brass, 0, -1.0, 16)
+	Kit.add_cylinder(self, 0.008, 0.5, lamp + Vector3(0, -0.28, 0), brass, 0, -1.0, 6)
+	Kit.add_cylinder(self, 0.22, 0.24, lamp + Vector3(0, -0.64, 0), Kit.mat(Color(1.0, 0.85, 0.6), 0.9, 0.0, 1.5), 0, 0.09, 20)
+	var light := Kit.omni(self, lamp + Vector3(0, -0.85, 0), Color(1.0, 0.82, 0.6), 1.3, 9.0)
+	light.light_cull_mask = Kit.VIS_SECRET
+	Kit.vis_layers = Kit.VIS_INDOOR
+
+
 func _patio() -> void:
 	var pavers := Kit.tmat(Color("cbbfab"), "pavers", 0.4, 0.85)
 	# Floor round the pool hole: [x0, x1, z0, z1].
@@ -1190,7 +1287,9 @@ func _patio() -> void:
 	# the middle arch, with wall lights either side on the piers.
 	var shell_from := get_child_count()
 	Facade.materials()
-	_wall_x(7.06, -Facade.HALF, Facade.HALF, Facade.TOP, Facade.recess, 0.0, 0.08)
+	# Up to the balcony with the doorway; above it, the arch through to the upstairs hallway.
+	_wall_x(7.06, -Facade.HALF, Facade.HALF, Facade.BALCONY_Y - 0.01, Facade.recess, 0.0, 0.08)
+	Upstairs.arch_wall(self, -Facade.HALF, Facade.HALF, Facade.BALCONY_Y - 0.01, Facade.TOP, 7.02, 7.1, Facade.recess)
 	Facade.build(self)
 	for i in range(shell_from, get_child_count()):
 		var n := get_child(i) as Node3D
@@ -1370,7 +1469,7 @@ func _pool() -> void:
 	_collider(self, Vector3(w + 0.3, 2.0, l + 0.3), c + Vector3(0, 1.0, 0), Kit.LAYER_BLOCKER)
 	# Ladder on the west side: two bent rails and three treads. Each rail is one smooth tube (like
 	# the hot tub's handrails): up from a flange on the coping, over in an arch, down into the water.
-	var steel := Kit.mat(Color(0.85, 0.86, 0.88), 0.2, 0.95)
+	var steel := Kit.mat(Color(0.97, 0.97, 0.98), 0.2, 0.95)   # polished steel, near white so it doesn't read dark
 	var lx := POOL.position.x
 	for sz: float in [-0.25, 0.25]:
 		var z := 13.0 + sz

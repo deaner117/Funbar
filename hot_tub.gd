@@ -330,7 +330,7 @@ func _build() -> void:
 	var skirt := Kit.mat(Color("5e3a22"), 0.8)
 	var acrylic := Kit.mat(Color(0.82, 0.91, 0.94), 0.3)
 	var tile := Kit.tmat(Color(0.12, 0.35, 0.6), "tiles", 6.0, 0.3)
-	var steel := Kit.mat(Color(0.85, 0.86, 0.88), 0.2, 0.95)
+	var steel := Kit.mat(Color(0.97, 0.97, 0.98), 0.2, 0.95)   # polished steel, near white so it doesn't read dark
 	var xs := STAIR_HALF
 	var xso := STAIR_HALF + WALL   # outside of the stair alcove's side walls
 	var zb := Z_BACK - WALL
@@ -564,7 +564,7 @@ func _build_bar(cedar: Material, lip_m: Material, steel: Material, xbo: float, x
 	_slab(Vector3(x_in, FLOOR_Y - 0.1, p0.y - WALL), Vector3(p1.x + WALL, FLOOR_Y, COUNTER_Z.x), cedar, Kit.LAYER_FURNITURE)
 	_slab(Vector3(x_in, FLOOR_Y, p0.y - WALL), Vector3(p1.x + WALL, DECK_Y, p0.y), cedar, Kit.LAYER_FURNITURE)
 	_slab(Vector3(p1.x, FLOOR_Y, p0.y), Vector3(p1.x + WALL, DECK_Y, COUNTER_Z.x), cedar, Kit.LAYER_FURNITURE)
-	_build_pit_steps(cedar, lip_m, steel, x_in)
+	_build_pit_steps(cedar, lip_m, x_in)
 	for t: Vector2 in TORCHES:
 		_build_torch(Vector3(t.x, DECK_Y, t.y))
 	# Back bar along the pit's back wall: the drinks wait on top (bartender.gd drink_homes).
@@ -609,9 +609,9 @@ func _build_bar(cedar: Material, lip_m: Material, steel: Material, xbo: float, x
 
 ## The steps down into the bar's pit from the lawn (PIT_STEPS): solid treads (in the lip's darker
 ## wood, so they stand out from the deck), the stairwell's
-## front wall (its back wall is the pit's, carried on), a riser under the lawn's edge, and a
-## steel guard rail along each side on the deck.
-func _build_pit_steps(cedar: Material, tread: Material, steel: Material, x_in: float) -> void:
+## front wall (its back wall is the pit's, carried on) and a riser under the lawn's edge. (The
+## steel guard rails that ran along both sides were taken out at the owner's request.)
+func _build_pit_steps(cedar: Material, tread: Material, x_in: float) -> void:
 	var z0: float = PIT_STEPS_Z.x
 	var z1: float = PIT_STEPS_Z.y
 	var x0: float = DECK.position.x
@@ -625,13 +625,6 @@ func _build_pit_steps(cedar: Material, tread: Material, steel: Material, x_in: f
 	# The front wall, between the steps and the deck by the tub (into the deck a little, its top
 	# just below the deck's).
 	_slab(Vector3(x_in, FLOOR_Y - 0.05, z1), Vector3(PIT.position.x, DECK_Y - 0.003, COUNTER_Z.x + 0.01), cedar, Kit.LAYER_FURNITURE)
-	# Guard rails along both sides, on the deck.
-	var rail_y := DECK_Y + 0.85
-	var xr := Vector2(x0 + 0.12, PIT.position.x - WALL - 0.05)
-	for z: float in [z0 - WALL / 2.0, z1 + 0.055]:
-		for x: float in [xr.x, xr.y, (xr.x + xr.y) / 2.0]:
-			Kit.add_cylinder(self, 0.018, rail_y - DECK_Y + 0.01, Vector3(x, (rail_y + DECK_Y) / 2.0 - 0.005, z), steel, 0, -1.0, 10)
-		Kit.add_cylinder(self, 0.022, xr.y - xr.x + 0.1, Vector3((xr.x + xr.y) / 2.0, rail_y, z), steel, 0, -1.0, 10, Vector3(0, 0, PI / 2))
 
 
 ## A tiki torch on the deck at p (local): a bamboo pole with darker joints, a bamboo cup and a

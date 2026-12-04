@@ -76,6 +76,7 @@ class Prop extends RigidBody3D:
 	var last_speed := 0.0
 	var scored := true
 	var cheers_at := 0.0
+	var half_size := Vector3.ZERO   # grabbed anywhere in this box round its origin (the book)
 
 	func grab_distance(p: Vector3) -> float:
 		if gone_until > 0.0:
@@ -90,6 +91,9 @@ class Prop extends RigidBody3D:
 			var l := to_local(p)
 			var out := Vector2(maxf(Vector2(l.x, l.z).length() - 0.205, 0.0), maxf(maxf(-l.y, l.y - 0.655), 0.0))
 			return out.length() - 0.05
+		if half_size != Vector3.ZERO:
+			var out := (to_local(p).abs() - half_size).max(Vector3.ZERO)
+			return out.length() - 0.04
 		return global_position.distance_to(p) - reach
 
 	func on_grab(h: Node) -> bool:
@@ -125,6 +129,10 @@ var props: Array[Prop] = []
 
 ## kind -> Callable(prop, hand): what the trigger does while holding one (the arcade blaster).
 var trigger_handlers := {}
+## kind -> Callable(prop): adds the visuals of a kind another module owns (the secret book).
+var builders := {}
+## kind -> Callable(prop, event, from slot): events of a kind another module handles.
+var event_handlers := {}
 var _boards: Array[Node3D] = []
 var _sizzle: AudioStreamPlayer3D
 var _grill: Grill
@@ -646,6 +654,20 @@ func _make(kind: String, home: Transform3D, extra: Variant) -> void:
 			shape_pos = Vector3(0, 0.2925, 0)
 			var keg := _keg()
 			b.vis = _vis(b, keg[0], keg[1])
+		"book":
+			# The secret room's book (secret_room.gd draws it and handles opening it): extra is
+			# its size, origin in the middle.
+			var size: Vector3 = extra
+			b.mass = 0.8
+			b.angular_damp = 1.0
+			pm.friction = 0.8
+			pm.bounce = 0.02
+			b.half_size = size / 2.0
+			var bx := BoxShape3D.new()
+			bx.size = size
+			shape = bx
+	if builders.has(kind):
+		(builders[kind] as Callable).call(b)
 	var cs := CollisionShape3D.new()
 	cs.shape = shape
 	cs.rotation = shape_rot
@@ -1003,6 +1025,16 @@ func _send(b: Prop) -> void:
 		"held": b.hand != null, "c": snappedf(b.cook, 0.01)})
 
 
+## Sends an event about a prop to everyone and applies it here (see event_handlers).
+func prop_event(b: Prop, e: String) -> void:
+	_event(b, e)
+
+
+## Tells everyone where a prop is now (after moving it from outside, say).
+func sync(b: Prop) -> void:
+	_send(b)
+
+
 func _event(b: Prop, e: String) -> void:
 	main.send({"t": "pr_e", "i": b.index, "e": e})
 	_apply_event(b, e, main.me())
@@ -1343,6 +1375,9 @@ func _apply_event(b: Prop, e: String, from: int) -> void:
 			b.visible = true
 			b.collision_layer = Kit.LAYER_BALL
 			b.freeze = b.owner_slot != main.me()
+		_:
+			if event_handlers.has(b.kind):
+				(event_handlers[b.kind] as Callable).call(b, e, from)
 
 
 func _on_cake_hit(_other: Node, b: Prop) -> void:
