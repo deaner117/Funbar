@@ -7,10 +7,29 @@ extends Node3D
 ## Music: real recordings bundled in res://music (Kevin MacLeod, incompetech.com, CC BY 4.0;
 ## see CREDITS.md), plus any MP3s you copy into the Quest's Music folder ("My music", which only
 ## plays on your own headset). Play/stop and the bundled song choice are shared, so everyone
-## hears the same thing; outdoor speakers (add_speaker) play along.
+## hears the same thing.
+##
+## Speakers round the house play along, in zones (ZoneControl.ZONES): Patio (two on stands by
+## the back door), Yard (stands by the hot tub and the cornhole boards), Games Room (four in the
+## ceiling, with a volume plate on the wall by the door) and Lounge (the jukebox itself and two
+## small speakers on the mantel). Each zone has a level and a mute, shared like the song, set
+## from the speakers, the jukebox and the menu's Music page. A speaker only decodes the music
+## while its zone is audible and you're within earshot; it joins at the jukebox's position.
 
 const Kit := preload("res://kit.gd")
 const Button3D := preload("res://button3d.gd")
+const ZoneControl := preload("res://zone_control.gd")
+
+const PATIO := 0
+const YARD := 1
+const GAMES := 2
+const LOUNGE := 3
+const ZONE_START := 6         # the level everyone starts at
+## A zone's volume: DB_MAX at the top level, falling by DB_CURVE per tenfold drop in level, so
+## the low levels are far quieter (even 2.5 dB steps left level 1 too loud). Levels 10 / 6 / 3
+## / 1 are +6 / -4 / -17.5 / -39 dB.
+const DB_MAX := 6.0
+const DB_CURVE := 45.0
 
 ## file (in res://music), title, style
 const SONGS := [
@@ -97,9 +116,17 @@ var _record: Node3D
 var _arm: Node3D
 var _light: OmniLight3D
 var _t := 0.0
-var _volume := -4.0
-var _speakers: Array[AudioStreamPlayer3D] = []
-var _speaker_labels: Array[Label3D] = []
+## Per zone: level 0..ZoneControl.ZONE_MAX and muted.
+var zone_level: Array[int] = [ZONE_START, ZONE_START, ZONE_START, ZONE_START]
+var zone_muted: Array[bool] = [false, false, false, false]
+## Every ZoneControl (they add themselves), refreshed when a zone changes.
+var zone_controls: Array = []
+## The speakers (not the jukebox's own player): [AudioStreamPlayer3D, zone, trim dB].
+var _speakers: Array = []
+## The stand speakers' now-playing labels: [Label3D, idle text].
+var _speaker_labels: Array = []
+var _now_stream: AudioStream      # what's playing (null when stopped)
+var _gate := 0.0
 var _spectrum: AudioEffectSpectrumAnalyzerInstance
 var _peak := 0.001
 var _pulse := 0.0
@@ -112,9 +139,10 @@ func _ready() -> void:
 	_build_selector()
 	_player = AudioStreamPlayer3D.new()
 	_player.position = Vector3(0, 0.45, 0.3)
-	_player.unit_size = 6.0
-	_player.max_distance = 40.0
-	_player.volume_db = _volume
+	# Mostly the lounge's now that the house has speakers in every zone (it carried 40 m).
+	_player.unit_size = 4.0
+	_player.max_distance = 20.0
+	_player.volume_db = zone_db(LOUNGE)
 	_player.bus = &"Music"
 	_player.finished.connect(_on_finished)
 	add_child(_player)
@@ -340,14 +368,17 @@ func _build_selector() -> void:
 		panel.add_child(b)
 		_song_buttons.append(b)
 	var btns := [["Play", Color(0.2, 0.5, 0.3), _on_play], ["Next", Color(0.3, 0.3, 0.5), _on_next],
-		["Vol -", Color(0.3, 0.3, 0.35), _on_volume.bind(-3.0)], ["Vol +", Color(0.3, 0.3, 0.35), _on_volume.bind(3.0)],
 		["My music", Color(0.45, 0.25, 0.5), _on_my_music]]
 	for i in btns.size():
-		var b := Button3D.new(btns[i][0], Vector2(0.15, 0.048), btns[i][1], btns[i][2])
-		b.position = Vector3(-0.32 + i * 0.16, -0.155, 0.008)
+		var b := Button3D.new(btns[i][0], Vector2(0.12, 0.048), btns[i][1], btns[i][2])
+		b.position = Vector3(-0.34 + i * 0.125, -0.155, 0.008)
 		panel.add_child(b)
 		if i == 0:
 			_play_button = b
+	# The lounge zone's volume: the jukebox and the speakers on the mantel.
+	var zc := ZoneControl.new(self, LOUNGE, 0.4, 0.048, true, Color(0.45, 0.12, 0.1))
+	zc.position = Vector3(0.19, -0.155, 0.008)
+	panel.add_child(zc)
 	var credit := Kit.add_label(panel, "Music: Kevin MacLeod (incompetech.com), licensed CC BY 4.0", 0.014, Vector3(0, -0.212, 0.006), 0.0,
 		Color(0.35, 0.25, 0.2))
 	credit.font_size = 32
@@ -383,13 +414,113 @@ func _on_next() -> void:
 	main.send({"t": "jb_s", "on": playing, "song": song})
 
 
-func _on_volume(db: float) -> void:
-	_volume = clampf(_volume + db, -24.0, 6.0)
-	_player.volume_db = _volume
-	for sp in _speakers:
-		sp.volume_db = _volume + 1.0
+func _on_prev() -> void:
+	set_state(true, (song + SONGS.size() - 1) % SONGS.size())
+	main.send({"t": "jb_s", "on": playing, "song": song})
+
+
+## The menu's song list.
+func pick_song(i: int) -> void:
+	_on_song(i)
+
+
+## The menu's Play / Stop.
+func toggle_play() -> void:
+	_on_play()
+
+
+func next_song() -> void:
+	_on_next()
+
+
+func prev_song() -> void:
+	_on_prev()
+
+
+func my_music() -> void:
+	_on_my_music()
+
+
+# ---------------------------------------------------------------- zones
+
+## A zone's volume in dB (-80 when it's muted or turned right down).
+func zone_db(z: int) -> float:
+	if zone_muted[z] or zone_level[z] <= 0:
+		return -80.0
+	return DB_MAX + DB_CURVE * log(float(zone_level[z]) / ZoneControl.ZONE_MAX) / log(10.0)
+
+
+## Vol - / Vol + on a zone (turning it up also unmutes it), for everyone.
+func step_zone(z: int, d: int) -> void:
+	set_zone(z, clampi(zone_level[z] + d, 0, ZoneControl.ZONE_MAX), zone_muted[z] and d < 0)
+	_send_zone(z)
+
+
+func toggle_zone_mute(z: int) -> void:
+	set_zone(z, zone_level[z], not zone_muted[z])
+	_send_zone(z)
+
+
+func _send_zone(z: int) -> void:
 	if main:
-		main.notify("Music volume %+d dB" % roundi(_volume + 4.0))
+		main.send({"t": "jb_z", "z": z, "v": zone_level[z], "m": zone_muted[z]})
+
+
+## Sets a zone here (no message).
+func set_zone(z: int, level: int, muted: bool) -> void:
+	if z < 0 or z >= zone_level.size():
+		return
+	zone_level[z] = clampi(level, 0, ZoneControl.ZONE_MAX)
+	zone_muted[z] = muted
+	_player.volume_db = zone_db(LOUNGE)
+	for s: Array in _speakers:
+		(s[0] as AudioStreamPlayer3D).volume_db = zone_db(s[1]) + float(s[2])
+	for c: Node in zone_controls:
+		c.refresh()
+	_update_speakers()
+
+
+## Where this headset hears from (null when there's no camera yet).
+func ear() -> Variant:
+	if main == null or main.camera == null or not (main.camera as Node3D).is_inside_tree():
+		return null
+	return (main.camera as Node3D).global_position
+
+
+## Starts the speakers that should be playing (an audible zone, the listener in earshot) at the
+## jukebox's position, and stops the rest, so far-off and muted ones don't decode the music.
+## at: the position to start from, when the jukebox has only just been told to play.
+func _update_speakers(at := -1.0) -> void:
+	var on := _now_stream != null and _player.playing
+	var pos := at if at >= 0.0 else (_player.get_playback_position() if on else 0.0)
+	var e: Variant = ear()
+	for s: Array in _speakers:
+		var p: AudioStreamPlayer3D = s[0]
+		var want := on and zone_db(s[1]) > -79.0
+		if want and e != null:
+			want = p.global_position.distance_to(e) < p.max_distance + 3.0
+		if want and not p.playing:
+			p.stream = _now_stream
+			p.play(pos)
+		elif not want and p.playing:
+			p.stop()
+
+
+## The speakers that are playing in a zone (the test reads it).
+func speakers_playing(z: int) -> int:
+	var n := 0
+	for s: Array in _speakers:
+		if s[1] == z and (s[0] as AudioStreamPlayer3D).playing:
+			n += 1
+	return n
+
+
+func speaker_count(z: int) -> int:
+	var n := 0
+	for s: Array in _speakers:
+		if s[1] == z:
+			n += 1
+	return n
 
 
 ## Plays the bundled song `s` (or stops), from `from_s` seconds in.
@@ -407,17 +538,19 @@ func set_state(on: bool, s: int, from_s := 0.0) -> void:
 
 
 func _play_all(stream: AudioStream, from_s := 0.0) -> void:
+	_now_stream = stream
 	_player.stream = stream
 	_player.play(from_s)
-	for sp in _speakers:
-		sp.stream = stream
-		sp.play(from_s)
+	for s: Array in _speakers:
+		(s[0] as AudioStreamPlayer3D).stop()
+	_update_speakers(from_s)
 
 
 func _stop_all() -> void:
+	_now_stream = null
 	_player.stop()
-	for sp in _speakers:
-		sp.stop()
+	for s: Array in _speakers:
+		(s[0] as AudioStreamPlayer3D).stop()
 
 
 ## A song ended: the host moves everyone on to the next one.
@@ -483,24 +616,35 @@ func _play_local(i: int) -> void:
 
 # ---------------------------------------------------------------- display
 
-func _refresh() -> void:
-	var text := "Pick a song"
+## What's playing, in words (the jukebox, the stand speakers and the menu show it).
+func status_text() -> String:
 	if local_index >= 0:
-		text = "My music: %s   (only you can hear this)" % local_songs[local_index][0]
-	elif remote_local != "":
-		text = "A friend is playing their own music: %s" % remote_local
-	elif playing:
-		text = "Now playing:  %s  (%s)" % [SONGS[song][1], SONGS[song][2]]
+		return "My music: %s   (only you can hear this)" % local_songs[local_index][0]
+	if remote_local != "":
+		return "A friend is playing their own music: %s" % remote_local
+	if playing:
+		return "Now playing:  %s  (%s)" % [SONGS[song][1], SONGS[song][2]]
+	return "Pick a song"
+
+
+func _refresh() -> void:
+	var text := status_text()
 	_label.text = text
 	_play_button.set_text("Stop" if playing or local_index >= 0 else "Play")
 	for i in _song_buttons.size():
 		_song_buttons[i].active = playing and local_index < 0 and remote_local == "" and i == song
-	for l in _speaker_labels:
-		l.text = text if playing else "Outdoor speaker"
+	for l: Array in _speaker_labels:
+		(l[0] as Label3D).text = text if playing or local_index >= 0 else str(l[1])
+	if main and main.get("menu") != null:
+		main.menu.refresh_music()
 
 
 func _process(delta: float) -> void:
 	_t += delta
+	_gate -= delta
+	if _gate <= 0.0:
+		_gate = 0.25
+		_update_speakers()
 	var on := 1.0 if (playing or local_index >= 0) else 0.0
 	# Beat: bass energy from the music bus, normalised by a slowly falling peak.
 	var level := 0.0
@@ -523,15 +667,43 @@ func _process(delta: float) -> void:
 	_arm.rotation.y = lerpf(_arm.rotation.y, -0.45 * on, 1.0 - exp(-3.0 * delta))
 
 
-# ---------------------------------------------------------------- outdoor speakers
+# ---------------------------------------------------------------- speakers
 
-## An outdoor speaker on a stand that plays whatever the jukebox plays, with its own
-## Play/Next buttons. pos/yaw in world space, +z of the speaker faces its listeners.
-func add_speaker(pos: Vector3, yaw: float) -> void:
+## A speaker's root, placed in world space (yaw turns its +z front toward its listeners).
+func _mount(pos: Vector3, yaw: float) -> Node3D:
 	var p := Node3D.new()
 	p.top_level = true
 	add_child(p)
 	p.global_transform = Transform3D(Basis(Vector3.UP, yaw), pos)
+	return p
+
+
+func _add_player(p: Node3D, pos: Vector3, zone: int, trim: float, unit: float, max_d: float) -> AudioStreamPlayer3D:
+	var sp := AudioStreamPlayer3D.new()
+	sp.position = pos
+	sp.unit_size = unit
+	sp.max_distance = max_d
+	sp.volume_db = zone_db(zone) + trim
+	sp.bus = &"Music"
+	p.add_child(sp)
+	_speakers.append([sp, zone, trim])
+	return sp
+
+
+## One mesh per material for a speaker's static parts (the Quest is draw-call bound); its
+## buttons and zone controls light up and move, so they stay as they are.
+func _merge(p: Node3D) -> void:
+	var skip: Array = []
+	for n: Node in p.find_children("*", "", true, false):
+		if n.has_method("press") or n is ZoneControl:
+			skip.append(n)
+	Kit.merge_static(p, skip, func(_q: Vector3) -> String: return "")
+
+
+## A speaker on a stand (Patio and Yard) that plays whatever the jukebox plays, with Play/Next
+## buttons and its zone's volume. pos/yaw in world space, +z of the speaker faces its listeners.
+func add_speaker(pos: Vector3, yaw: float, zone := PATIO) -> void:
+	var p := _mount(pos, yaw)
 	var black := Kit.mat(Color(0.06, 0.06, 0.07), 0.6)
 	var grey := Kit.mat(Color(0.18, 0.18, 0.2), 0.8)
 	var metal := Kit.mat(Color(0.3, 0.3, 0.32), 0.4, 0.8)
@@ -553,14 +725,7 @@ func add_speaker(pos: Vector3, yaw: float) -> void:
 		Kit.add_sphere(p, float(c[1]) * 0.3, c[0] + Vector3(0, 0, 0.004), black, 0, 10)
 	Kit.add_sphere(p, 0.008, Vector3(0.13, 1.7, 0.155), Kit.flat(Color(0.3, 0.7, 1.0)), 0, 6)
 	Kit.vis_layers = before
-	var sp := AudioStreamPlayer3D.new()
-	sp.position = Vector3(0, 1.45, 0.15)
-	sp.unit_size = 6.0
-	sp.max_distance = 45.0
-	sp.volume_db = _volume + 1.0
-	sp.bus = &"Music"
-	p.add_child(sp)
-	_speakers.append(sp)
+	_add_player(p, Vector3(0, 1.45, 0.15), zone, 1.0, 6.0, 45.0)
 	var play := Button3D.new("Play / Stop", Vector2(0.2, 0.06), Color(0.2, 0.5, 0.3), _on_play)
 	play.position = Vector3(-0.11, 1.08, 0.04)
 	play.rotation.x = -0.5
@@ -569,8 +734,90 @@ func add_speaker(pos: Vector3, yaw: float) -> void:
 	next.position = Vector3(0.11, 1.08, 0.04)
 	next.rotation.x = -0.5
 	p.add_child(next)
-	_speaker_labels.append(Kit.add_label(p, "", 0.035, Vector3(0, 1.8, 0.0), 0.0, Color(1, 0.9, 0.6)))
+	var zc := ZoneControl.new(self, zone, 0.42, 0.05)
+	zc.position = Vector3(0, 0.995, 0.04)
+	zc.rotation.x = -0.5
+	p.add_child(zc)
+	_speaker_labels.append([Kit.add_label(p, "", 0.035, Vector3(0, 1.8, 0.0), 0.0, Color(1, 0.9, 0.6)),
+		"%s speaker" % ZoneControl.ZONES[zone]])
+	_merge(p)
 	_refresh()
+
+
+## A small bookshelf speaker (the lounge mantel): walnut, with a woofer and a tweeter behind no
+## grille. pos is the middle of its base. (Its controls: add_zone_popup.)
+func add_shelf_speaker(pos: Vector3, yaw: float, zone := LOUNGE) -> void:
+	var p := _mount(pos, yaw)
+	var walnut := Kit.tmat(Color("4a2614"), "grain", 3.0, 0.3)
+	var baffle := Kit.mat(Color(0.05, 0.05, 0.055), 0.7)
+	var cone := Kit.mat(Color(0.16, 0.16, 0.17), 0.9)
+	var cap := Kit.mat(Color(0.08, 0.08, 0.09), 0.4)
+	var silver := Kit.mat(Color(0.75, 0.76, 0.8), 0.25, 0.8)
+	var brass := Kit.mat(Color(0.75, 0.6, 0.3), 0.3, 0.85)
+	var before := Kit.vis_layers
+	Kit.vis_layers = Kit.VIS_INDOOR
+	var W := 0.15
+	var H := 0.24
+	var D := 0.17
+	var foot := 0.006
+	for sx: float in [-1.0, 1.0]:
+		for sz: float in [-1.0, 1.0]:
+			# 2 mm up into the cabinet, so the faces don't meet.
+			Kit.add_cylinder(p, 0.012, foot + 0.002, Vector3(sx * (W / 2.0 - 0.02), (foot + 0.002) / 2.0, sz * (D / 2.0 - 0.02)), baffle, 0, -1.0, 8)
+	var mid_y := foot + H / 2.0
+	Kit.add_rbox(p, Vector3(W, H, D), Vector3(0, mid_y, 0), walnut, 0.012, Kit.LAYER_FURNITURE)
+	# The black front panel, its back set 2 mm into the cabinet.
+	var fz := D / 2.0 - 0.002 + 0.003
+	Kit.add_rbox(p, Vector3(W - 0.014, H - 0.014, 0.006), Vector3(0, mid_y, fz), baffle, 0.003)
+	var face := fz + 0.003
+	# Drivers: each ring's back is sunk 2 mm into the panel.
+	var woofer := Vector3(0, mid_y - 0.035, face + 0.002)
+	Kit.add_cylinder(p, 0.052, 0.008, woofer, silver, 0, 0.05, 24, Vector3(PI / 2, 0, 0))
+	Kit.add_cylinder(p, 0.046, 0.012, woofer + Vector3(0, 0, 0.003), cone, 0, 0.03, 24, Vector3(PI / 2, 0, 0))
+	Kit.add_sphere(p, 0.018, woofer + Vector3(0, 0, 0.006), cap, 0, 12)
+	var tweeter := Vector3(0, mid_y + 0.07, face + 0.001)
+	Kit.add_cylinder(p, 0.022, 0.006, tweeter, silver, 0, 0.02, 20, Vector3(PI / 2, 0, 0))
+	Kit.add_sphere(p, 0.012, tweeter + Vector3(0, 0, 0.003), cap, 0, 10)
+	Kit.add_box(p, Vector3(0.04, 0.008, 0.004), Vector3(0, mid_y - 0.1, face + 0.001), brass)
+	Kit.vis_layers = before
+	_add_player(p, Vector3(0, mid_y, D / 2.0), zone, -3.0, 2.5, 16.0)
+	_merge(p)
+
+
+## A round speaker set into a ceiling (the games room). pos: the middle of it, on the ceiling.
+func add_ceiling_speaker(pos: Vector3, zone := GAMES) -> void:
+	var p := _mount(pos, 0.0)
+	var before := Kit.vis_layers
+	Kit.vis_layers = Kit.VIS_INDOOR
+	# A trim ring 2 mm below the ceiling, and the perforated grille 3 mm below that.
+	Kit.add_cylinder(p, 0.14, 0.01, Vector3(0, -0.007, 0), Kit.mat(Color(0.42, 0.42, 0.46), 0.4, 0.5), 0, -1.0, 32)
+	Kit.add_cylinder(p, 0.118, 0.006, Vector3(0, -0.012, 0), Kit.tmat(Color(0.2, 0.2, 0.22), "fabric", 60.0, 0.7), 0, -1.0, 32)
+	Kit.vis_layers = before
+	_add_player(p, Vector3(0, -0.1, 0), zone, 0.0, 4.0, 20.0)
+	_merge(p)
+
+
+## A volume plate on a wall for a zone you can't reach (the games room's ceiling speakers).
+## pos: on the wall's face, yaw turns its front out of the wall.
+func add_zone_plate(pos: Vector3, yaw: float, zone: int, title: String) -> void:
+	var p := _mount(pos, yaw)
+	var before := Kit.vis_layers
+	Kit.vis_layers = Kit.VIS_INDOOR
+	Kit.add_rbox(p, Vector3(0.62, 0.2, 0.02), Vector3(0, 0, 0.012), Kit.mat(Color(0.1, 0.1, 0.13), 0.3, 0.3), 0.01)
+	Kit.vis_layers = before
+	Kit.add_label(p, title, 0.032, Vector3(0, 0.052, 0.025), 0.0, Color(0.3, 0.95, 1.0))
+	var zc := ZoneControl.new(self, zone, 0.58, 0.06, false)
+	zc.position = Vector3(0, -0.03, 0.03)
+	p.add_child(zc)
+
+
+## A zone's controls floating in the room, shown while you're within `near` metres of them
+## (over the lounge's mantel speakers, which are too small to carry their own).
+func add_zone_popup(pos: Vector3, yaw: float, zone: int, near := 1.6) -> void:
+	var p := _mount(pos, yaw)
+	var zc := ZoneControl.new(self, zone, 0.44, 0.05)
+	zc.near = near
+	p.add_child(zc)
 
 
 # ---------------------------------------------------------------- network
@@ -581,6 +828,12 @@ func handle(msg: Dictionary, _from: int) -> void:
 			set_state(bool(msg.get("on", false)), int(msg.get("song", 0)))
 		"jb_full":
 			set_state(bool(msg.get("on", false)), int(msg.get("song", 0)), float(msg.get("pos", 0.0)))
+			var zv: Array = msg.get("zv", [])
+			var zm: Array = msg.get("zm", [])
+			for z in mini(zv.size(), zm.size()):
+				set_zone(z, int(zv[z]), bool(zm[z]))
+		"jb_z":
+			set_zone(int(msg.get("z", -1)), int(msg.get("v", ZONE_START)), bool(msg.get("m", false)))
 		"jb_l":
 			# A friend plays a song only they have: stop ours and say what they're playing.
 			if local_index < 0:
@@ -592,7 +845,8 @@ func handle(msg: Dictionary, _from: int) -> void:
 
 func full_state() -> Dictionary:
 	var pos := _player.get_playback_position() + AudioServer.get_time_since_last_mix() if _player.playing else 0.0
-	return {"t": "jb_full", "on": playing and local_index < 0, "song": song, "pos": snappedf(pos, 0.01)}
+	return {"t": "jb_full", "on": playing and local_index < 0, "song": song, "pos": snappedf(pos, 0.01),
+		"zv": zone_level.duplicate(), "zm": zone_muted.duplicate()}
 
 
 func on_identity_changed(_old_id: int, _new_id: int) -> void:

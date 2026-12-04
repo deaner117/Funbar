@@ -76,6 +76,32 @@ licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/lice
 Changed here: one of the 15 copies is used, a bikini is painted onto her skin, the hair
 material is re-set, and she is posed in code.
 
+## Skies (res://models/skies)
+
+All licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/).
+Changed here: the panorama image was taken out of each model, turned the right way up and
+(where it was 8192 px wide) scaled to 4096 x 2048; the downloaded models are kept locally in
+`models/skies/source/` (not in git; the game doesn't use them).
+
+- `sunny_sky.jpg`: "FREE - SkyBox Anime Sky" by Paul (https://sketchfab.com/paul_paul_paul),
+  https://sketchfab.com/3d-models/free-skybox-anime-sky-56a60c1d1e8b44eabff138374f996d8f
+- `savanna.jpg`: "FREE - SkyBox Savanna" by Paul,
+  https://sketchfab.com/3d-models/free-skybox-savanna-67b1d7f6516b43f89db3b4c8bf15c904
+- `northern_tundra.jpg`: "FREE - SkyBox Tundra Northern Lights" by Paul,
+  https://sketchfab.com/3d-models/free-skybox-tundra-northern-lights-38b11068b8534e5d95817807152594c2
+- `cloudy_day.jpg`: "Skybox Rajaampat" by Ipay (https://sketchfab.com/ipay),
+  https://sketchfab.com/3d-models/skybox-rajaampat-010dfcbb7ffb47cb84b475edea5b457b
+- `forest_clearing.jpg`: "Forest Clearing 1 Top Skybox" by Luis Vidal
+  (https://sketchfab.com/Luis_Vidal),
+  https://sketchfab.com/3d-models/forest-clearing-1-top-skybox-ed2c72a25b834f0aac84c4e91b9864cc
+- `night_rooftop.jpg`: "City Rooftop Night Skybox" by Luis Vidal,
+  https://sketchfab.com/3d-models/city-rooftop-night-skybox-cce0e8aaa10f45ccb234e1aa2a3d5753
+- `space_nebula.png`: "Alien Space Nebula 2 (Skybox)" by Jungle Jim
+  (https://sketchfab.com/jungle_jim),
+  https://sketchfab.com/3d-models/alien-space-nebula-2-skybox-a1c688c6e8164fd4ad5a7e56047e8b50
+
+The Sunset and Starry Night skies are drawn in code.
+
 ## Fonts (res://fonts)
 
 Both are licensed under the SIL Open Font License 1.1; the licence texts are beside them

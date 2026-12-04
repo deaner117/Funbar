@@ -40,6 +40,7 @@ const Racer := preload("res://racer.gd")
 const Bartender := preload("res://bartender.gd")
 const HotTub := preload("res://hot_tub.gd")
 const RoomCull := preload("res://room_cull.gd")
+const Skies := preload("res://sky.gd")
 
 const DEFAULT_SERVER := "wss://hangout-mansion.usa-vs-vietnam-relay.workers.dev"
 const SETTINGS_FILE := "user://settings.cfg"
@@ -63,6 +64,7 @@ var net: Net
 var voice: Voice
 var menu: Menu
 var env: Environment
+var sun: DirectionalLight3D
 var mansion: Mansion
 var modules := {}    # message prefix -> game module
 var room_cull: RoomCull
@@ -280,32 +282,19 @@ func set_passthrough(on: bool) -> void:
 
 
 func _build_world() -> void:
+	# The sky itself, the sun's direction and colour and the ambient light are set by sky.gd
+	# (Sunset at start: the old evening sky and low sun).
 	env = Environment.new()
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.22, 0.32, 0.6)
-	sky_mat.sky_horizon_color = Color(0.98, 0.62, 0.38)
-	sky_mat.ground_horizon_color = Color(0.6, 0.45, 0.35)
-	sky_mat.ground_bottom_color = Color(0.2, 0.22, 0.18)
-	sky_mat.sun_angle_max = 20.0
-	var sky := Sky.new()
-	sky.sky_material = sky_mat
-	sky.radiance_size = Sky.RADIANCE_SIZE_32
-	env.sky = sky
 	env.background_mode = Environment.BG_SKY
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(1.0, 0.93, 0.85)
-	env.ambient_light_energy = 0.45
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	# A low evening sun that only lights the outdoors (it casts no shadows, so it would
-	# otherwise shine through the roofs).
-	var sun := DirectionalLight3D.new()
-	sun.rotation = Vector3(deg_to_rad(-18), deg_to_rad(200), 0)
-	sun.light_color = Color(1.0, 0.75, 0.55)
-	sun.light_energy = 1.1
+	# The sun (or moon) only lights the outdoors (it casts no shadows, so it would otherwise
+	# shine through the roofs).
+	sun = DirectionalLight3D.new()
 	sun.light_cull_mask = Kit.VIS_OUTDOOR
 	sun.shadow_enabled = false
 	add_child(sun)
@@ -380,7 +369,22 @@ func _build_games() -> void:
 	add_child(jb)
 	modules["jb"] = jb
 	for k: String in ["speaker_l", "speaker_r"]:
-		jb.add_speaker(mansion.anchors[k][0], mansion.anchors[k][1])
+		jb.add_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.PATIO)
+	for k: String in ["speaker_tub", "speaker_cornhole"]:
+		jb.add_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.YARD)
+	for k: String in ["speaker_mantel_l", "speaker_mantel_r"]:
+		jb.add_shelf_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.LOUNGE)
+	a = mansion.anchors["mantel_volume"]
+	jb.add_zone_popup(a[0], a[1], Jukebox.LOUNGE)
+	for i in 4:
+		jb.add_ceiling_speaker(mansion.anchors["ceiling_speaker_%d" % i][0], Jukebox.GAMES)
+	a = mansion.anchors["games_volume"]
+	jb.add_zone_plate(a[0], a[1], Jukebox.GAMES, "GAMES ROOM SPEAKERS")
+	var sy := Skies.new()
+	sy.main = self
+	add_child(sy)
+	modules["sky"] = sy
+	sy.setup(mansion.anchors["sky_panel"], sun)
 	var fu := Furniture.new()
 	fu.main = self
 	add_child(fu)
@@ -984,9 +988,26 @@ func _take_shots(dir: String) -> void:
 		["hands", Vector3(0, 0, 4.0), 0.0, 0.0],
 		["menu", Vector3(0, 0, 4.0), 0.0, 0.0],
 		["menu_travel", Vector3(0, 0, 4.0), 0.0, -0.4],
+		["menu_music", Vector3(0, 0, 4.0), 0.0, -0.4],
+		["speakers_mantel", Vector3(-19.1, 0, 0.0), PI / 2, -0.05],
+		["speaker_mantel_close", Vector3(-19.5, 0, 0.55), PI / 2 - 0.3, -0.3],
+		["speakers_ceiling", Vector3(0, 0, -9.0), 0.0, 0.55],
+		["games_volume", Vector3(2.1, 0, -8.2), PI, -0.25],
+		["speaker_tub", Vector3(5.6, 0, 24.7), -0.35, -0.3],
+		["speaker_cornhole", Vector3(-1.5, 0, 28.0), PI / 2, -0.3],
+		["yard_wide", Vector3(1.0, 0, 34.5), 0.0, -0.1],
+		["tub_panel", Vector3(4.7, 0, 27.6), -PI / 2, -0.25],
+		["tub_panel_side", Vector3(5.3, 0, 28.5), -0.35, -0.3],
 		["tub_guests_button", Vector3(11.75, 0, 25.6), PI / 2 - 0.3, -0.65],
 		["tub_guests_off", Vector3(3.6, 0, 23.6), -2.07, -0.2],
+		["sky_panel", Vector3(4.875, 0, 8.75), 0.0, -0.5],
+		["sky_panel_far", Vector3(2.5, 0, 12.5), -0.2, -0.1],
 	]
+	# Every sky from the top of the patio steps, looking up over the yard, and (skysun_) looking
+	# straight at its light, which should be its painted sun or moon.
+	for i in Skies.SKIES.size():
+		views.append(["sky_%d" % i, Vector3(0, 0, 18.5), PI, 0.3])
+		views.append(["skysun_%d" % i, Vector3(0, 0, 18.5), PI, 0.0])
 	var hand_demo: Array[Node3D] = []
 	for v: Array in views:
 		var shot: String = v[0]
@@ -1007,6 +1028,14 @@ func _take_shots(dir: String) -> void:
 		place_at(v[1], v[2])
 		_pitch = v[3]
 		camera.rotation.x = _pitch
+		if shot.begins_with("sky_") and shot.get_slice("_", 1).is_valid_int():
+			modules["sky"].set_sky(int(shot.get_slice("_", 1)), true)
+		if shot.begins_with("skysun_"):
+			modules["sky"].set_sky(int(shot.get_slice("_", 1)), true)
+			var d: Vector3 = sun.global_basis.z
+			place_at(v[1], atan2(-d.x, -d.z))
+			_pitch = asin(d.y)
+			camera.rotation.x = _pitch
 		# The hot tub's guests are out for every view but the ones that show them away.
 		if modules.has("ht"):
 			modules["ht"].set_guests(not shot in ["tub_guests_off", "tub_guests_button"])
@@ -1021,6 +1050,11 @@ func _take_shots(dir: String) -> void:
 		if shot == "menu_travel":
 			menu.open_at(camera.global_transform)
 			menu.show_page("Travel")
+		if shot == "menu_music":
+			modules["jb"].set_zone(1, 3, false)
+			modules["jb"].set_zone(2, 8, true)
+			menu.open_at(camera.global_transform)
+			menu.show_page("Music")
 		if shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.2   # sitting on a chair, inside the tub
 		if v.size() > 4:
@@ -1041,6 +1075,8 @@ func _take_shots(dir: String) -> void:
 		var art: Vector2i = mansion.art_counts()
 		print("shot %s: %d draw calls, %d culled, %d/%d artworks live" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0, art.x, art.y])
 		menu.close()
+		if shot.begins_with("sky"):
+			modules["sky"].set_sky(0, true)
 		if v.size() > 4 or shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.6
 		for hm in hand_demo:

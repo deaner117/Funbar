@@ -7,10 +7,11 @@ history, the gotchas and what's next. This file is the short version.
   get voice chat, avatars with realistic hands, games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
   racer) and hangout props (a fire to roast marshmallows on, a BBQ, a pool, a walk-in hot tub,
-  a jukebox, speakers, a throwable cake), plus a bartender who serves drinks.
+  a jukebox, speakers, a throwable cake), a bartender who serves drinks, and nine skies to
+  pick from on the patio.
 - **Stack**: Godot 4.7.2 (GDScript), OpenXR plus the Meta vendors plugin, mobile renderer, Jolt.
-  Everything is generated in code except the bartender (a Rocketbox model in `models/`, MIT,
-  see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
+  Everything is generated in code except the bartender, the hot tub guests and the sky
+  panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
 - **Names**: the app is "Sam and Dean Worldwide", but the folder, scripts and Android package
   are still `hangout-mansion` / `com.homebrew.hangoutmansion` on purpose.
 
@@ -22,7 +23,7 @@ history, the gotchas and what's next. This file is the short version.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `86 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `104 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.
@@ -49,7 +50,7 @@ history, the gotchas and what's next. This file is the short version.
 - Never put two faces in the same plane (a decal flush on a panel, wall ends flush with door
   trim): they flicker. Set them 2+ mm apart. Check with
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -- --solo --zfight`,
-  which lists coplanar overlaps (about 65 left, all hidden undersides or specks).
+  which lists coplanar overlaps (54 left, all hidden undersides or specks).
 - New networked features become a module with a message prefix: `handle`, `full_state`,
   `on_identity_changed`, `on_peer_left`, registered in `main._build_games`. Grabbables join the
   `grabbable` group with `grab_distance`/`on_grab`/`on_release`.

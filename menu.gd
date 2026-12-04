@@ -1,9 +1,12 @@
 extends Node3D
 ## The floating menu (Y or the menu button opens/closes it; it appears in front of you).
-## Pages: Home (room code + join/leave + who's here), Travel, Me (name + colour), Settings.
+## Pages: Home (room code + join/leave + who's here), Travel, Me (name + colour), Music (the
+## jukebox's song and each speaker zone's volume, from anywhere), Settings.
 
 const Kit := preload("res://kit.gd")
 const Button3D := preload("res://button3d.gd")
+const ZoneControl := preload("res://zone_control.gd")
+const Jukebox := preload("res://jukebox.gd")
 
 const W := 0.84
 const H := 0.62
@@ -34,6 +37,9 @@ var _mic_bar: MeshInstance3D
 var _mic_label: Label3D
 var _friend_button: Button3D
 var _where: Label3D
+var _now_playing: Label3D
+var _song_buttons: Array = []
+var _music_play: Button3D
 
 
 func _ready() -> void:
@@ -47,16 +53,17 @@ func _ready() -> void:
 	add_child(bg)
 	Kit.add_label(self, "SAM & DEAN WORLDWIDE", 0.032, Vector3(-W / 2 + 0.17, H / 2 - 0.035, 0), 0.0, Color(0.95, 0.8, 0.45))
 	_button(self, "X", Vector2(0.06, 0.05), Vector3(W / 2 - 0.045, H / 2 - 0.04, 0), STOP, close)
-	var names := ["Home", "Travel", "Me", "Settings"]
+	var names := ["Home", "Travel", "Me", "Music", "Settings"]
 	for i in names.size():
 		var n: String = names[i]
-		_tabs[n] = _button(self, n, Vector2(0.17, 0.055), Vector3(-0.27 + i * 0.18, H / 2 - 0.105, 0), TAB, show_page.bind(n))
+		_tabs[n] = _button(self, n, Vector2(0.15, 0.055), Vector3(-0.32 + i * 0.16, H / 2 - 0.105, 0), TAB, show_page.bind(n))
 		var page := Node3D.new()
 		add_child(page)
 		_pages[n] = page
 	_build_home(_pages["Home"])
 	_build_travel(_pages["Travel"])
 	_build_me(_pages["Me"])
+	_build_music(_pages["Music"])
 	_build_settings(_pages["Settings"])
 	show_page("Home")
 
@@ -153,6 +160,41 @@ func _build_me(p: Node3D) -> void:
 	_button(p, "Save name", Vector2(0.22, 0.06), Vector3(0.0, -0.22, 0), GO, _on_save_name)
 
 
+## Now playing, the jukebox's songs, Prev / Play / Next / My music, and the four speaker zones.
+func _build_music(p: Node3D) -> void:
+	var jb: Node = main.modules.get("jb")
+	if jb == null:
+		return
+	_now_playing = _text(p, "", 0.022, Vector3(0, 0.15, 0), Color(1, 0.85, 0.5), W - 0.06)
+	_now_playing.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var songs: Array = Jukebox.SONGS
+	var rows := ceili(songs.size() / 2.0)
+	for i in songs.size():
+		var pos := Vector3(-0.2 + (i / rows) * 0.4, 0.11 - (i % rows) * 0.037, 0)
+		var b := _button(p, "%s  ·  %s" % [songs[i][1], songs[i][2]], Vector2(0.39, 0.032), pos, Color(0.4, 0.14, 0.16), jb.pick_song.bind(i))
+		_song_buttons.append(b)
+	var y := 0.11 - rows * 0.037 - 0.012
+	_button(p, "Prev", Vector2(0.19, 0.042), Vector3(-0.3, y, 0), KEY, jb.prev_song)
+	_music_play = _button(p, "Play", Vector2(0.19, 0.042), Vector3(-0.1, y, 0), GO, jb.toggle_play)
+	_button(p, "Next", Vector2(0.19, 0.042), Vector3(0.1, y, 0), KEY, jb.next_song)
+	_button(p, "My music", Vector2(0.19, 0.042), Vector3(0.3, y, 0), Color(0.45, 0.25, 0.5), jb.my_music)
+	for z in ZoneControl.ZONES.size():
+		var zc := ZoneControl.new(jb, z, 0.4, 0.042)
+		zc.position = Vector3(-0.205 + (z % 2) * 0.41, y - 0.055 - (z / 2) * 0.05, 0)
+		p.add_child(zc)
+
+
+func refresh_music() -> void:
+	var jb: Node = main.modules.get("jb") if main else null
+	if _now_playing == null or jb == null:
+		return
+	_now_playing.text = jb.status_text()
+	var on: bool = jb.playing or jb.local_index >= 0
+	for i in _song_buttons.size():
+		(_song_buttons[i] as Button3D).active = jb.playing and jb.local_index < 0 and jb.remote_local == "" and i == jb.song
+	_music_play.set_text("Stop" if on else "Play")
+
+
 func _build_settings(p: Node3D) -> void:
 	var rows := [
 		["Turning", ["Snap", "Smooth"], _turn_buttons, _on_turn],
@@ -223,6 +265,7 @@ func refresh() -> void:
 		(_voice_buttons[i] as Button3D).active = (i == 1) == main.voice.muted
 	_friend_button.enabled = friends > 0
 	_where.text = main.friends_whereabouts()
+	refresh_music()
 
 
 func _process(_delta: float) -> void:

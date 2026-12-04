@@ -7,3 +7,6 @@ server/node_modules/
 server/.wrangler/
 quest-ip.txt
 *.apk
+
+# The downloaded skybox models (100+ MB); the game uses the panoramas taken out of them.
+models/skies/source/
