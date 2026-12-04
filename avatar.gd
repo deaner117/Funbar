@@ -28,6 +28,9 @@ func _ready() -> void:
 	_mat = StandardMaterial3D.new()
 	_mat.albedo_color = color
 	_mat.roughness = 0.55
+	_mat.emission_enabled = true   # a glow while they talk (_process)
+	_mat.emission = color
+	_mat.emission_energy_multiplier = 0.0
 	_visor_mat = StandardMaterial3D.new()
 	_visor_mat.albedo_color = Color(0.05, 0.06, 0.08)
 	_visor_mat.metallic = 0.6
@@ -131,7 +134,8 @@ func _process(delta: float) -> void:
 		var yaw := atan2(-f.x, -f.z) if f.length_squared() > 0.0001 else 0.0
 		_torso.global_transform = Transform3D(Basis(Vector3.UP, yaw), hp + Vector3(0, -0.5, 0.05).rotated(Vector3.UP, yaw))
 	# A soft glow while they talk.
-	_mat.emission_enabled = is_speaking()
-	if _mat.emission_enabled:
+	# Emission stays enabled and fades instead: toggling the feature would swap the material's
+	# shader back to Godot's own (see Kit.SAFE_LIGHT).
+	_mat.emission_energy_multiplier = 0.35 if is_speaking() else 0.0
+	if is_speaking():
 		_mat.emission = color
-		_mat.emission_energy_multiplier = 0.35

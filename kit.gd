@@ -11,6 +11,7 @@ const LAYER_BLOCKER := 16    # invisible: stops the player's body only (e.g. wal
 const VIS_INDOOR := 1
 const VIS_OUTDOOR := 2       # the sun only lights this visual layer (it has no shadows)
 const VIS_ALL := 3
+const VIS_BAR_FILL := 4      # the swim-up bartender: only the fill light under her counter lights this
 
 ## Visual layers given to meshes made by the add_* helpers.
 static var vis_layers := VIS_INDOOR
@@ -1040,3 +1041,236 @@ static func unpack_v3(a: Variant) -> Vector3:
 	if not (a is Array) or a.size() < 3:
 		return Vector3.ZERO
 	return Vector3(float(a[0]), float(a[1]), float(a[2]))
+
+
+# ---------------------------------------------------------------- lighting without black squares
+
+## The Quest's GPU runs Godot's mobile light code in 16-bit floats, and its default specular
+## (Schlick-GGX) takes normalize(view + light) even for a light behind the surface. Where a light
+## is straight behind what you're looking at (the sun behind the facade, a fire behind a
+## railing, the pool's light under the water), view + light is all but zero, its length rounds
+## to zero, the normalize gives NaN and that patch draws black: a square, since each component
+## rounds to zero on its own. Desktop GPUs do it in 32-bit, so it only shows on the headset.
+## So every lit material is changed as it enters the tree (main connects on_node_added before
+## building anything):
+## - built-in materials (StandardMaterial3D, the GLB models'): if they only use the features
+##   _std_shader covers (colour or texture, plain or triplanar UVs, vertex colours, alpha,
+##   emission), their renderer material is pointed at _std_shader's copy of Godot's own code
+##   plus SAFE_LIGHT, so metals keep their gleam. The material object is untouched, so code
+##   can still change its colour, roughness and so on; but toggling a feature later (emission,
+##   transparency, a texture) makes Godot put its own shader back, so don't (see avatar.gd).
+##   The rest (normal maps and such, on the GLB models) just get specular off;
+## - our own lit shaders: SAFE_LIGHT below, the same Lambert + GGX done in 32-bit (Godot runs a
+##   shader's own light() at high precision) with the normalize guarded, so water keeps its
+##   glints. A shader using rim, backlight, clearcoat, anisotropy or SSS (which a custom light()
+##   would drop) gets specular_disabled instead. The hot tub water (all emission) asks for
+##   specular_disabled itself: through light() its glints came out much brighter than before.
+const SAFE_LIGHT := """
+
+void light() {
+	float ndl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;
+	vec3 hv = VIEW + LIGHT;
+	float hl = dot(hv, hv);
+	if (ndl > 0.0 && hl > 1e-6) {
+		vec3 h = hv * inversesqrt(hl);
+		float a = max(ROUGHNESS * ROUGHNESS, 0.002);
+		float a2 = a * a;
+		float ndh = clamp(dot(NORMAL, h), 0.0, 1.0);
+		float ndv = clamp(dot(NORMAL, VIEW), 1e-4, 1.0);
+		float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+		float d = a2 / (PI * dd * dd);
+		float g = 0.5 / max(mix(2.0 * ndl * ndv, ndl + ndv, a), 1e-4);
+		vec3 f0 = mix(vec3(0.04), ALBEDO, METALLIC);
+		vec3 f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(LIGHT, h), 0.0, 1.0), 5.0);
+		SPECULAR_LIGHT += ndl * d * g * f * ATTENUATION * LIGHT_COLOR * SPECULAR_AMOUNT;
+	}
+}
+"""
+static var _lit_fixed := {}
+static var _std_shaders := {}   # feature key -> Shader
+static var _std_done := {}      # instance id -> true: the material draws with a _std_shader
+
+
+static func on_node_added(n: Node) -> void:
+	if n is GeometryInstance3D:
+		safe_lighting.call_deferred(n)   # once its materials are set
+
+
+## Makes the lighting of n's materials safe from the black squares (see SAFE_LIGHT).
+static func safe_lighting(n: Variant) -> void:   # untyped: a deferred call may find it freed
+	if not is_instance_valid(n):
+		return
+	for m: Material in materials_of(n):
+		if not _lit_fixed.has(m.get_instance_id()):
+			_lit_fixed[m.get_instance_id()] = true
+			if m is BaseMaterial3D:
+				var b := m as BaseMaterial3D
+				if b.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED:
+					var sh := _std_shader(b)
+					if sh != null:
+						# get_rid() brings Godot's own shader up to date first, so it won't put
+						# it back over ours unless a feature changes.
+						RenderingServer.material_set_shader(b.get_rid(), sh.get_rid())
+						_std_done[m.get_instance_id()] = true
+					else:
+						b.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+			elif m is ShaderMaterial and (m as ShaderMaterial).shader != null:
+				_safe_shader((m as ShaderMaterial).shader)
+
+
+## Every material a visual draws with: overrides, its mesh's surfaces, and their next passes.
+static func materials_of(g: GeometryInstance3D) -> Array[Material]:
+	var out: Array[Material] = []
+	var meshes: Array[Mesh] = []
+	out.append(g.material_override)
+	out.append(g.material_overlay)
+	if g is MeshInstance3D:
+		var mi := g as MeshInstance3D
+		for i in mi.get_surface_override_material_count():
+			out.append(mi.get_surface_override_material(i))
+		meshes.append(mi.mesh)
+	elif g is MultiMeshInstance3D and (g as MultiMeshInstance3D).multimesh != null:
+		meshes.append((g as MultiMeshInstance3D).multimesh.mesh)
+	elif g is GPUParticles3D:
+		for i in (g as GPUParticles3D).draw_passes:
+			meshes.append((g as GPUParticles3D).get_draw_pass_mesh(i))
+	elif g is CPUParticles3D:
+		meshes.append((g as CPUParticles3D).mesh)
+	for me in meshes:
+		if me != null:
+			for i in me.get_surface_count():
+				out.append(me.surface_get_material(i))
+	var all: Array[Material] = []
+	for m in out:
+		while m != null and not all.has(m):
+			all.append(m)
+			m = m.next_pass
+	return all
+
+
+## Whether a material can still hit the half-precision normalize (for the test).
+static func lighting_unsafe(m: Material) -> bool:
+	if m is BaseMaterial3D:
+		var b := m as BaseMaterial3D
+		return b.shading_mode != BaseMaterial3D.SHADING_MODE_UNSHADED and b.specular_mode == BaseMaterial3D.SPECULAR_SCHLICK_GGX \
+				and not _std_done.has(m.get_instance_id())
+	if m is ShaderMaterial and (m as ShaderMaterial).shader != null:
+		var sh := (m as ShaderMaterial).shader
+		var code := sh.code
+		if sh.get_mode() != Shader.MODE_SPATIAL or code.contains("void light(") or code.contains("specular_disabled") or code.contains("specular_toon"):
+			return false
+		var found := RegEx.create_from_string("render_mode([^;]*);").search(code)
+		return found == null or not found.get_string(1).contains("unshaded")
+	return false
+
+
+static func _safe_shader(sh: Shader) -> void:
+	if not lighting_unsafe_shader(sh):
+		return
+	var code := sh.code
+	if RegEx.create_from_string("\b(RIM|BACKLIGHT|CLEARCOAT|ANISOTROPY|SSS_STRENGTH|SSS_TRANSMITTANCE_[A-Z_]*)\b").search(code) != null:
+		var found := RegEx.create_from_string("render_mode([^;]*);").search(code)
+		if found != null:
+			code = code.replace(found.get_string(), "render_mode" + found.get_string(1) + ", specular_disabled;")
+		else:
+			code = code.replace("shader_type spatial;", "shader_type spatial;\nrender_mode specular_disabled;")
+	else:
+		code += SAFE_LIGHT
+	sh.code = code
+
+
+static func lighting_unsafe_shader(sh: Shader) -> bool:
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return lighting_unsafe(m)
+
+
+## Godot's StandardMaterial3D shader for the features b uses, with SAFE_LIGHT: the same uniform
+## names, so b's properties still drive it. Null if b uses anything this doesn't cover.
+static func _std_shader(b: BaseMaterial3D) -> Shader:
+	if b is ORMMaterial3D or b.shading_mode != BaseMaterial3D.SHADING_MODE_PER_PIXEL \
+			or b.specular_mode != BaseMaterial3D.SPECULAR_SCHLICK_GGX or b.blend_mode != BaseMaterial3D.BLEND_MODE_MIX \
+			or b.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA_HASH or b.billboard_mode != BaseMaterial3D.BILLBOARD_DISABLED \
+			or b.no_depth_test or b.use_point_size or b.grow or b.proximity_fade_enabled or b.fixed_size \
+			or b.distance_fade_mode != BaseMaterial3D.DISTANCE_FADE_DISABLED or b.use_particle_trails \
+			or b.albedo_texture_force_srgb or b.albedo_texture_msdf or not b.texture_repeat \
+			or b.roughness_texture != null or b.metallic_texture != null or b.emission_texture != null \
+			or b.emission_operator != BaseMaterial3D.EMISSION_OP_ADD or b.disable_ambient_light or b.shadow_to_opacity:
+		return null
+	for f in BaseMaterial3D.FEATURE_MAX:
+		if f != BaseMaterial3D.FEATURE_EMISSION and b.get_feature(f):
+			return null
+	var tex := b.albedo_texture != null
+	var tri := tex and b.uv1_triplanar
+	var world := tri and b.uv1_world_triplanar
+	var vc := b.vertex_color_use_as_albedo
+	var vc_srgb := vc and b.vertex_color_is_srgb
+	var em := b.emission_enabled
+	var tr := b.transparency
+	var filters := ["filter_nearest", "filter_linear", "filter_nearest_mipmap", "filter_linear_mipmap",
+		"filter_nearest_mipmap_anisotropic", "filter_linear_mipmap_anisotropic"]
+	var filt: String = filters[clampi(b.texture_filter, 0, 5)]
+	var key := "%s|%s|%s|%s|%s|%s|%d|%d|%d|%s" % [tex, tri, world, vc, vc_srgb, em, tr, b.cull_mode, b.depth_draw_mode, filt]
+	if _std_shaders.has(key):
+		return _std_shaders[key]
+	var rm := "blend_mix, %s, %s" % [["depth_draw_opaque", "depth_draw_always", "depth_draw_never"][b.depth_draw_mode],
+		["cull_back", "cull_front", "cull_disabled"][b.cull_mode]]
+	if tr == BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS:
+		rm += ", depth_prepass_alpha"
+	var c := "shader_type spatial;\nrender_mode %s;\n" % rm
+	c += "uniform vec4 albedo : source_color;\n"
+	if tex:
+		c += "uniform sampler2D texture_albedo : source_color, %s, repeat_enable;\n" % filt
+	c += "uniform float roughness : hint_range(0.0, 1.0);\nuniform float metallic : hint_range(0.0, 1.0);\n"
+	c += "uniform float specular : hint_range(0.0, 1.0);\nuniform vec3 uv1_scale;\nuniform vec3 uv1_offset;\n"
+	if em:
+		c += "uniform vec4 emission : source_color;\nuniform float emission_energy;\n"
+	if tr == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+		c += "uniform float alpha_scissor_threshold;\n"
+	if tri:
+		c += "uniform float uv1_blend_sharpness;\nvarying vec3 uv1_triplanar_pos;\nvarying vec3 uv1_power_normal;\n"
+		c += """vec4 triplanar_texture(sampler2D p_sampler, vec3 p_weights, vec3 p_triplanar_pos) {
+	vec4 samp = vec4(0.0);
+	samp += texture(p_sampler, p_triplanar_pos.xy) * p_weights.z;
+	samp += texture(p_sampler, p_triplanar_pos.xz) * p_weights.y;
+	samp += texture(p_sampler, p_triplanar_pos.zy * vec2(-1.0, 1.0)) * p_weights.x;
+	return samp;
+}
+"""
+	c += "void vertex() {\n"
+	if vc_srgb:
+		c += "	COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)), COLOR.rgb * (1.0 / 12.92), lessThan(COLOR.rgb, vec3(0.04045)));\n"
+	if tri:
+		if world:
+			c += "	uv1_power_normal = pow(abs(MODEL_NORMAL_MATRIX * NORMAL), vec3(uv1_blend_sharpness));\n"
+			c += "	uv1_triplanar_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz * uv1_scale + uv1_offset;\n"
+		else:
+			c += "	uv1_power_normal = pow(abs(NORMAL), vec3(uv1_blend_sharpness));\n"
+			c += "	uv1_triplanar_pos = VERTEX * uv1_scale + uv1_offset;\n"
+		c += "	uv1_power_normal /= dot(uv1_power_normal, vec3(1.0));\n	uv1_triplanar_pos *= vec3(1.0, -1.0, 1.0);\n"
+	else:
+		c += "	UV = UV * uv1_scale.xy + uv1_offset.xy;\n"
+	c += "}\nvoid fragment() {\n"
+	if tri:
+		c += "	vec4 albedo_tex = triplanar_texture(texture_albedo, uv1_power_normal, uv1_triplanar_pos);\n"
+	elif tex:
+		c += "	vec4 albedo_tex = texture(texture_albedo, UV);\n"
+	else:
+		c += "	vec4 albedo_tex = vec4(1.0);\n"
+	if vc:
+		c += "	albedo_tex *= COLOR;\n"
+	c += "	ALBEDO = albedo.rgb * albedo_tex.rgb;\n	METALLIC = metallic;\n	ROUGHNESS = roughness;\n	SPECULAR = specular;\n"
+	if em:
+		c += "	EMISSION = emission.rgb * emission_energy;\n"
+	if tr != BaseMaterial3D.TRANSPARENCY_DISABLED:
+		c += "	ALPHA *= albedo.a * albedo_tex.a;\n"
+	if tr == BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR:
+		c += "	ALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold;\n"
+	if OS.get_environment("SAFELIT_DEBUG") != "":
+		c += "	ALBEDO = vec3(1.0, 0.0, 1.0);\n"   # shows which materials draw with these
+	c += "}\n" + SAFE_LIGHT
+	var sh := Shader.new()
+	sh.code = c
+	_std_shaders[key] = sh
+	return sh

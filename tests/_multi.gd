@@ -8,6 +8,7 @@ extends SceneTree
 
 const Main := preload("res://main.gd")
 const Voice := preload("res://voice.gd")
+const Kit := preload("res://kit.gd")
 
 var server := "ws://127.0.0.1:8787"
 var passed := 0
@@ -155,6 +156,16 @@ func _run() -> void:
 	var host := a if a.is_host() else b
 	var guest := b if host == a else a
 	check(host.is_host() and not guest.is_host(), "exactly one host (slot %d)" % host.my_slot)
+	# No lit material is left on Godot's default specular, whose half-precision normalize draws
+	# black squares on the Quest where a light is right behind a surface (Kit.SAFE_LIGHT).
+	var lit := 0
+	var unsafe: Array[String] = []
+	for g: Node in a.find_children("*", "GeometryInstance3D", true, false):
+		for m: Material in Kit.materials_of(g):
+			lit += 1
+			if Kit.lighting_unsafe(m) and unsafe.size() < 5:
+				unsafe.append("%s (%s)" % [g.get_path(), m])
+	check(lit > 500 and unsafe.is_empty(), "lighting: none of %d materials can draw the Quest's black squares %s" % [lit, unsafe])
 
 	# Poses.
 	a.place_at(Vector3(2.0, 0, 3.0), 0.0)
@@ -556,6 +567,38 @@ func _run() -> void:
 				return false
 		return not ht.guests_on
 	check(away.call(aht) and away.call(bht), "hot tub: the guests are away when the game starts")
+	# Cardboard boxes are piled in front of the GUESTS button: no laser can reach it until
+	# they're moved, for Alice and for Bob.
+	var boxes: Array = apr.props_of("box")
+	check(boxes.size() == 4 and aht._guests_b.collision_layer == 0 and bht._guests_b.collision_layer == 0,
+		"tiki bar: %d boxes hide the GUESTS button from the lasers" % boxes.size())
+	for k in boxes.size():
+		var away_xf := Transform3D(Basis.IDENTITY, aht.global_transform * Vector3(1.0 + 0.42 * k, aht.DECK_Y + 0.4, -3.05))
+		apr.place(boxes[k], away_xf)
+	await _wait(1.0)
+	check(aht._guests_b.collision_layer == Kit.LAYER_UI and bht._guests_b.collision_layer == Kit.LAYER_UI,
+		"tiki bar: moved aside, the boxes uncover the button for both")
+	# Two kegs: one on the deck by the boxes, one in the pit. Dropped into the pit, a keg lands
+	# on its floor (props collide with the pit, players walk it with floor_drop).
+	var kegs: Array = apr.props_of("keg")
+	var bkegs: Array = b.modules["pr"].props_of("keg")
+	if kegs.size() == 2:
+		var kh: Transform3D = aht.keg_homes()[1]
+		apr.place(kegs[1], Transform3D(kh.basis, kh.origin + Vector3(0, 0.35, 0)))
+		await _wait(1.5)
+	var keg_y := func(k: Node3D) -> float: return aht.to_local(k.global_position).y
+	check(kegs.size() == 2 and bkegs.size() == 2 and absf(keg_y.call(kegs[0]) - aht.DECK_Y) < 0.03
+		and absf(keg_y.call(kegs[1]) - aht.FLOOR_Y) < 0.03 and absf(keg_y.call(bkegs[1]) - aht.FLOOR_Y) < 0.03,
+		"tiki bar: a keg on the deck, and one dropped in the pit lands on its floor for both (%.2f, %.2f)"
+		% [keg_y.call(kegs[1]) if kegs.size() == 2 else 0.0, keg_y.call(bkegs[1]) if bkegs.size() == 2 else 0.0])
+	# A keg is grabbed anywhere on it, like a box: at its rim up top as well as at its middle,
+	# but not from 30 cm away (the hands take anything under 0.16).
+	if kegs.size() == 2:
+		var kg: Node3D = kegs[0]
+		var rim: float = kg.grab_distance(kg.to_global(Vector3(0.19, 0.6, 0.0)))
+		var side: float = kg.grab_distance(kg.to_global(Vector3(0.0, 0.3, 0.25)))
+		var far: float = kg.grab_distance(kg.to_global(Vector3(0.0, 0.3, 0.55)))
+		check(rim < 0.0 and side < 0.16 and far > 0.16, "tiki bar: a keg is grabbed anywhere on it (rim %.2f, side %.2f, 30 cm off %.2f)" % [rim, side, far])
 	check(aht._guests_b.press(), "hot tub: Alice presses GUESTS behind the bar")
 	await _wait(0.4)
 	var out := func(ht: Node) -> bool:
@@ -582,13 +625,33 @@ func _run() -> void:
 		"hot tub: walking in drops Alice to the tub floor (eyes %.2f m above the water)" % (a_eye - water_y))
 	var a_av: Node = b.avatars.get(a.my_slot)
 	check(a_av != null and absf(a_av.head_position().y - a_eye) < 0.05, "hot tub: Bob sees Alice's head low in the water")
-	# The costly refracting water is only drawn for someone in the tub.
-	check(aht._water.material_override == aht._water_mats[1] and b.modules["ht"]._water.material_override == b.modules["ht"]._water_mats[0],
-		"hot tub: Alice (in it) sees refracting water, Bob (outside) the cheaper see-through kind")
+	# The steps from the lawn down into the bar's pit: a step down at a time, then the pit floor.
+	var floor_at := func(lx: float, lz: float) -> float:
+		var p: Vector3 = aht.global_transform * Vector3(lx, 0, lz)
+		return aht.floor_drop(Vector3(p.x, 1.6, p.z))
+	check(absf(floor_at.call(-1.94, -2.0) - (-0.31)) < 0.005 and absf(floor_at.call(0.0, -1.95) - (aht.FLOOR_Y - aht.GROUND)) < 0.005
+		and absf(floor_at.call(-2.8, -2.0)) < 0.005,
+		"tiki bar: the steps go down a step at a time from the lawn to the pit's floor (%.2f, %.2f)" % [floor_at.call(-1.94, -2.0), floor_at.call(0.0, -1.95)])
+	# The costly refracting water is only drawn for someone on the tub's deck.
+	var bcam: Vector3 = b.camera.global_position
+	check(aht._water.material_override == aht._water_mats[1] and b.modules["ht"]._water.material_override == b.modules["ht"]._water_mats[0]
+		and aht.head_on_deck(aht.global_transform * Vector3(-2.3, 1.6, 0.0)) and not aht.head_on_deck(aht.global_transform * Vector3(-2.8, 1.6, 0.0))
+		and not aht.head_on_deck(bcam),
+		"hot tub: Alice (in it) sees refracting water, Bob (off the deck) the cheaper see-through kind; it changes at the deck's edge")
 	# Swim-up bar: Alice wades up to the counter and the second bartender serves her there.
 	var at_bar: Vector3 = aht.global_transform * Vector3(0.2, 0, aht.Z_BACK + 0.35)
 	a.place_at(Vector3(at_bar.x, 0, at_bar.z), aht.rotation.y)
 	var bt2: Node = b.modules["bt2"]
+	# A fill light under the counter lights the bartender's face, and only her (it would shine
+	# through the counter onto the tub otherwise: no shadows).
+	var fills: Array = aht.find_children("*", "OmniLight3D", true, false).filter(func(o: OmniLight3D) -> bool: return o.light_cull_mask == Kit.VIS_BAR_FILL)
+	var her: Array = a.modules["bt2"].find_children("*", "MeshInstance3D", true, false).filter(func(her_mi: MeshInstance3D) -> bool: return her_mi.layers & Kit.VIS_BAR_FILL)
+	var others := 0
+	for tub_gi: Node in aht.find_children("*", "GeometryInstance3D", true, false):
+		if (tub_gi as GeometryInstance3D).layers & Kit.VIS_BAR_FILL:
+			others += 1
+	check(fills.size() == 1 and her.size() > 0 and others == 0,
+		"swim-up bar: a fill light under the counter lights only the bartender (%d of her meshes)" % her.size())
 	var bar_spot: Vector3 = bt2._frame * Vector3(0.2, 1.112, 0.66)
 	var served_at_bar := func() -> bool:
 		for d: Node3D in bt2.drinks:

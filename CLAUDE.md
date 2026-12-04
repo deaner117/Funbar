@@ -6,7 +6,7 @@ history, the gotchas and what's next. This file is the short version.
 - **What**: a multiplayer social VR mansion for Meta Quest 3. Friends join with a room code and
   get voice chat, avatars with realistic hands, games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
-  racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool, a walk-in hot tub,
+  racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool, a walk-in hot tub with a tiki bar,
   a jukebox, speakers, a throwable cake), a bartender who serves drinks, and nine skies to
   pick from on the patio.
 - **Stack**: Godot 4.7.2 (GDScript), OpenXR plus the Meta vendors plugin, mobile renderer, Jolt.
@@ -23,9 +23,12 @@ history, the gotchas and what's next. This file is the short version.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `111 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `118 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
+- Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
+  `tests/_imgdiff.gd` included: without it Godot tries to start OpenXR and Windows pops up an
+  "OpenXR was requested but failed to start" alert on the owner's screen.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.
 
 ## Rules of thumb
@@ -41,7 +44,7 @@ history, the gotchas and what's next. This file is the short version.
   you animate after build must be skipped from the merge. Use MultiMesh for repeated things,
   no shadows, and little transparent overdraw. Avoid screen-reading shaders
   (`hint_screen_texture`): with MSAA they cost 20+ fps on the Quest (the hot tub only uses one
-  while your head is in it).
+  while your head is over its deck).
 - `room_cull.gd` stops drawing what's inside the house when no doorway lines up with your head
   (it sets `layers` to 0; lights and grabbables are left alone). It sorts visuals into rooms
   once, at startup, by where they are then. So a visual that moves from room to room must be a
@@ -54,7 +57,12 @@ history, the gotchas and what's next. This file is the short version.
 - New networked features become a module with a message prefix: `handle`, `full_state`,
   `on_identity_changed`, `on_peer_left`, registered in `main._build_games`. Grabbables join the
   `grabbable` group with `grab_distance`/`on_grab`/`on_release`.
+- Lit materials must not use Godot's default specular: on the Quest its 16-bit
+  normalize(view + light) draws black squares where a light is behind a surface. `Kit.safe_lighting`
+  fixes every material as it enters the tree (a safe copy of Godot's shader via `Kit._std_shader`,
+  specular off, or `Kit.SAFE_LIGHT` for our shaders); don't undo it, and don't toggle material
+  features (emission, transparency, textures) after startup (docs/HANDOFF.md item 22).
 - Outdoor visuals use `Kit.VIS_OUTDOOR` (the sun lights only that layer). Indoor ones use
-  `VIS_INDOOR`.
+  `VIS_INDOOR`. `VIS_BAR_FILL` is the swim-up bartender's own (lit only by her fill light).
 - Write files as UTF-8 without a BOM. Use an edit tool, not PowerShell string replace, for
   multi-line edits.

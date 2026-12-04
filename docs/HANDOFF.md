@@ -34,7 +34,7 @@ as a separate app).
 | Gym | east, x 7..21 | basketball hoop, ball rack, scoreboard, bleachers |
 | Lounge | west, x -21..-7 | recessed stone **fireplace with a real fire**, sofas, bookshelves full of books, card table, **jukebox** |
 | Patio | south, x -10..10, z 7..21 (outdoors, sunset) | sunken **pool** (water shader, ladder, floats), **fire pit** (stone ring, fire, marshmallow stand, woodpile), **gas BBQ** with meat, **drinks cooler**, umbrella tables, loungers, **string lights on wires**, two **outdoor speakers**, a **glass railing** with a 4.4 m opening (`PATIO_GAP`) to the lawn |
-| Lawn | south of the patio, through a gap in the railing | **cornhole** (2 boards, red/blue bags), **hot tub** with steps and a **swim-up bar** (second bartender, `bt2`) on a deck at x 8, z 26 (`hot_tub.gd`), hedges, flowers, trees |
+| Lawn | south of the patio, through a gap in the railing | **cornhole** (2 boards, red/blue bags), **hot tub** with steps and a **swim-up bar** (second bartender, `bt2`; tiki torches either side, steps down into its pit) on a deck at x 8, z 26 (`hot_tub.gd`), hedges, flowers, trees |
 
 North is -z and east is +x. The floor is at y = 0 everywhere; the lawn is at y = -0.05.
 
@@ -84,7 +84,8 @@ models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thu
 room_cull.gd       Hides what's in rooms you can't see into (only through lined-up doorways)
 hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop lowers your view),
                    water (refracting only while you're in it), steam, LED strips, bubbling sound, a solid lip, a swim-up bar
-                   (bar_anchor/bar_config feed a second Bartender, prefix "bt2"); "ht_" messages
+                   (bar_anchor/bar_config feed a second Bartender, prefix "bt2") with a sunken pit you can walk down
+                   into from the lawn, tiki torches, two kegs and cardboard boxes hiding the GUESTS button; "ht_" messages
 hot_tub_guest.gd   A realistic guest sitting in the hot tub (models/hottub1, a Character Creator rig): dressed
                    for the tub and posed in code like the bartender; looks at the nearest person; local only
 hot_tub_bather.gd  A guest on a bench (models/hottub4, a Mixamo rig): bikini painted on, one arm on the lip;
@@ -98,7 +99,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 111 checks across every system
+                   local relay; 118 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -186,7 +187,7 @@ Numbers at the tub vary a few fps from run to run with where the idle headset ha
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`111 passed, 0 failed`):
+`118 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -883,11 +884,117 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      30–40 cm rounds were added, the fire's own logs got collision (logs land on them), and
      the pit sends puffs of sparks into the sky (new view `fire_pit_sparks`). Two particle
      traps found on the way are in Gotchas.
+21. **Tiki bar updates (2026-12-04, branch `tiki-bar-updates`)**.
+   - The owner asked for a small pile of cardboard boxes behind the bar that hides the GUESTS
+     button until someone moves them, a tiki torch either side of the bar, and steps from the
+     lawn down into the bar pit.
+   - **Boxes**: four grabbable `"box"` props (props.gd, `add_prop` in main.gd after the beers,
+     homes from `hot_tub.box_homes()`), stacked against the back of the bottle shelf. Each is
+     one draw call: a SurfaceTool box with vertex colours (random card shade, darker sides,
+     a strip of packing tape over the top and down front and back) on one shared material.
+     The material needs `vertex_color_is_srgb`, or the card comes out pale.
+   - Hand lasers only hit `LAYER_UI`, so a box can't physically block the button. Instead,
+     every 0.25 s `hot_tub._guests_covered()` looks for a box in the zone in front of the
+     button (`|x| < 0.42`, within 0.4 m of the shelf's back, below DECK_Y + 0.75) and sets
+     the button's `collision_layer` to 0 while one is there. The boxes are networked props, so
+     every headset works this out the same way. `press()` ignores collision, so tests and the
+     menu can still press it.
+   - **Torches** (`_build_torch`, `TORCHES`): a bamboo pole with dark joints, a canister and a
+     cup, then `Fire.small_flame` and a halo sphere for glow. The pole merges with the tub
+     (bamboo is one new material; the dark parts reuse the skirt's), so the pair cost about
+     five draw calls.
+   - **Pit steps** (`_build_pit_steps`, `PIT_STEPS`, `PIT_STEPS_Z`): the pit's -x wall (toward
+     the house) is gone. The pit floor and back wall now run to the deck's edge, the deck has
+     a stairwell hole there, and three 15.5 cm treads (the lip's darker wood) go down from the
+     lawn to the pit floor. Steel guard rails run along both sides on the deck. Blockers stop
+     you walking off the deck into the stairwell from the side, so the way in is from the lawn
+     at the deck's -x edge. `floor_drop` blends from the lawn down the treads to `FLOOR_Y`
+     inside the stairwell and the pit. The pit's floor, walls and treads are on
+     `LAYER_FURNITURE`, so props land on them (players don't collide with that layer).
+   - **Kegs**: two grabbable `"keg"` props (15 kg, so they shove boxes and cans aside), homes
+     from `hot_tub.keg_homes()` (`KEGS`): one on the deck beside the boxes, one in the pit's
+     +x corner between the back bar and the counter. The bartender's walk there now stops at
+     x 0.45 (was 0.6) so she doesn't stand in it. A keg is one mesh shared by both (props.gd
+     `_keg()`): a stainless half-barrel turned with `_lathe` (chimes, two rolling bands, the
+     domed top) and a black coupler with its handle, in vertex colours on one metal material.
+   - New screenshot views: `tiki_boxes`, `tiki_torches`, `tiki_steps`, `tiki_steps_down`,
+     `tiki_pit`, `tiki_kegs` and `tiki_pit_keg`. `--zfight` still finds 54 (the treads and the
+     riser under the lawn's edge are set a few mm apart for that).
+   - The test has 115 checks: the boxes hide the button from both players, moved aside they
+     uncover it, a keg dropped into the pit lands on its floor for both, and the floor goes
+     down the steps a tread at a time to the pit floor.
+22. **Black squares through walls on the Quest (2026-12-04, branch `tiki-bar-updates`)**.
+   - The owner saw black squares on the headset where a light was hidden behind something:
+     the sun behind the facade, the fires behind a wall or railing, the middle of the pool and
+     the hot tub (their underwater lights). Desktop screenshots never showed them.
+   - The cause is in Godot's mobile light code (`scene_forward_lights_inc.glsl`, 4.7.2): the
+     default specular (Schlick-GGX) takes `H = normalize(V + L)` in half precision (`hvec3`,
+     16-bit on the Quest's Adreno) for every light in range, even one behind the surface. Where
+     the light is straight behind what you look at, V + L is nearly zero, its squared length
+     underflows, the normalize gives NaN and NaN x 0 light is still NaN: a black patch on the
+     surface in front of the light. Square because each component underflows on its own.
+     There's no project setting for the precision.
+   - Fix: `Kit.on_node_added` (connected first thing in `main._ready`) runs
+     `Kit.safe_lighting` on every visual as it enters the tree, models and later spawns too.
+     Built-in lit materials that only use plain features (colour or texture, plain or
+     triplanar UVs, vertex colours, alpha, emission: nearly all of ours) have their renderer
+     material pointed at `Kit._std_shader`, a copy of Godot's own StandardMaterial3D code for
+     those features (same uniform names, so the material's properties still drive it) plus
+     `SAFE_LIGHT`, via `RenderingServer.material_set_shader` after `get_rid()` (which brings
+     Godot's shader up to date, so it isn't put back unless a feature changes later). The rest
+     (the GLB models' parts with normal maps and such) get `specular_mode = SPECULAR_DISABLED`
+     (mobile already forces Lambert diffuse, so no half-vector is left). Run with
+     `SAFELIT_DEBUG=1` to see which materials use `_std_shader` (magenta). Our own lit shaders get `Kit.SAFE_LIGHT`
+     appended: a `light()` with the same Lambert + GGX, which Godot runs in 32-bit, with the
+     normalize guarded (the pool water keeps its glints, skin its sheen). Shaders using rim,
+     backlight, clearcoat, anisotropy or SSS get `specular_disabled` instead; the hot tub
+     water asks for it itself (its glints came out too bright through `light()`).
+   - A first version turned specular off on every built-in material; the owner missed the
+     metals' gleam, so `_std_shader` brought it back. Desktop shots now match the original
+     look to within a few percent (on the desktop Godot used Burley diffuse; ours is Lambert,
+     as Godot already used on the Quest).
+   - Toggling a feature on a material after startup (emission, transparency, a texture) makes
+     Godot put its own shader back. The avatar's talking glow used to toggle emission; it now
+     keeps emission on and fades `emission_energy_multiplier` instead.
+   - The test has 116 checks: none of Alice's ~1400 materials is left on the default specular.
+23. **Hot tub water and kegs (2026-12-04, branch `tiki-bar-updates`)**.
+   - The refracting water now comes on when your head is over the tub's deck
+     (`head_on_deck`: `DECK` grown by 10 cm, the stairwell and the bar's pit included), not
+     only over the water, so the switch happens as you step up rather than as you get in. That
+     costs the refraction's frame time (see Performance) whenever you're on the deck.
+   - The see-through water (off the deck) is retuned to look like the refracting kind: 40%
+     of a dark teal over what's under it, instead of half of a bright cyan that turned dark
+     things underneath milky. Compare with the `hot_tub_in`/`tub_stairs` views.
+   - Kegs are grabbed anywhere on them: their `grab_distance` is the distance outside the
+     keg's cylinder (their origin is at the bottom, so the old distance-from-origin test meant
+     reaching for the base).
+   - Godot runs on the PC need `--xr-mode off` (scratch `-s` scripts and
+     `tests/_imgdiff.gd` too), or Windows shows an "OpenXR was requested but failed to start"
+     alert. It was popping up during this work.
+   - The test has 117 checks: a keg is grabbed at its rim and side but not from 30 cm away, and
+     the water changes at the deck's edge.
+   - The refraction's offset is halved (0.03 of the wave normal, was 0.06): things under the
+     water were too wobbly.
+   - The swim-up bartender has a soft warm fill light (energy 0.5) under the counter's lip on
+     her side, so her face isn't lit only from above (and teal from the tub) at night. Lights cast no shadows,
+     so it would shine through the counter onto the tub: it lights only a visual layer of its
+     own, `Kit.VIS_BAR_FILL` (4), which only she is on (`bar_config`'s layers). New view
+     `swim_bar_night` (any view ending in `_night` is shot under Starry night). The test has
+     118 checks: the fill lights her and nothing else of the tub's.
+   - The pool ladder's two rails were polylines (`Kit.tube_mesh`), which showed seams at every
+     bend. Each is now one `Kit.smooth_tube_mesh` (12 sides, corners rounded at 0.19 m) going up
+     from a flange on the coping, over in an arch and down into the water, like the hot tub's
+     handrails. New view `pool_ladder`.
 
 ---
 
 ## 7. Gotchas
 
+- **Black squares on the Quest where a light is behind a surface**: Godot's default specular
+  normalizes view + light in 16-bit and gets NaN when they cancel (history item 22). Every lit
+  material is made safe as it enters the tree (`Kit.safe_lighting`); a new custom shader
+  needs nothing, but don't turn `specular_mode` back on in code, and don't give a shader its
+  own `light()` without guarding the normalize.
 - **One-shot GPU particles**: `fire.gd`'s `_emitter` sets `preprocess` to the lifetime, which a
   one-shot must not have (the whole burst plays out before it's drawn): set it back to 0. And
   GPU particles out of view aren't simulated, so a screenshot view must start a burst after
@@ -917,7 +1024,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     window you can see through, or a room that doesn't open onto the hall breaks its
     assumptions: update the doorway list in `setup()`.
   - **Screen-reading shaders** (`hint_screen_texture`) are very costly on the Quest with MSAA
-    (about 20 fps). The hot tub water only uses one while your head is in the tub.
+    (about 20 fps). The hot tub water only uses one while your head is over its deck.
 - **Two worlds in one tree in tests**: `tests/_multi.gd` runs two Mains with `own_world_3d`, so
   `get_tree().get_nodes_in_group(...)` returns nodes from both players. Filter with
   `main.is_ancestor_of(node)` or compare `get_world_3d()`.
