@@ -87,6 +87,7 @@ var anchors := {
 	"bbq": [Vector3(-3.7, 0, 19.95), PI],   # beside the opening to the lawn, not in it
 	"cooler": [Vector3(-5.05, 0, 20.4), PI],
 	"woodpile": [Vector3(-8.9, 0, 11.6), PI / 2],
+	"woodpile_lounge": [Vector3(-19.75, 0, -1.55), 0.0],   # left of the fireplace
 	"marsh_stand": [Vector3(-3.55, 0, 15.0), PI / 2],
 	"cornhole_a": [Vector3(0, -0.05, 24.5), 0.0],
 	"cornhole_b": [Vector3(0, -0.05, 31.5), PI],
@@ -1010,7 +1011,7 @@ func _lounge() -> void:
 	_room(-21, -7, -7, 7, 4.0, floor_m, wall, ceiling, _wood(Color("2e1c12"), 0.4), {"e": 0.0}, panel)
 	# Fireplace on the west wall: a plaster chimney breast to the ceiling, a carved marble
 	# surround (pilasters with capitals, a frieze and a moulded mantel shelf), a sooty brick
-	# firebox, a marble hearth, iron andirons, a tool set and a basket of logs.
+	# firebox, a marble hearth, iron andirons, a tool set and a rack of logs.
 	var plaster := Kit.tmat(Color("8a6352"), "plaster", 0.5, 0.9)
 	var marble := Kit.tmat(Color("e9e3d8"), "tiles", 0.12, 0.25)
 	var marble_dk := Kit.tmat(Color("cfc6b6"), "tiles", 0.12, 0.3)
@@ -1050,7 +1051,7 @@ func _lounge() -> void:
 		Kit.add_cylinder(self, 0.03, 0.04, Vector3(face_x - 0.04, 0.02, sz), iron, 0, 0.04, 8)
 	for k in 5:
 		Kit.add_box(self, Vector3(0.03, 0.03, 0.6), Vector3(face_x - 0.45 + k * 0.08, 0.09, 0), iron)
-	# Fire tools on a stand at the right, a log basket at the left.
+	# Fire tools on a stand at the right (the log rack at the left is props.gd's).
 	var tp := Vector3(face_x + 0.35, 0, 1.4)
 	Kit.add_cylinder(self, 0.12, 0.02, tp + Vector3(0, 0.07, 0), iron, 0, -1.0, 16)
 	Kit.add_cylinder(self, 0.012, 0.75, tp + Vector3(0, 0.45, 0), iron, 0, -1.0, 8)
@@ -1062,12 +1063,6 @@ func _lounge() -> void:
 		Kit.add_sphere(self, 0.018, tp + off + Vector3(0, 0.76, 0), brass, 0, 8)
 	Kit.add_box(self, Vector3(0.1, 0.12, 0.02), tp + Vector3(cos(0.0) * 0.06, 0.13, 0), iron)
 	Kit.add_box(self, Vector3(0.08, 0.1, 0.05), tp + Vector3(cos(TAU / 3.0) * 0.06, 0.12, sin(TAU / 3.0) * 0.06), Kit.mat(Color(0.25, 0.2, 0.14), 0.9))
-	var bp := Vector3(face_x + 0.4, 0, -1.45)
-	Kit.add_cylinder(self, 0.24, 0.32, bp + Vector3(0, 0.16, 0), Kit.tmat(Color(0.55, 0.42, 0.28), "fabric", 10.0, 0.9), Kit.LAYER_FURNITURE, 0.28, 16)
-	var bark := Kit.tmat(Color(0.32, 0.22, 0.14), "grain", 6.0, 0.95)
-	for k in 6:
-		var a := TAU * k / 6.0
-		Kit.add_cylinder(self, 0.045, 0.6, bp + Vector3(cos(a) * 0.12, 0.38 + (k % 2) * 0.05, sin(a) * 0.1), bark, 0, -1.0, 8, Vector3(PI / 2, a * 0.3, 0.15))
 	var mantel := _wood(Color("3b2618"), 0.35)
 	var top_y := 1.375
 	for sz: float in [-0.95, 0.95]:
@@ -1082,6 +1077,7 @@ func _lounge() -> void:
 		Kit.add_lathe(self, PackedVector2Array([Vector2(0, 0), Vector2(0.03, 0), Vector2(0.05, 0.05), Vector2(0.045, 0.11), Vector2(0.02, 0.15),
 			Vector2(0.03, 0.18), Vector2(0, 0.18)]), Vector3(face_x + 0.1, top_y, sz), Kit.mat(Color(0.15, 0.3, 0.45), 0.2, 0.1), 14)
 	var fire := Fire.new(0.95, 2.4, false)
+	fire.bed_box = AABB(Vector3(-0.25, -0.1, -0.67), Vector3(0.57, 1.0, 1.34))   # the firebox, back wall to opening
 	fire.position = Vector3(face_x - 0.3, 0.06, 0)
 	add_child(fire)
 	# Over the fireplace: in view from the Grand Hall through the doorway, so live there too.
@@ -1221,6 +1217,7 @@ func _patio() -> void:
 			Vector3(rng.randf_range(-0.08, 0.08), -a + PI / 2, rng.randf_range(-0.06, 0.06)))
 	Kit.add_cylinder(self, 0.7, 0.3, fire_pos + Vector3(0, 0.15, 0), Kit.tmat(Color(0.16, 0.15, 0.14), "plaster", 4.0, 1.0), Kit.LAYER_FURNITURE, -1.0, 20)
 	var fire := Fire.new(0.9, 1.9)
+	fire.bed_radius = 0.68   # logs inside the stones burn; any that roll out go out
 	fire.position = fire_pos + Vector3(0, 0.3, 0)
 	add_child(fire)
 	for i in 3:

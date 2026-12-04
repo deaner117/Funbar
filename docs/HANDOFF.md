@@ -56,8 +56,11 @@ kit.gd             Static helpers: layers, cached materials/meshes, add_box/rbox
                    procedural textures (tex/tmat), halo glow material, transform packing
 fire.gd            A fire: logs with a glowing-ember shader, coal bed, GPU particle flames
                    (core and tongues), embers, spark bursts, smoke, flickering light, ground
-                   glow, procedural crackle. heat_at(), contains(), stoke(); hands in it get
-                   sparks and haptics
+                   glow, procedural crackle. heat_at(), contains(), stoke(), set_fuel(); hands
+                   in it get sparks and haptics
+firewood.gd        Firewood made from a seed: rounds, halves, thirds and quarters of many
+                   sizes (mesh, convex shape, how it lies on a rack) and the one shared burn
+                   shader (instance uniforms: burning, charred, ashen)
 props.gd           Throwable props and their fixtures (BBQ, cooler, woodpile, marshmallow
                    stand, cornhole boards) plus all their interactions (see section 5)
 hand.gd            The local XRController3D: grab/release, trigger presses via laser, throw
@@ -95,7 +98,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 104 checks across every system
+                   local relay; 111 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -183,7 +186,7 @@ Numbers at the tub vary a few fps from run to run with where the idle headset ha
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`104 passed, 0 failed`):
+`111 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -260,9 +263,8 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - **Meat** (BBQ: patties, sausages, steak): above the grate (`Grill` heat source) it cooks from
   raw to browned to charred, with grill marks and sizzle audio. Every headset works out cooking
   from the synced positions. Untouched meat stops at "nearly done".
-- **Logs** (woodpile): resting in a fire's bed (`fire.contains()`) for 0.5 s → `burn` event.
-  The log vanishes, the nearest fire `stoke()`s (it flares and decays over about 25 s) and the
-  log respawns at the pile after 10 s.
+- **Logs** (racks by the fire pit, 6 slots, and left of the lounge fireplace, 4 slots): see
+  "Firewood" below.
 - **Marshmallows on sticks** (stand by the fire pit):
   - The tip toasts with heat (white to golden to brown to black).
   - More than 3 s in strong heat (or over-toasting) → `ignite` (small flame particles).
@@ -273,11 +275,44 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   through → `hole` event, and everyone gets "<name>: in the hole!".
 - Props landing in the pool float (buoyancy in `_pool_float`), and a burning marshmallow that
   goes into the water is put out.
-- A **"Tidy up"** button on the cooler sends every prop that nobody is holding back home.
+- A **"Tidy up"** button on the cooler sends every prop that nobody is holding back home (one
+  log per rack slot; the other logs go back to the pool).
+
+### Firewood (firewood.gd, props.gd, fire.gd; history item 20)
+- Every log is made from a seed by `Firewood.spec()`: 30% rounds (8–12 cm), halves, thirds and
+  quarters of 11–18 cm rounds, and big pieces split from 30–40 cm rounds: wedges (to the pith)
+  and slabs (the heart split off). 34–48 cm long, tapered and slightly bent, with bark outside
+  and pale split faces. A big piece is grabbed at its surface (`reach` from
+  `Firewood.radius()`), not its middle line. `vol` is its size in "standard logs" (10 cm x 42 cm round = 1)
+  and sets its mass and how much it feeds a fire. Collision is a convex hull, so split pieces
+  lie flat and rounds don't roll like cylinders; friction 1, no bounce, and more damping while
+  in a fire, so a log stays where it's put.
+- All logs share one `ShaderMaterial`; `Firewood.set_burn()` sets per-instance uniforms, so
+  each log is one draw call and charring costs no extra materials.
+- **The racks**: the patio's is 1.7 m long with a stacked pile of split wood in it about
+  0.5 m high (`_build_stack`: dozens of firewood meshes merged into one mesh with the logs'
+  material, one draw call, and a box collider on top); the logs to take lie on top of the pile.
+  The lounge's iron rack has them on its rails. Slots are as wide as the widest of their pool
+  logs (`Firewood.bounds()`), so a rack fits as many as it can (about 9 on the patio, 3 in the
+  lounge).
+- A pool of 4 logs per slot. One per slot is out; the rest are hidden (`gone_until` =
+  `RESERVE`). The host checks the racks every 0.5 s and puts a pool log on any slot that has
+  been empty for 2 s (`_restock`, via `send_home`). So a fire can take as many logs as the
+  players carry over, until the pool runs dry; burnt and lost logs go back to the pool.
+- Burning is worked out by every headset from positions (`_burn_log`): a log in a fire's bed
+  (`fire.contains()`: a circle for the pit, `bed_box` for the firebox) and not in a hand
+  catches over `CATCH_S` (5 s), with a flare and sparks; anywhere else, held or fallen out, it
+  goes out over `OUT_S` (3 s). While alight, `cook` counts burning seconds (synced in `pr_b`
+  and `pr_full`): fully charred by `CHAR_S` (300 s), turning to ash and shrinking from
+  `BURN_S` (600 s), and at `BURN_S + ASH_S` the owner sends `ash`: hidden for everyone and
+  back in the pool. Lost logs (fallen through the world, far away) get `reserve`.
+- Each frame props.gd adds up, per fire, the fuel (`burn * vol`, less as it ashes) and points
+  along every burning log, and calls `fire.set_fuel(fuel, points)` on every fire (0 when
+  nothing's on it).
 
 ### Fire (fire.gd)
 - `Fire.new(size, light_energy, smoke)`. The patio pit uses (0.9, 1.9); the lounge fireplace
-  uses (0.75, 2.0, false).
+  uses (0.95, 2.4, false).
 - It is built from:
   - Log and coal meshes with an ember `ShaderMaterial` (noise-driven char and pulsing glow).
   - GPU particles: flame tongues and a hot core, both using a procedural teardrop texture and
@@ -285,8 +320,22 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     and optional smoke.
   - A flickering, slightly wandering OmniLight and an additive ground glow.
   - A procedural crackle loop.
+  - Collision on its own logs (cylinders on a `StaticBody3D`), so logs put on land on them.
+    They're the fire's for good: they never burn away.
+  - Outdoors (fires with smoke): every 4.6–10 s, sooner and bigger as the fire grows, a puff
+    of sparks (`_rise`, one-shot) climbs 6–9 m into the sky. They're alpha-blended, not
+    additive: additive orange was invisible against the bright sunset sky.
 - `heat_at(p)` returns 0..1 and `contains(p)` checks the bed. Hands in the fire get sparks and
   haptic pulses. Fires are in group `heat`, alongside the BBQ's `Grill`.
+- **Growing with fuel**: the flames and core rise from emission points (`EMISSION_SHAPE_POINTS`,
+  an RGBF point texture): 24 round the middle plus the points `set_fuel` passes along the
+  burning logs, so flames come off the logs wherever they are. The emitters are built
+  `FLAME_ROOM` (5) times bigger than the bare fire needs and `amount_ratio` turns them up with
+  fuel. `growth()` (`sqrt(1 + 0.5 * fuel)`) makes the flames taller and faster and the light
+  brighter and wider; the glow, embers and smoke spread with the logs. Each flame fades a
+  little as the fire grows so a big fire stays orange rather than white. `fuel` eases in
+  quickly and dies down slowly. `heat_at` measures from the nearest point, so a spread-out
+  fire is hot all over.
 
 ### Hands (hand_model.gd)
 - Modelled as a **right** hand: palm down, fingers along -Z, back +Y, **thumb toward -X**. The
@@ -816,10 +865,34 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      both players with its sun in place, quick re-picks end on the last one, starry night,
      the full state, and back to Sunset.
 
+20. **Firewood that burns (2026-12-04, branch `ambience-updates`)**.
+   - The owner asked for logs of varied sizes and shapes, some split rather than rounds, that
+     stay on the fire and burn, make it bigger, don't roll off, char black over about ten
+     minutes and then go, with no upper limit on the fire, and that go out when they fall out
+     of the pit or fireplace. See "Firewood" in section 5.
+   - New `firewood.gd`. The lounge's decorative log basket became an iron rack of real logs
+     (anchor `woodpile_lounge`). The pit has `bed_radius` 0.68 (inside the stones); the
+     fireplace has a `bed_box` (the firebox, back wall to opening).
+   - New screenshot views: `woodpile_lounge`, `fire_pit_close`, `fire_pit_side` and
+     `fireplace_close` (the close ones drop logs from the pool onto the fire at several burn
+     stages first, `Props.demo_logs`). Each log is one draw call. `--zfight` still finds 54.
+   - The test has 111 checks: a log stays on the pit and catches for both players, feeds the
+     fire, the rack restocks, taken out it goes out and the fire dies back, and a long-burnt
+     log is charred, ashen, then gone for both and back in the pool.
+   - Second pass: the patio rack became a 1.7 m stacked woodpile, big wedges and slabs from
+     30–40 cm rounds were added, the fire's own logs got collision (logs land on them), and
+     the pit sends puffs of sparks into the sky (new view `fire_pit_sparks`). Two particle
+     traps found on the way are in Gotchas.
+
 ---
 
 ## 7. Gotchas
 
+- **One-shot GPU particles**: `fire.gd`'s `_emitter` sets `preprocess` to the lifetime, which a
+  one-shot must not have (the whole burst plays out before it's drawn): set it back to 0. And
+  GPU particles out of view aren't simulated, so a screenshot view must start a burst after
+  the camera is in place (see `fire_pit_sparks` in main.gd). Particle turbulence steers the
+  velocity toward its noise, so keep its influence tiny on anything meant to fly far.
 - **Quest rendering**: MSAA 4x is on and needs foveation OFF (level 0, dynamic off); MSAA plus
   any foveation gives a grey screen. If the headset
   shows something the desktop doesn't, use `screenshot.ps1` plus the Stats log.

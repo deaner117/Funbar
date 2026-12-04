@@ -920,6 +920,12 @@ func _take_shots(dir: String) -> void:
 		["pool", Vector3(1.2, 0, 10.0), PI * 0.8, -0.4],
 		["lights", Vector3(0, 0, 9.0), PI, 0.45],
 		["fireplace", Vector3(-17.5, 0, 0.8), PI / 2 + 0.2, -0.3],
+		["woodpile", Vector3(-7.7, 0, 11.6), PI / 2, -0.6],
+		["fire_pit_close", Vector3(-5.0, 0, 13.6), PI, -0.75],
+		["fire_pit_side", Vector3(-5.0, 0, 13.3), PI, -0.3, 1.0],
+		["fire_pit_sparks", Vector3(-5.0, 0, 11.5), PI, 0.45, 1.0],
+		["fireplace_close", Vector3(-19.4, 0, 0.0), PI / 2, -0.45],
+		["woodpile_lounge", Vector3(-18.7, 0, -1.2), PI / 2, -0.6],
 		["lawn", Vector3(-1.0, 0, 22.0), PI, -0.15],
 		["hot_tub", Vector3(3.6, 0, 23.6), -2.07, -0.2],
 		["hot_tub_in", Vector3(7.4, 0, 26.0), -PI / 2, -0.15],
@@ -1017,6 +1023,11 @@ func _take_shots(dir: String) -> void:
 			place_at(v[1], v[2])
 			for i in 150:
 				await get_tree().process_frame
+		if shot in ["fire_pit_close", "fireplace_close"]:
+			# Logs on the fire, burning at all stages, and time for the fire to grow.
+			var pit := shot == "fire_pit_close"
+			modules["pr"].demo_logs(Vector3(-5.0, 0.32, 15.0) if pit else Vector3(-20.5, 0.08, 0.0), 6 if pit else 4)
+			await get_tree().create_timer(4.0).timeout
 		if shot == "cabinets":
 			# Start the arcade games so their screens show play.
 			for k: String in ["pb", "mz", "rc"]:
@@ -1059,6 +1070,14 @@ func _take_shots(dir: String) -> void:
 			camera.position.y = 1.2   # sitting on a chair, inside the tub
 		if v.size() > 4:
 			camera.position.y = v[4]   # an eye height of its own (up in the air)
+		if shot == "fire_pit_sparks":
+			# A puff of sparks on its way up (once the camera's there: GPU particles out of view
+			# don't move).
+			for h in get_tree().get_nodes_in_group("heat"):
+				if h.get("_rise") != null:
+					h._rise_in = 60.0   # its own next puff would cut this one short
+					h._rise.restart()
+			await get_tree().create_timer(1.6).timeout
 		if shot == "hands":
 			# Both hand models in front of the camera, palms toward each other as if holding
 			# controllers: left one open, right one making a fist.

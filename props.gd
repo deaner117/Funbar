@@ -4,7 +4,11 @@ extends Node3D
 ##   drinks (cooler on the patio)    bring one to your mouth: cheers
 ##   beers (on the hot tub's lip)    the same
 ##   meat (BBQ grill)                on the grill it cooks: raw, browned, then charred
-##   logs (woodpile by the fire pit) drop one in a fire and it burns away, the fire roars
+##   logs (racks by the fire pit and   rounds and split wood of every size (firewood.gd). Put
+##     the lounge fireplace)           one on a fire and it catches, feeds the fire, chars
+##                                     black and, after ten minutes, burns away; one that
+##                                     falls out or is taken out goes out. Racks restock
+##                                     from a hidden pool, so a fire can grow as big as you like
 ##   marshmallows on sticks          hold in the fire to toast; too long and it catches fire
 ##                                   (shake it out); bring it to your mouth to eat it
 ##   cornhole bags (lawn)            through the hole scores
@@ -17,11 +21,21 @@ extends Node3D
 const Kit := preload("res://kit.gd")
 const Fire := preload("res://fire.gd")
 const Button3D := preload("res://button3d.gd")
+const Firewood := preload("res://firewood.gd")
 
 const SEND_HZ := 20.0
 const THROW_BOOST := 1.05
 const STICK_L := 0.9
-const LOG_L := 0.45
+## Logs: seconds to catch once in a fire and to go out once out of it; seconds of burning to
+## char black, to start burning out and to be gone (ash) after that.
+const CATCH_S := 5.0
+const OUT_S := 3.0
+const CHAR_S := 300.0
+const BURN_S := 600.0
+const ASH_S := 60.0
+## A log in the hidden pool is "gone" this long; the rack restocks from it.
+const RESERVE := 1.0e9
+const LOGS_PER_SLOT := 4
 const RAW := {"patty": Color(0.74, 0.34, 0.34), "sausage": Color(0.86, 0.56, 0.5), "steak": Color(0.66, 0.2, 0.22)}
 const COOKED := Color(0.42, 0.24, 0.12)
 const CHARRED := Color(0.09, 0.06, 0.05)
@@ -52,7 +66,13 @@ class Prop extends RigidBody3D:
 	var flame: GPUParticles3D
 	var hot_for := 0.0
 	var gone_until := 0.0
-	var in_fire_for := 0.0
+	var half_len := 0.0   # logs: half the length, for grabbing anywhere along it
+	var burn := 0.0       # logs: 0 cold .. 1 well alight (cook is seconds spent burning)
+	var fire: Node = null # logs: the fire it's in
+	var vis: MeshInstance3D
+	var shown_burn := Vector3(-1, -1, -1)
+	var slot := -1        # logs: which rack slot it restocks
+	var vol := 1.0        # logs: size, in standard logs (how much it feeds a fire)
 	var last_speed := 0.0
 	var scored := true
 	var cheers_at := 0.0
@@ -61,9 +81,9 @@ class Prop extends RigidBody3D:
 		if gone_until > 0.0:
 			return INF
 		if kind == "marsh" or kind == "log":
-			var half := (STICK_L if kind == "marsh" else LOG_L) / 2.0
+			var half := STICK_L / 2.0 if kind == "marsh" else half_len
 			var c := Geometry3D.get_closest_point_to_segment(p, to_global(Vector3(0, 0, -half)), to_global(Vector3(0, 0, half)))
-			return c.distance_to(p) - 0.04
+			return c.distance_to(p) - (0.04 if kind == "marsh" else reach)
 		return global_position.distance_to(p) - reach
 
 	func on_grab(h: Node) -> bool:
@@ -103,6 +123,12 @@ var _boards: Array[Node3D] = []
 var _sizzle: AudioStreamPlayer3D
 var _grill: Grill
 var _shapes := {}
+var _slots := 0          # log rack slots so far (_build_woodpile)
+var _restock_in := 0.0
+var _empty_for := {}     # slot -> seconds it has had no log on it
+var _slot_home := {}     # slot -> where its log sits on the rack
+var _fuel := {}          # fire -> fuel on it this frame (_burn_log)
+var _flame_pts := {}     # fire -> Array of world points along its burning logs
 
 
 ## anchors: the mansion's anchor dictionary (cake, bbq, cooler, woodpile, marsh_stand,
@@ -116,15 +142,22 @@ func setup(anchors: Dictionary) -> void:
 	Kit.vis_layers = Kit.VIS_OUTDOOR
 	specs += _build_bbq(_pivot(anchors["bbq"]))
 	specs += _build_cooler(_pivot(anchors["cooler"]))
-	specs += _build_woodpile(_pivot(anchors["woodpile"]))
+	specs += _build_woodpile(_pivot(anchors["woodpile"]), 1.7, false, 0.5)
 	specs += _build_marsh_stand(_pivot(anchors["marsh_stand"]))
 	specs += _build_cornhole(_pivot(anchors["cornhole_a"]), Color(0.78, 0.12, 0.12))
 	specs += _build_cornhole(_pivot(anchors["cornhole_b"]), Color(0.12, 0.3, 0.75))
+	Kit.vis_layers = Kit.VIS_INDOOR
+	specs += _build_woodpile(_pivot(anchors["woodpile_lounge"]), 0.78, true, 0.0)
 	Kit.vis_layers = layers_before
-	# Merge the fixtures' meshes (before the props exist, so those stay separate).
-	Kit.merge_static(self, [], func(_p: Vector3) -> String: return "out")
+	# Merge the fixtures' meshes (before the props exist, so those stay separate); the lounge's
+	# log rack apart from the rest, which are outdoors.
+	Kit.merge_static(self, [], func(p: Vector3) -> String: return "lounge" if p.x < -14.0 and p.z < 7.0 else "out")
 	for s: Array in specs:
 		_make(s[0], s[1], s[2])
+	# Only one log per rack slot is out to begin with; the rest wait in the pool.
+	for b in props:
+		if b.kind == "log" and b.slot >= 0 and b != _slot_logs(b.slot)[0]:
+			_hide(b, RESERVE)
 	_sizzle = AudioStreamPlayer3D.new()
 	_sizzle.stream = Fire.crackle_stream()
 	_sizzle.pitch_scale = 2.6
@@ -239,24 +272,97 @@ func _build_cooler(p: Node3D) -> Array:
 	return specs
 
 
-func _build_woodpile(p: Node3D) -> Array:
-	var wood := Kit.tmat(Color(0.36, 0.24, 0.15), "grain", 2.0, 0.8)
-	Kit.add_rbox(p, Vector3(1.1, 0.06, 0.08), Vector3(0, 0.12, -0.12), wood, 0.01, Kit.LAYER_FURNITURE)
-	Kit.add_rbox(p, Vector3(1.1, 0.06, 0.08), Vector3(0, 0.12, 0.12), wood, 0.01, Kit.LAYER_FURNITURE)
-	for sx: float in [-0.55, 0.55]:
-		Kit.add_rbox(p, Vector3(0.06, 0.7, 0.06), Vector3(sx, 0.35, -0.12), wood, 0.01, Kit.LAYER_FURNITURE)
-		Kit.add_rbox(p, Vector3(0.06, 0.7, 0.06), Vector3(sx, 0.35, 0.12), wood, 0.01, Kit.LAYER_FURNITURE)
+## A log rack: two rails with a post at each end, and `slots` places along it where a log lies
+## across the rails. Each slot has LOGS_PER_SLOT logs of its own (all different, firewood.gd):
+## one on the rack, the rest in the pool until it's taken. iron: the lounge's black iron one.
+## A log rack `length` long. With `stack_h`, a stacked pile of split wood fills it that high
+## (one mesh, just to look at) and the logs to take lie on top; otherwise they lie on the rails.
+## The top logs are in slots sized to the widest of each slot's pool logs.
+func _build_woodpile(p: Node3D, length: float, iron: bool, stack_h: float) -> Array:
+	var m := Kit.mat(Color(0.07, 0.07, 0.075), 0.5, 0.6) if iron else Kit.tmat(Color(0.36, 0.24, 0.15), "grain", 2.0, 0.8)
+	var rail_top := 0.15
+	var top := rail_top
+	if stack_h > 0.0:
+		top = _build_stack(p, length - 0.1, rail_top, stack_h)
+	var post_h := 0.45 if iron else top + 0.4
+	for sz: float in [-0.12, 0.12]:
+		Kit.add_rbox(p, Vector3(length, 0.06, 0.06 if iron else 0.08), Vector3(0, 0.12, sz), m, 0.01, Kit.LAYER_FURNITURE)
+		for sx: float in [-length / 2.0, length / 2.0]:
+			Kit.add_rbox(p, Vector3(0.05, post_h, 0.05), Vector3(sx, post_h / 2.0, sz), m, 0.01, Kit.LAYER_FURNITURE)
+	if not iron:
+		for sx: float in [-length / 2.0, length / 2.0]:
+			Kit.add_rbox(p, Vector3(0.05, 0.05, 0.3), Vector3(sx, post_h - 0.03, 0), m, 0.01, Kit.LAYER_FURNITURE)
 	var specs: Array = []
-	var along := Basis(Vector3.UP, PI / 2)   # logs lie along the rack (local z of a log = rack x)
-	for i in 7:
-		var row := 0 if i < 4 else 1
-		var col := i if row == 0 else i - 4
-		var x := 0.0
-		var y := 0.21 + row * 0.1
-		var z := -0.165 + col * 0.11 if row == 0 else -0.11 + col * 0.11
-		specs.append(["log", p.transform * Transform3D(along, Vector3(x, y, z)), null])
-	Kit.add_label(p, "FIREWOOD - throw a log on the fire", 0.035, Vector3(0, 0.82, 0), 0.0, Color(1, 0.9, 0.7))
+	var x := -length / 2.0 + 0.04
+	while true:
+		var slot_specs: Array = []
+		var w := 0.0
+		for n in LOGS_PER_SLOT:
+			var s := Firewood.spec(1000 + _slots * 10 + n)
+			slot_specs.append(s)
+			w = maxf(w, Firewood.bounds(s).size.x)
+		w += 0.025
+		if x + w > length / 2.0 - 0.04:
+			break
+		var at := Vector3(x + w / 2.0, top + 0.004, 0)
+		_slot_home[_slots] = p.transform * at
+		for s: Dictionary in slot_specs:
+			s["slot"] = _slots
+			var rest := Firewood.rest(s)
+			specs.append(["log", p.transform * Transform3D(rest.basis, at + rest.origin), s])
+		_slots += 1
+		x += w
+	if not iron:
+		Kit.add_label(p, "FIREWOOD - put logs on the fire", 0.035, Vector3(0, post_h + 0.1, 0), 0.0, Color(1, 0.9, 0.7))
 	return specs
+
+
+## Rows of split wood stacked between the rack's ends from `y0` up about `height`: one mesh with
+## the logs' own material and a box to rest the top logs on. Returns the height of the top.
+func _build_stack(p: Node3D, length: float, y0: float, height: float) -> float:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 77
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var seed := 5000
+	var base := y0
+	var top := y0
+	while base < y0 + height - 0.06:
+		var x := -length / 2.0
+		var row_h := 0.0
+		var row_n := 0
+		while true:
+			var s := Firewood.spec(seed)
+			seed += 1
+			var box := Firewood.bounds(s)
+			if x + box.size.x > length / 2.0:
+				break
+			var rest := Firewood.rest(s)
+			var at := Vector3(x - box.position.x, base - rng.randf_range(0.0, 0.015), rng.randf_range(-0.03, 0.03))
+			st.append_from(Firewood.mesh(s), 0, Transform3D(Basis(Vector3.UP, rng.randf_range(-0.05, 0.05)), at) * rest)
+			x += box.size.x + rng.randf_range(0.0, 0.012)
+			row_h += box.size.y
+			row_n += 1
+			top = maxf(top, at.y + box.size.y)
+		# The next row settles into this one's gaps.
+		base += row_h / maxi(row_n, 1) * 0.82
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = Firewood.material()
+	mi.layers = Kit.vis_layers
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	p.add_child(mi)
+	var body := StaticBody3D.new()
+	body.collision_layer = Kit.LAYER_FURNITURE
+	body.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var bx := BoxShape3D.new()
+	bx.size = Vector3(length, top - y0, 0.3)
+	cs.shape = bx
+	cs.position = Vector3(0, (top + y0) / 2.0, 0)
+	body.add_child(cs)
+	p.add_child(body)
+	return top
 
 
 func _build_marsh_stand(p: Node3D) -> Array:
@@ -424,10 +530,22 @@ func _make(kind: String, home: Transform3D, extra: Variant) -> void:
 				shape = bx
 			_meat_visual(b)
 		"log":
-			b.mass = 1.2
-			shape = _cyl_shape(0.055, LOG_L)
-			shape_rot = Vector3(PI / 2, 0, 0)
-			_log_visual(b)
+			# A rough, heavy-ish piece of wood that stays where it's put: high friction, no
+			# bounce, and damping so rounds don't roll off a fire (more while burning).
+			var s: Dictionary = extra
+			b.slot = int(s["slot"])
+			b.half_len = float(s["length"]) / 2.0
+			b.vol = float(s["vol"])
+			b.mass = clampf(1.4 * b.vol, 0.5, 4.0)
+			b.reach = maxf(0.04, Firewood.radius(s) * 0.8)   # a big split piece: grab it at its surface
+			pm.friction = 1.0
+			pm.rough = true
+			pm.bounce = 0.0
+			b.angular_damp = 2.5
+			b.linear_damp = 0.1
+			shape = Firewood.shape(s)
+			b.vis = _vis(b, Firewood.mesh(s), Firewood.material())
+			b.vis.set_instance_shader_parameter("seed", float(s["seed"]))
 		"marsh":
 			b.mass = 0.25
 			var cap := CapsuleShape3D.new()
@@ -646,14 +764,6 @@ func _meat_visual(b: Prop) -> void:
 			Vector3(-0.03 + i * 0.03, top, 0), Vector3(0, 0.5, 0))
 
 
-func _log_visual(b: Prop) -> void:
-	var bark := Kit.tmat(Color(0.34, 0.24, 0.16), "bark", 4.0, 0.95, 0.0, false)
-	var end := Kit.tmat(Color(0.8, 0.65, 0.45), "grain", 8.0, 0.8, 0.0, false)
-	_vis(b, Kit.cylinder_mesh(0.055, LOG_L, 0.05, 10), bark, Vector3.ZERO, Vector3(PI / 2, 0, 0))
-	for sz: float in [-1.0, 1.0]:
-		_vis(b, Kit.cylinder_mesh(0.05, 0.004, -1.0, 10), end, Vector3(0, 0, sz * (LOG_L / 2.0 + 0.001)), Vector3(PI / 2, 0, 0))
-
-
 func _marsh_visual(b: Prop) -> void:
 	var stick := Kit.mat(Color(0.55, 0.42, 0.28), 0.7)
 	_vis(b, Kit.cylinder_mesh(0.005, STICK_L - 0.18, 0.004, 6), stick, Vector3(0, 0, -0.09), Vector3(PI / 2, 0, 0))
@@ -752,6 +862,8 @@ func _physics_process(delta: float) -> void:
 	var now := Time.get_ticks_msec() / 1000.0
 	var sizzling := 0
 	var heats := _heat_sources()
+	_fuel.clear()
+	_flame_pts.clear()
 	for b in props:
 		# Hidden (burnt, splatted) for a while, then back home.
 		if b.gone_until > 0.0:
@@ -781,6 +893,8 @@ func _physics_process(delta: float) -> void:
 					b.cook = minf(b.cook + delta * 0.35, 2.5)
 				else:
 					b.cook = minf(b.cook + hot * delta * 0.15, 2.5)
+			"log":
+				_burn_log(b, heats, delta)
 		_show_cook(b)
 		if b.owner_slot != me:
 			continue
@@ -788,19 +902,9 @@ func _physics_process(delta: float) -> void:
 		var speed := b.linear_velocity.length()
 		match b.kind:
 			"log":
-				var in_fire := false
-				if b.hand == null:
-					for h: Node in heats:
-						if h.has_method("contains") and h.contains(b.global_position):
-							in_fire = true
-				if in_fire:
-					b.in_fire_for += delta
-					if b.in_fire_for > 0.5:
-						b.in_fire_for = 0.0
-						_event(b, "burn")
-						continue
-				else:
-					b.in_fire_for = 0.0
+				if b.cook >= BURN_S + ASH_S:
+					_event(b, "ash")
+					continue
 			"marsh":
 				if not b.on_fire:
 					b.hot_for = b.hot_for + delta if hot > 0.75 else 0.0
@@ -826,8 +930,11 @@ func _physics_process(delta: float) -> void:
 		if b.hand == null and not b.freeze:
 			_pool_float(b)
 		if b.global_position.y < -3.0 or b.global_position.distance_to(b.home.origin) > 80.0:
-			_restore(b)
-			_send(b)
+			if b.kind == "log":
+				_event(b, "reserve")   # its rack restocks from the pool
+			else:
+				_restore(b)
+				_send(b)
 			continue
 		var moving := b.hand != null or (not b.freeze and speed > 0.03)
 		b.moving_for = 0.0 if moving else b.moving_for + delta
@@ -836,6 +943,11 @@ func _physics_process(delta: float) -> void:
 		if b.send_in <= 0.0 and b.moving_for < 0.4 and main.has_friends():
 			b.send_in = 1.0 / SEND_HZ
 			_send(b)
+	# Every fire learns what's burning on it (nothing, too, so it dies back down).
+	for h: Node in heats:
+		if h.has_method("set_fuel"):
+			h.set_fuel(_fuel.get(h, 0.0), PackedVector3Array(_flame_pts.get(h, [])))
+	_restock(delta)
 	if _sizzle:
 		var want := -60.0 if sizzling == 0 else -14.0 + 2.0 * minf(sizzling, 5)
 		_sizzle.volume_db = lerpf(_sizzle.volume_db, want, minf(delta * 4.0, 1.0))
@@ -894,6 +1006,104 @@ func _eat(b: Prop) -> void:
 	_event(b, "eat")
 
 
+## A log, every physics frame, worked out the same way by everyone from where it is: in a
+## fire's bed (and not in a hand) it catches; anywhere else it goes out. While alight it chars
+## (cook counts the seconds), feeds its fire and gives the flames somewhere to rise from.
+func _burn_log(b: Prop, heats: Array, delta: float) -> void:
+	var f: Node = null
+	if b.hand == null and not b.remote_held:
+		for h: Node in heats:
+			if h.has_method("contains") and h.contains(b.global_position):
+				f = h
+				break
+	if f and b.fire == null and b.burn < 0.3:
+		# Just put on: a flare and a puff of sparks where it landed.
+		f.stoke(0.4)
+		f.sparks_at(b.global_position)
+	b.fire = f
+	b.burn = minf(b.burn + delta / CATCH_S, 1.0) if f else maxf(b.burn - delta / OUT_S, 0.0)
+	if b.burn > 0.3:
+		b.cook += delta * b.burn
+	# Grip: logs settle into a fire rather than rolling out of it.
+	b.angular_damp = 6.0 if f else 2.5
+	b.linear_damp = 1.0 if f else 0.1
+	var charred := clampf(b.cook / CHAR_S, 0.0, 1.0)
+	var ashen := clampf((b.cook - BURN_S) / ASH_S, 0.0, 1.0)
+	var key := Vector3(snappedf(b.burn, 0.02), snappedf(charred, 0.01), snappedf(ashen, 0.01))
+	if key != b.shown_burn:
+		b.shown_burn = key
+		Firewood.set_burn(b.vis, key.x, key.y, key.z)
+		# Burning down: it shrinks as it goes to ash.
+		b.vis.scale = Vector3.ONE * (1.0 - 0.5 * key.z)
+	if f and b.burn > 0.3:
+		_fuel[f] = _fuel.get(f, 0.0) + b.burn * b.vol * (1.0 - ashen)
+		var pts: Array = _flame_pts.get(f, [])
+		var n := maxi(int(b.half_len * 2.0 / 0.08), 1)
+		for k in n:
+			var z: float = (float(k) + 0.5) / n * 2.0 - 1.0
+			pts.append(b.global_position + b.global_transform.basis.z * (z * b.half_len * 0.9) + Vector3(0, 0.03, 0))
+		_flame_pts[f] = pts
+
+
+## Screenshots: `count` logs from the pool dropped onto the fire nearest `at`, already burning
+## and some well charred, as if it had been fed for a while.
+func demo_logs(at: Vector3, count: int) -> void:
+	var cooks := [20.0, 120.0, 250.0, 420.0, 630.0, 60.0, 330.0, 0.0]
+	var n := 0
+	for b in props:
+		if b.kind != "log" or b.gone_until == 0.0 or n >= count:
+			continue
+		var a := TAU * n / count
+		var off := Vector3(cos(a), 0, sin(a)) * (0.12 + 0.04 * (n % 3))
+		_restore(b)
+		b.owner_slot = main.me()
+		b.global_transform = Transform3D(Basis(Vector3.UP, a + PI / 2) * Basis(Vector3.RIGHT, 0.15 * (n % 2)),
+			at + off + Vector3(0, 0.12 + 0.1 * n, 0))
+		b.freeze = false
+		b.burn = 1.0
+		b.cook = cooks[n % cooks.size()]
+		n += 1
+
+
+## The racks' logs in the order they were made, for one slot.
+func _slot_logs(slot: int) -> Array[Prop]:
+	var out: Array[Prop] = []
+	for b in props:
+		if b.kind == "log" and b.slot == slot:
+			out.append(b)
+	return out
+
+
+## The host keeps the racks stocked: a slot that's been empty a couple of seconds gets a log
+## from the pool (logs come back to the pool when they burn away or are lost).
+func _restock(delta: float) -> void:
+	_restock_in -= delta
+	if _restock_in > 0.0:
+		return
+	_restock_in = 0.5
+	var me: int = main.me()
+	if me != main.host_slot():
+		_empty_for.clear()
+		return
+	for s: int in _slot_home:
+		var at: Vector3 = _slot_home[s]
+		var full := false
+		var spare: Prop = null
+		for b in props:
+			if b.kind != "log":
+				continue
+			if b.gone_until > 0.0:
+				if b.slot == s and spare == null:
+					spare = b
+			elif Vector2(b.global_position.x - at.x, b.global_position.z - at.z).length() < 0.1 \
+					and absf(b.global_position.y - at.y) < 0.3:
+				full = true
+		_empty_for[s] = 0.0 if full else float(_empty_for.get(s, 0.0)) + 0.5
+		if _empty_for[s] >= 2.0 and spare:
+			_empty_for[s] = 0.0
+			send_home(spare)
+
+
 ## Fires and the grill in this player's world (tests run two worlds in one tree).
 func _heat_sources() -> Array:
 	var out := []
@@ -919,6 +1129,11 @@ func _restore(b: Prop) -> void:
 	b.cook = 0.0
 	b.hot_for = 0.0
 	_set_fire(b, false)
+	if b.kind == "log":
+		b.burn = 0.0
+		b.fire = null
+		b.angular_damp = 2.5
+		b.linear_damp = 0.1
 	if b.hand == null:
 		b.freeze = b.owner_slot != main.me()
 
@@ -948,18 +1163,13 @@ func _set_fire(b: Prop, on: bool) -> void:
 
 func _apply_event(b: Prop, e: String, from: int) -> void:
 	match e:
-		"burn":
-			var best: Node = null
-			var best_d := INF
-			for h in _heat_sources():
-				if h.has_method("stoke"):
-					var d: float = (h as Node3D).global_position.distance_to(b.global_position)
-					if d < best_d:
-						best = h
-						best_d = d
-			if best and best_d < 3.0:
-				best.stoke()
-			_hide(b, 10.0)
+		"ash":
+			# Burnt away: a last puff of sparks, and back to the pool for the racks.
+			if b.fire:
+				b.fire.sparks_at(b.global_position)
+			_hide(b, RESERVE)
+		"reserve":
+			_hide(b, RESERVE)
 		"splat":
 			_crumbs(b.global_position)
 			_hide(b, 3.0)
@@ -1031,6 +1241,11 @@ func _on_tidy() -> void:
 	for b in props:
 		if b.hand != null or (b.remote_held and b.owner_slot != me):
 			continue
+		if b.kind == "log" and b.slot >= 0 and b != _slot_logs(b.slot)[0]:
+			# One log per rack slot; the rest go back to the pool.
+			if b.gone_until == 0.0:
+				_event(b, "reserve")
+			continue
 		b.owner_slot = me
 		b.remote_held = false
 		_restore(b)
@@ -1072,6 +1287,9 @@ func handle(msg: Dictionary, from: int) -> void:
 				var b := props[k]
 				if b.hand != null:
 					continue
+				if b.gone_until > 0.0 and float(e[4]) <= 0.0:
+					# Out for them (a log from the pool, say) but hidden here.
+					_restore(b)
 				b.owner_slot = int(e[0])
 				b.remote_held = bool(e[2])
 				b.target = Kit.unpack_tf(e[1], b.global_transform)
