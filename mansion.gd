@@ -1368,19 +1368,20 @@ func _pool() -> void:
 		Kit.add_rbox(self, side[0], c + side[1], coping, 0.03, Kit.LAYER_FURNITURE)
 	# You can't walk into the pool.
 	_collider(self, Vector3(w + 0.3, 2.0, l + 0.3), c + Vector3(0, 1.0, 0), Kit.LAYER_BLOCKER)
-	# Ladder on the west side: two bent rails and three treads.
+	# Ladder on the west side: two bent rails and three treads. Each rail is one smooth tube (like
+	# the hot tub's handrails): up from a flange on the coping, over in an arch, down into the water.
 	var steel := Kit.mat(Color(0.85, 0.86, 0.88), 0.2, 0.95)
-	var rails: Array = []
 	var lx := POOL.position.x
 	for sz: float in [-0.25, 0.25]:
 		var z := 13.0 + sz
-		rails.append(PackedVector3Array([Vector3(lx - 0.3, 0.0, z), Vector3(lx - 0.3, 0.75, z), Vector3(lx - 0.22, 0.92, z),
-			Vector3(lx - 0.05, 0.95, z), Vector3(lx + 0.1, 0.8, z), Vector3(lx + 0.14, 0.5, z), Vector3(lx + 0.14, -1.0, z)]))
-	var lm := MeshInstance3D.new()
-	lm.mesh = Kit.tube_mesh(rails, 0.022, 8)
-	lm.material_override = steel
-	lm.layers = Kit.vis_layers
-	add_child(lm)
+		var rail := PackedVector3Array([Vector3(lx - 0.3, 0.0, z), Vector3(lx - 0.3, 0.95, z), Vector3(lx + 0.14, 0.95, z),
+			Vector3(lx + 0.14, -1.0, z)])
+		var lm := MeshInstance3D.new()
+		lm.mesh = Kit.smooth_tube_mesh(rail, 0.022, 0.19, 12)
+		lm.material_override = steel
+		lm.layers = Kit.vis_layers
+		add_child(lm)
+		Kit.add_cylinder(self, 0.045, 0.012, Vector3(lx - 0.3, 0.078, z), steel, 0, -1.0, 16)
 	for i in 3:
 		Kit.add_rbox(self, Vector3(0.12, 0.03, 0.5), Vector3(lx + 0.12, -0.3 - i * 0.3, 13.0), steel, 0.01)
 	# Floats bobbing on the water.

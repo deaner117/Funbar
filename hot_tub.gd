@@ -87,10 +87,11 @@ const LIGHTS := [
 ## sky at grazing angles. With REFRACT defined, what's under the surface (the screen behind it)
 ## is sampled with an offset taken from the wave normals, so the tub's inside wobbles like real
 ## water. That read of the screen is costly on the Quest (60-70 fps with the house in view), so
-## it's only used while your head is over the tub; otherwise the water is see-through instead.
+## it's only used while your head is over the tub's deck; otherwise the water is see-through
+## instead, tinted to look as close to it as a blend can.
 const WATER_SHADER := """
 shader_type spatial;
-render_mode blend_mix, cull_disabled, depth_draw_opaque, shadows_disabled;
+render_mode blend_mix, cull_disabled, depth_draw_opaque, shadows_disabled, specular_disabled;   // no specular: see Kit.SAFE_LIGHT
 #ifdef REFRACT
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
 #endif
@@ -133,12 +134,13 @@ void fragment() {
 	vec3 flat_n = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 #ifdef REFRACT
 	// Refraction: look up what's behind the surface, bent by the waves.
-	vec2 uv = clamp(SCREEN_UV + (NORMAL.xy - flat_n.xy) * 0.06, vec2(0.0), vec2(1.0));
+	vec2 uv = clamp(SCREEN_UV + (NORMAL.xy - flat_n.xy) * 0.03, vec2(0.0), vec2(1.0));   // was 0.06: too wobbly
 	vec3 under = textureLod(screen_tex, uv, 0.0).rgb;
 	vec3 water = under * tint.rgb + glow.rgb * glow_on * 0.06;
 #else
-	// Mixed half and half over what is under it, this comes out close to the refracting tint.
-	vec3 water = vec3(0.08, 0.6, 0.66) + glow.rgb * glow_on * 0.08;
+	// A thin dark teal over what is under it (40% of it): close to the refracting tint,
+	// which multiplies what's below by tint, without lifting dark things to a milky cyan.
+	vec3 water = vec3(0.0, 0.3, 0.36) + glow.rgb * glow_on * 0.06;
 #endif
 	// Churning foam, more out toward the walls where the jets are, and bubbles popping.
 	float warp = fbm(p * 3.0 - vec2(t * 0.5, t * 0.3));
@@ -162,7 +164,7 @@ void fragment() {
 #ifdef REFRACT
 	ALPHA = 1.0;
 #else
-	ALPHA = clamp(0.5 + fres * 0.5 + foam * 0.45 + bubble * 0.4, 0.0, 1.0);
+	ALPHA = clamp(0.4 + fres * 0.55 + foam * 0.5 + bubble * 0.45, 0.0, 1.0);
 #endif
 }
 """
@@ -257,7 +259,7 @@ func bar_config() -> Dictionary:
 	for i in 6:
 		homes.append(Vector3(0.7 - i * 0.28, 0.945, -0.45))
 	return {"prefix": "bt2", "walk": Vector2(-0.6, 0.45), "serve": Vector2(0.66, 1.112),
-		"customers": Vector2(0.85, 2.6), "drink_homes": homes, "layers": Kit.VIS_OUTDOOR,
+		"customers": Vector2(0.85, 2.6), "drink_homes": homes, "layers": Kit.VIS_OUTDOOR | Kit.VIS_BAR_FILL,
 		"order_button": true}
 
 
@@ -586,6 +588,11 @@ func _build_bar(cedar: Material, lip_m: Material, steel: Material, xbo: float, x
 	sign.outline_size = 10
 	sign.outline_modulate = Color(0.16, 0.08, 0.03)
 	Kit.omni(self, Vector3(0, DECK_Y + 1.6, BAR_HOME.z + 0.25), Color(1.0, 0.78, 0.5), 0.7, 3.5)
+	# A warm fill under the counter's lip on her side, up into the bartender's face so it isn't
+	# lit only from above at night. Lights cast no shadows here, so it would shine through the
+	# counter onto the tub; it lights only her layer (VIS_BAR_FILL, from bar_config).
+	var fill := Kit.omni(self, Vector3(0, COUNTER_TOP - 0.14, COUNTER_Z.x - 0.1), Color(1.0, 0.8, 0.6), 0.5, 1.6)
+	fill.light_cull_mask = Kit.VIS_BAR_FILL
 	# Nobody climbs into the pit: not across the counter from the tub, not in from the deck.
 	# Nor over the sides of the steps down into it: only down them, from the lawn.
 	for b: Array in [[Vector3(-xbf, -1.0, COUNTER_Z.x), Vector3(xbf, 2.5, Z_BACK)], [Vector3(DECK.position.x, -1.0, p0.y - WALL - 0.1), Vector3(p1.x + WALL, 2.5, p0.y)],
@@ -881,9 +888,10 @@ func _process(delta: float) -> void:
 			_guests_b.collision_layer = layer
 	if light_mode == 3:
 		_set_glow(Color.from_hsv(fmod(_t * 0.07, 1.0), 0.75, 1.0))
-	# Refracting water only while this headset's head is over the tub (see WATER_SHADER).
+	# Refracting water only while this headset's head is over the tub's deck (see WATER_SHADER):
+	# it changes as you step up, not as you get in.
 	if main and main.camera:
-		var wm := _water_mats[1] if head_over_water(main.camera.global_position) else _water_mats[0]
+		var wm := _water_mats[1] if head_on_deck(main.camera.global_position) else _water_mats[0]
 		if _water.material_override != wm:
 			_water.material_override = wm
 
@@ -895,6 +903,12 @@ func travel_spot() -> Array:
 
 
 ## Whether a point (a head) is over the water, inside the tub's walls.
+## Over the deck the tub sits in (its stairwell and the bar's pit included), and a little past.
+func head_on_deck(p: Vector3) -> bool:
+	var l := to_local(p)
+	return DECK.grow(0.1).has_point(Vector2(l.x, l.z))
+
+
 func head_over_water(p: Vector3) -> bool:
 	var l := to_local(p)
 	if absf(l.x) < STAIR_HALF and l.z > ZC and l.z < Z_FRONT:

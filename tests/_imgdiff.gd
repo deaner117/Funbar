@@ -2,7 +2,8 @@ extends SceneTree
 # Compares two folders of screenshots (e.g. --shots with and without --nocull). For each PNG
 # in both, prints the share of pixels that differ by more than a threshold and saves a diff
 # image (changed pixels in red). Water, fire and moving targets always differ a little.
-# Usage: godot --headless -s tests/_imgdiff.gd -- <dir a> <dir b> <out dir>
+# Usage: godot --headless --xr-mode off --path . -s tests/_imgdiff.gd -- <dir a> <dir b> <out dir>
+# (--xr-mode off on every PC run, or Windows pops up an OpenXR alert)
 
 func _initialize() -> void:
 	var a: String = OS.get_cmdline_user_args()[0]

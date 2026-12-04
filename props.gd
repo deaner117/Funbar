@@ -84,6 +84,12 @@ class Prop extends RigidBody3D:
 			var half := STICK_L / 2.0 if kind == "marsh" else half_len
 			var c := Geometry3D.get_closest_point_to_segment(p, to_global(Vector3(0, 0, -half)), to_global(Vector3(0, 0, half)))
 			return c.distance_to(p) - (0.04 if kind == "marsh" else reach)
+		if kind == "keg":
+			# Anywhere on the keg (its origin is at the bottom): the distance outside its cylinder,
+			# coupler included; a hand inside it is nearest of all.
+			var l := to_local(p)
+			var out := Vector2(maxf(Vector2(l.x, l.z).length() - 0.205, 0.0), maxf(maxf(-l.y, l.y - 0.655), 0.0))
+			return out.length() - 0.05
 		return global_position.distance_to(p) - reach
 
 	func on_grab(h: Node) -> bool:

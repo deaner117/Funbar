@@ -95,6 +95,10 @@ const STANDING_EYE := 1.65
 
 
 func _ready() -> void:
+	# Every lit material is made safe from the Quest's black squares as it enters the tree
+	# (see Kit.SAFE_LIGHT).
+	if not get_tree().node_added.is_connected(Kit.on_node_added):
+		get_tree().node_added.connect(Kit.on_node_added)
 	_parse_args()
 	if not test_mode:
 		load_settings()
@@ -922,6 +926,7 @@ func _take_shots(dir: String) -> void:
 		["fire_pit", Vector3(-3.0, 0, 13.2), PI * 0.75, -0.55],
 		["bbq", Vector3(-3.7, 0, 18.7), PI, -0.6],
 		["pool", Vector3(1.2, 0, 10.0), PI * 0.8, -0.4],
+		["pool_ladder", Vector3(1.0, 0, 11.4), -2.6, -0.45],
 		["lights", Vector3(0, 0, 9.0), PI, 0.45],
 		["fireplace", Vector3(-17.5, 0, 0.8), PI / 2 + 0.2, -0.3],
 		["woodpile", Vector3(-7.7, 0, 11.6), PI / 2, -0.6],
@@ -934,6 +939,7 @@ func _take_shots(dir: String) -> void:
 		["hot_tub", Vector3(3.6, 0, 23.6), -2.07, -0.2],
 		["hot_tub_in", Vector3(7.4, 0, 26.0), -PI / 2, -0.15],
 		["swim_bar", Vector3(8.7, 0, 26.3), -PI / 2, -0.1],
+		["swim_bar_night", Vector3(8.7, 0, 26.3), -PI / 2, -0.1],
 		["swim_bar_order", Vector3(8.65, 0, 26.75), -PI / 2 + 0.25, -0.3, 1.2],
 		["tiki_sign", Vector3(7.4, 0, 26.0), -PI / 2, 0.08],
 		["tub_bench", Vector3(7.9, 0, 27.45), 0.0, -0.25],
@@ -1052,6 +1058,8 @@ func _take_shots(dir: String) -> void:
 		camera.rotation.x = _pitch
 		if shot.begins_with("sky_") and shot.get_slice("_", 1).is_valid_int():
 			modules["sky"].set_sky(int(shot.get_slice("_", 1)), true)
+		if shot.ends_with("_night"):
+			modules["sky"].set_sky(7, true)   # Starry night
 		if shot.begins_with("skysun_"):
 			modules["sky"].set_sky(int(shot.get_slice("_", 1)), true)
 			var d: Vector3 = sun.global_basis.z
@@ -1077,7 +1085,7 @@ func _take_shots(dir: String) -> void:
 			modules["jb"].set_zone(2, 8, true)
 			menu.open_at(camera.global_transform)
 			menu.show_page("Music")
-		if shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
+		if shot in ["hot_tub_in", "swim_bar", "swim_bar_night", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.2   # sitting on a chair, inside the tub
 		if v.size() > 4:
 			camera.position.y = v[4]   # an eye height of its own (up in the air)
@@ -1105,9 +1113,9 @@ func _take_shots(dir: String) -> void:
 		var art: Vector2i = mansion.art_counts()
 		print("shot %s: %d draw calls, %d culled, %d/%d artworks live" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0, art.x, art.y])
 		menu.close()
-		if shot.begins_with("sky"):
+		if shot.begins_with("sky") or shot.ends_with("_night"):
 			modules["sky"].set_sky(0, true)
-		if v.size() > 4 or shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
+		if v.size() > 4 or shot in ["hot_tub_in", "swim_bar", "swim_bar_night", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.6
 		for hm in hand_demo:
 			hm.queue_free()

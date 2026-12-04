@@ -99,7 +99,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 115 checks across every system
+                   local relay; 118 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -187,7 +187,7 @@ Numbers at the tub vary a few fps from run to run with where the idle headset ha
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`115 passed, 0 failed`):
+`118 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -923,11 +923,78 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    - The test has 115 checks: the boxes hide the button from both players, moved aside they
      uncover it, a keg dropped into the pit lands on its floor for both, and the floor goes
      down the steps a tread at a time to the pit floor.
+22. **Black squares through walls on the Quest (2026-12-04, branch `tiki-bar-updates`)**.
+   - The owner saw black squares on the headset where a light was hidden behind something:
+     the sun behind the facade, the fires behind a wall or railing, the middle of the pool and
+     the hot tub (their underwater lights). Desktop screenshots never showed them.
+   - The cause is in Godot's mobile light code (`scene_forward_lights_inc.glsl`, 4.7.2): the
+     default specular (Schlick-GGX) takes `H = normalize(V + L)` in half precision (`hvec3`,
+     16-bit on the Quest's Adreno) for every light in range, even one behind the surface. Where
+     the light is straight behind what you look at, V + L is nearly zero, its squared length
+     underflows, the normalize gives NaN and NaN x 0 light is still NaN: a black patch on the
+     surface in front of the light. Square because each component underflows on its own.
+     There's no project setting for the precision.
+   - Fix: `Kit.on_node_added` (connected first thing in `main._ready`) runs
+     `Kit.safe_lighting` on every visual as it enters the tree, models and later spawns too.
+     Built-in lit materials that only use plain features (colour or texture, plain or
+     triplanar UVs, vertex colours, alpha, emission: nearly all of ours) have their renderer
+     material pointed at `Kit._std_shader`, a copy of Godot's own StandardMaterial3D code for
+     those features (same uniform names, so the material's properties still drive it) plus
+     `SAFE_LIGHT`, via `RenderingServer.material_set_shader` after `get_rid()` (which brings
+     Godot's shader up to date, so it isn't put back unless a feature changes later). The rest
+     (the GLB models' parts with normal maps and such) get `specular_mode = SPECULAR_DISABLED`
+     (mobile already forces Lambert diffuse, so no half-vector is left). Run with
+     `SAFELIT_DEBUG=1` to see which materials use `_std_shader` (magenta). Our own lit shaders get `Kit.SAFE_LIGHT`
+     appended: a `light()` with the same Lambert + GGX, which Godot runs in 32-bit, with the
+     normalize guarded (the pool water keeps its glints, skin its sheen). Shaders using rim,
+     backlight, clearcoat, anisotropy or SSS get `specular_disabled` instead; the hot tub
+     water asks for it itself (its glints came out too bright through `light()`).
+   - A first version turned specular off on every built-in material; the owner missed the
+     metals' gleam, so `_std_shader` brought it back. Desktop shots now match the original
+     look to within a few percent (on the desktop Godot used Burley diffuse; ours is Lambert,
+     as Godot already used on the Quest).
+   - Toggling a feature on a material after startup (emission, transparency, a texture) makes
+     Godot put its own shader back. The avatar's talking glow used to toggle emission; it now
+     keeps emission on and fades `emission_energy_multiplier` instead.
+   - The test has 116 checks: none of Alice's ~1400 materials is left on the default specular.
+23. **Hot tub water and kegs (2026-12-04, branch `tiki-bar-updates`)**.
+   - The refracting water now comes on when your head is over the tub's deck
+     (`head_on_deck`: `DECK` grown by 10 cm, the stairwell and the bar's pit included), not
+     only over the water, so the switch happens as you step up rather than as you get in. That
+     costs the refraction's frame time (see Performance) whenever you're on the deck.
+   - The see-through water (off the deck) is retuned to look like the refracting kind: 40%
+     of a dark teal over what's under it, instead of half of a bright cyan that turned dark
+     things underneath milky. Compare with the `hot_tub_in`/`tub_stairs` views.
+   - Kegs are grabbed anywhere on them: their `grab_distance` is the distance outside the
+     keg's cylinder (their origin is at the bottom, so the old distance-from-origin test meant
+     reaching for the base).
+   - Godot runs on the PC need `--xr-mode off` (scratch `-s` scripts and
+     `tests/_imgdiff.gd` too), or Windows shows an "OpenXR was requested but failed to start"
+     alert. It was popping up during this work.
+   - The test has 117 checks: a keg is grabbed at its rim and side but not from 30 cm away, and
+     the water changes at the deck's edge.
+   - The refraction's offset is halved (0.03 of the wave normal, was 0.06): things under the
+     water were too wobbly.
+   - The swim-up bartender has a soft warm fill light (energy 0.5) under the counter's lip on
+     her side, so her face isn't lit only from above (and teal from the tub) at night. Lights cast no shadows,
+     so it would shine through the counter onto the tub: it lights only a visual layer of its
+     own, `Kit.VIS_BAR_FILL` (4), which only she is on (`bar_config`'s layers). New view
+     `swim_bar_night` (any view ending in `_night` is shot under Starry night). The test has
+     118 checks: the fill lights her and nothing else of the tub's.
+   - The pool ladder's two rails were polylines (`Kit.tube_mesh`), which showed seams at every
+     bend. Each is now one `Kit.smooth_tube_mesh` (12 sides, corners rounded at 0.19 m) going up
+     from a flange on the coping, over in an arch and down into the water, like the hot tub's
+     handrails. New view `pool_ladder`.
 
 ---
 
 ## 7. Gotchas
 
+- **Black squares on the Quest where a light is behind a surface**: Godot's default specular
+  normalizes view + light in 16-bit and gets NaN when they cancel (history item 22). Every lit
+  material is made safe as it enters the tree (`Kit.safe_lighting`); a new custom shader
+  needs nothing, but don't turn `specular_mode` back on in code, and don't give a shader its
+  own `light()` without guarding the normalize.
 - **One-shot GPU particles**: `fire.gd`'s `_emitter` sets `preprocess` to the lifetime, which a
   one-shot must not have (the whole burst plays out before it's drawn): set it back to 0. And
   GPU particles out of view aren't simulated, so a screenshot view must start a burst after
@@ -957,7 +1024,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     window you can see through, or a room that doesn't open onto the hall breaks its
     assumptions: update the doorway list in `setup()`.
   - **Screen-reading shaders** (`hint_screen_texture`) are very costly on the Quest with MSAA
-    (about 20 fps). The hot tub water only uses one while your head is in the tub.
+    (about 20 fps). The hot tub water only uses one while your head is over its deck.
 - **Two worlds in one tree in tests**: `tests/_multi.gd` runs two Mains with `own_world_3d`, so
   `get_tree().get_nodes_in_group(...)` returns nodes from both players. Filter with
   `main.is_ancestor_of(node)` or compare `get_world_3d()`.
