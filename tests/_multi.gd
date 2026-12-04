@@ -629,6 +629,16 @@ func _run() -> void:
 	await _wait(0.3)
 	var gym := _drawn(a.modules["gy"])
 	check(gym.x > 0 and gym.y == 0 and a.room_cull.hidden_count > 100, "room culling: from the lawn the gym isn't drawn (%d hidden)" % a.room_cull.hidden_count)
+	# On the hot tub deck facing the house: nothing that reaches outdoors is hidden (a lawn strip
+	# running under the house used to be, sorted into the games room by its centre).
+	a.place_at(Vector3(5.6, 0, 24.7), -0.35)
+	await _wait(0.3)
+	var outdoor_hidden := 0
+	for v in a.mansion.find_children("*", "GeometryInstance3D", true, false):
+		var og := v as GeometryInstance3D
+		if og.layers == 0 and og.visible and (og.global_transform * og.get_aabb()).end.z > 7.5:
+			outdoor_hidden += 1
+	check(outdoor_hidden == 0 and a.room_cull.hidden_count > 100, "room culling: from the tub deck nothing outdoors is hidden (%d hidden indoors)" % a.room_cull.hidden_count)
 	a.place_at(Vector3(14.0, 0, 0.5), PI / 2)
 	await _wait(0.3)
 	gym = _drawn(a.modules["gy"])
