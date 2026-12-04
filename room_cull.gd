@@ -24,6 +24,11 @@ const MARGIN := 0.25
 const MOVE := 0.08
 ## How far a unit's footprint is grown, for things that move a little (a puck, a ball in a machine).
 const GROW := 0.4
+## A visual belongs to a room only if it lies within the room's floor grown by this much (walls
+## and trim stick out a little). One that reaches further, like a lawn strip running from the
+## yard under the house, or a mesh spanning several rooms, is never hidden: sorting it by its
+## centre once hid the lawn north of the hot tub deck whenever the games room was out of view.
+const SPILL := 0.5
 const FULL := Vector2(-PI, PI)
 
 var main: Node
@@ -87,6 +92,8 @@ func _collect(root: Node, per_node: bool, grow: float) -> void:
 		if ri < 0:
 			continue
 		var foot := Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
+		if not (_rooms[ri][1] as Rect2).grow(SPILL).encloses(foot):
+			continue
 		if per_node:
 			_add_unit(ri, [vi], foot.grow(grow))
 		elif groups.has(ri):

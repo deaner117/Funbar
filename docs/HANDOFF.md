@@ -174,7 +174,7 @@ Numbers at the tub vary a few fps from run to run with where the idle headset ha
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`85 passed, 0 failed`):
+`86 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -708,6 +708,23 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      thumb lifts out from under them instead of tucking in.
    - The test has 85 checks: the guests are away at the start, come out for both players when
      Alice presses GUESTS, and Travel > Hot Tub puts her by the steps.
+17. **A culling fix for the lawn by the hot tub (2026-12-04, branch `fix/lawn-culling`)**.
+   - From the hot tub deck facing north-north-east (a camera at x 5.6, z 24.7, yaw -0.35), the
+     lawn north of the deck went dark with room culling on (it was hidden; the dark was what's
+     under it). The cause: one lawn strip (x 2 to 11.35), left by cutting the grass round the
+     pool and the deck, runs from the yard at z 23.5 under the whole house to z -50. Culling
+     sorted each visual into the room under the centre of its bounding box, and this strip's
+     centre (z -13) is in the games room. So it was hidden whenever the games room was out of
+     view.
+   - `room_cull.gd` now only sorts a visual into a room if its footprint lies within the room's
+     floor grown by `SPILL` (0.5 m). Anything reaching further is never hidden. Only two of the
+     811 visuals do: that strip, and one merged hall mesh 43 m wide that also spans the lounge
+     and gym. Desktop draw calls are unchanged at the lawn, patio, lounge and wide yard views,
+     and up 2 at the tub deck (the lawn, now drawn). Not yet measured on the headset.
+   - Every `--shots` view was rendered with and without `--nocull` and diffed. Only animation
+     differs now (water, the tub's steam, fire, guests, speech text).
+   - The test has 86 checks: from the tub deck, nothing that reaches outdoors is hidden. It
+     fails on the old culling (737 hidden) and passes now.
 
 ---
 
@@ -731,7 +748,9 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     hides).
   - **Room culling** (`room_cull.gd`, history item 7) sorts visuals into rooms once, at startup,
     by where they are then. A visual that later moves to another room must be a grabbable or be
-    created after startup, or it may be hidden while in view. A new doorway between rooms, a
+    created after startup, or it may be hidden while in view. A visual that doesn't fit inside
+    one room (within `SPILL`, 0.5 m) is never hidden (history item 17), so big meshes that
+    span rooms or reach outdoors stay drawn. A new doorway between rooms, a
     window you can see through, or a room that doesn't open onto the hall breaks its
     assumptions: update the doorway list in `setup()`.
   - **Screen-reading shaders** (`hint_screen_texture`) are very costly on the Quest with MSAA
