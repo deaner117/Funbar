@@ -10,11 +10,12 @@ extends Node3D
 ##  - Look: one shader paints skin, swimsuit, face (eyes, lashes, brows, lips, blush) and hair
 ##    from each vertex's rest-pose position, which rides along in UV/UV2. The hair is a shell
 ##    copied from the scalp and pushed out along the normals, plus a bun.
-##  - Pose: seated on a bench at HotTub.seat_transform(), leaning back with her elbows on the
-##    lip; she breathes and turns her head toward whoever is nearest.
+##  - Pose: seated on a bench at HotTub.seat_transform(), leaning back with her hands on her
+##    thighs; she breathes and looks around casually (gaze.gd).
 ## Purely local: nothing is networked. Set the colours before setup().
 
 const Kit := preload("res://kit.gd")
+const Gaze := preload("res://gaze.gd")
 const MESH := "res://models/hottub2/person_2500_BaseMesh.glb"
 
 const HIPS := 0
@@ -23,9 +24,10 @@ const CHEST := 2
 const NECK := 3
 const HEAD := 4
 const UPPER_ARM := 5   # then forearm, hand, thigh, shin, foot; the left side (+x) first, the right +6
-const LOOK_RANGE := 4.5
 
 var main: Node
+## Other characters in the tub worth a glance (they have head_position()).
+var buddies: Array = []
 var skin := Color(0.93, 0.74, 0.62)
 var suit := Color(0.9, 0.3, 0.38)
 var trim := Color(0.98, 0.95, 0.9)
@@ -39,6 +41,7 @@ var _rest_dir: Array[Vector3] = []
 var _t := 0.0
 var _yaw := 0.0                  # head turn, smoothed
 var _pitch := 0.0
+var _gaze := Gaze.new()
 
 
 func _init() -> void:
@@ -200,7 +203,10 @@ func _build_mesh(src: ArrayMesh) -> ArrayMesh:
 	for i in sv.size():
 		var bw := _skin_weights(sv[i])
 		bw_of.append(bw)
-		add.call(sv[i], sn[i], sv[i], 0.0, bw)
+		# Region 2 marks the arms, so the swimsuit never paints onto them.
+		var arm: int = bw[0][0]
+		var on_arm := (arm >= UPPER_ARM and arm < UPPER_ARM + 3) or (arm >= UPPER_ARM + 6 and arm < UPPER_ARM + 9)
+		add.call(sv[i], sn[i], sv[i], 2.0 if on_arm else 0.0, bw)
 	idx.append_array(si)
 	# The hair shell: the scalp's triangles again, pushed out along the normals, thin at the
 	# hairline and fuller on top.
@@ -263,10 +269,12 @@ uniform vec3 bust;   // the left breast's front-most point (rest pose)
 
 varying vec3 rp;      // rest-pose position: every pattern is drawn in it
 varying float shell;  // 1 on the hair shell and bun
+varying float arms;   // 1 on the arms
 
 void vertex() {
 	rp = vec3(UV, UV2.x);
-	shell = UV2.y;
+	shell = step(0.5, UV2.y) * step(UV2.y, 1.5);
+	arms = step(1.5, UV2.y);
 }
 
 // 1 where v < e, with a soft edge f wide.
@@ -303,7 +311,8 @@ void fragment() {
 	float waist = mix(0.972, 0.985, zf);
 	float bottoms = lt(ax, 0.185, f) * gt(p.y, leg, f) * lt(p.y, waist, f);
 	float trims = band * lt(p.y, 1.197, f) + bottoms * gt(p.y, waist - 0.007, f);
-	float worn = max(max(band, cup), max(strap, bottoms));
+	float worn = max(max(band, cup), max(strap, bottoms)) * (1.0 - arms);
+	trims *= 1.0 - arms;
 	col = mix(col, suit, worn);
 	col = mix(col, trim, min(trims, 1.0));
 	rough = mix(rough, 0.6, worn);
@@ -396,15 +405,12 @@ func _pose(delta: float) -> void:
 	g[HIPS] = Basis(Vector3.RIGHT, -0.12)
 	g[SPINE] = Basis(Vector3.RIGHT, -0.09)
 	g[CHEST] = Basis(Vector3.RIGHT, -0.05 - breathe)
-	# Head: toward whoever is nearest, else idly around the tub.
-	var want := Vector2(0.35 * sin(_t * 0.23) + 0.15 * sin(_t * 0.61), -0.05)
-	var target := _look_target()
-	if target != Vector3.INF:
-		var d := _sk.global_transform.affine_inverse() * target - (_bones[HEAD][2] as Vector3)
-		want = Vector2(atan2(d.x, d.z), -atan2(d.y, Vector2(d.x, d.z).length()))
+	# Head: looking around casually (gaze.gd).
+	var d := _sk.global_transform.affine_inverse() * _gaze_target(delta) - (_bones[HEAD][2] as Vector3)
+	var want := Vector2(atan2(d.x, d.z), -atan2(d.y, Vector2(d.x, d.z).length()))
 	want.x = clampf(want.x, -1.1, 1.1)
 	want.y = clampf(want.y, -0.5, 0.35)
-	var k := 1.0 - exp(-3.0 * delta) if delta > 0.0 else 1.0
+	var k := 1.0 - exp(-2.5 * delta) if delta > 0.0 else 1.0
 	_yaw = lerpf(_yaw, want.x, k)
 	_pitch = lerpf(_pitch, want.y, k)
 	g[HEAD] = Basis(Vector3.UP, _yaw) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.FORWARD, 0.05 * sin(_t * 0.37))
@@ -426,24 +432,27 @@ func _pose(delta: float) -> void:
 		_sk.set_bone_pose_rotation(i, local.get_rotation_quaternion())
 
 
-## The nearest person's head within LOOK_RANGE, or Vector3.INF.
-func _look_target() -> Vector3:
-	if main == null:
-		return Vector3.INF
-	var me := global_position + Vector3(0, 0.6, 0)
-	var best := Vector3.INF
-	var bd := LOOK_RANGE
-	var heads: Array[Vector3] = []
-	if main.camera:
-		heads.append(main.camera.global_position)
-	for s: int in main.avatars:
-		heads.append(main.avatars[s].head_position())
-	for h in heads:
-		var d := h.distance_to(me)
-		if d < bd:
-			bd = d
-			best = h
-	return best
+## Her head (world), for other characters to glance at.
+func head_position() -> Vector3:
+	if _sk == null:
+		return global_position + Vector3(0, 0.7, 0)
+	return _sk.global_transform * _sk.get_bone_global_pose(HEAD).origin + global_basis.y * 0.08
+
+
+## What she's looking at (world): whoever comes near first, then wherever her eyes wander.
+func _gaze_target(delta: float) -> Vector3:
+	var people := []
+	var spots := []
+	if main:
+		if main.camera:
+			people.append(["me", main.camera.global_position])
+		for s: int in main.avatars:
+			people.append([s, main.avatars[s].head_position()])
+		if main.modules.has("bt2"):
+			spots.append((main.modules["bt2"] as Node3D).global_position + Vector3(0, 1.55, 0))
+	for b: Node3D in buddies:
+		spots.append(b.head_position())
+	return _gaze.update(delta, head_position(), -global_basis.z, people, spots)
 
 
 func _process(delta: float) -> void:

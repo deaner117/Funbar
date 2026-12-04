@@ -899,6 +899,7 @@ func _take_shots(dir: String) -> void:
 		["air_hockey", Vector3(-2.6, 0, -15.2), PI, -0.45],
 		["connect_four", Vector3(3.3, 0, -13.0), -PI / 2, -0.1],
 		["gym", Vector3(12.0, 0, 2.5), -PI / 2 - 0.2, 0.1],
+		["gym_court", Vector3(14.6, 0, 0), -PI / 2, -1.2, 6.6],
 		["lounge", Vector3(-12.0, 0, 3.0), PI / 2 - 0.3, -0.1],
 		["patio", Vector3(-2.0, 0, 8.8), PI - 0.2, -0.05],
 		["patio_back", Vector3(-1.0, 0, 18.0), 0.2, 0.05],
@@ -911,13 +912,28 @@ func _take_shots(dir: String) -> void:
 		["hot_tub", Vector3(3.6, 0, 23.6), -2.07, -0.2],
 		["hot_tub_in", Vector3(7.4, 0, 26.0), -PI / 2, -0.15],
 		["swim_bar", Vector3(8.3, 0, 26.3), -PI / 2, -0.1],
+		["tiki_sign", Vector3(7.4, 0, 26.0), -PI / 2, 0.08],
 		["tub_bench", Vector3(7.9, 0, 27.05), 0.0, -0.25],
 		["tub_stairs", Vector3(4.4, 0, 26.0), -PI / 2, -0.45],
 		["tub_guest", Vector3(7.85, 0, 25.9), 0.0, -0.05],
 		["tub_guest_face", Vector3(7.85, 0, 25.4), 0.0, 0.0],
 		["tub_guest_wide", Vector3(5.4, 0, 27.0), -0.87, -0.35],
+		["tub_guest2", Vector3(7.93, 0, 26.06), -2.738, -0.1],
+		["tub_guest2_face", Vector3(8.10, 0, 26.47), -2.738, 0.0],
+		["tub_guest2_wide", Vector3(4.6, 0, 28.3), -1.23, -0.3],
+		["tub_guest2_side", Vector3(6.93, 0, 27.03), -PI / 2, -0.15],
+		["tub_sitter", Vector3(7.89, 0, 26.01), 2.42, -0.35],
+		["tub_sitter_face", Vector3(7.63, 0, 26.31), 2.42, -0.1],
+		["tub_sitter_wide", Vector3(4.9, 0, 26.3), -1.92, -0.3],
+		["tub_sitter_back", Vector3(5.91, 0, 28.26), -0.724, -0.35],
+		["tub_sitter_side", Vector3(5.75, 0, 27.12), -1.52, -0.65],
 		["lawn_house", Vector3(3.6, 0, 27.0), 0.0, 0.0],
 		["patio_door", Vector3(0.3, 0, 12.0), 0.0, 0.0],
+		["facade", Vector3(0, 0, 36.0), 0.0, 0.2],
+		["facade_corner", Vector3(-11.5, 0, 22.5), 0.35, 0.3],
+		["facade_door", Vector3(0, 0, 10.5), 0.0, 0.4],
+		["facade_column", Vector3(-4.6, 0, 9.6), -0.5, 0.75],
+		["facade_roof", Vector3(-13.0, 0, 17.0), 0.25, -0.3, 13.5],
 		["cake", Vector3(0, 0, 0.6), 0.0, -0.75],
 		["scoreboard", Vector3(13.0, 0, -1.2), 0.15, 0.2],
 		["gravity", Vector3(12.0, 0, 4.9), PI, -0.15],
@@ -968,8 +984,10 @@ func _take_shots(dir: String) -> void:
 		camera.rotation.x = _pitch
 		if shot == "menu":
 			menu.open_at(camera.global_transform)
-		if shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face"]:
+		if shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.2   # sitting on a chair, inside the tub
+		if v.size() > 4:
+			camera.position.y = v[4]   # an eye height of its own (up in the air)
 		if shot == "hands":
 			# Both hand models in front of the camera, palms toward each other as if holding
 			# controllers: left one open, right one making a fist.
@@ -985,7 +1003,7 @@ func _take_shots(dir: String) -> void:
 		img.save_png("%s/%s.png" % [dir, shot])
 		print("shot %s: %d draw calls, %d culled" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0])
 		menu.close()
-		if shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face"]:
+		if v.size() > 4 or shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.6
 		for hm in hand_demo:
 			hm.queue_free()

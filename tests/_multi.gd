@@ -366,13 +366,90 @@ func _run() -> void:
 		if d.visible and d.global_position.distance_to(bar_spot) < 0.35:
 			swim_served = true
 	check(swim_served, "swim-up bar: Alice got a drink at the tub's counter, and Bob sees it")
-	# The guest on the bench (local, not networked) is rigged and looks at the nearest person.
-	var npc: Node3D = aht.guest
-	var look: Vector3 = npc._look_target()
-	var head: Transform3D = npc._sk.global_transform * npc._sk.get_bone_global_pose(npc.HEAD)
-	var facing := head.basis.z.normalized().dot((look - head.origin).normalized()) if look != Vector3.INF else -1.0
-	check(npc._sk.get_bone_count() == 17 and facing > 0.9,
-		"hot tub guest: rigged, and turns her head to the nearest person (cos %.2f)" % facing)
+	# The guests on the benches (local, not networked) look around casually, but someone who
+	# has just come near gets a look first: forget who they've seen and they look again.
+	var g1: Node3D = aht.guest
+	var g2: Node3D = aht.guest2
+	g1._gaze._seen.clear()
+	g2._gaze._seen.clear()
+	aht.guest3._gaze._seen.clear()
+	await _wait(1.5)
+	# The bather (hot_tub_bather.gd): one of the model's 15 copies kept, the bikini painted on,
+	# and she looks at someone who comes near.
+	var hb1: int = g1._b["Head"]
+	var hp1: Transform3D = g1._sk.get_bone_global_pose(hb1)
+	var fwd1: Vector3 = g1._sk.global_basis * ((hp1.basis * g1._sk.get_bone_global_rest(hb1).basis.inverse()) * (g1._to_sk * Vector3.FORWARD))
+	var who1: Variant = g1._gaze._person
+	var look1: Vector3 = g1._gaze.near.get(who1, Vector3.INF) if who1 != null else Vector3.INF
+	var facing1 := fwd1.normalized().dot((look1 - g1._sk.global_transform * hp1.origin).normalized()) if look1 != Vector3.INF else -1.0
+	var suits := 0
+	for part: MeshInstance3D in g1.find_children("*", "MeshInstance3D", true, false):
+		if part.get_active_material(0) is ShaderMaterial:
+			suits += 1
+	var copies := g1.find_children("*", "Skeleton3D", true, false).size()
+	check(copies == 1 and suits == 1 and facing1 > 0.95,
+		"hot tub bather: one copy, bikini on, and looks at someone who comes near (%d copies, cos %.2f)" % [copies, facing1])
+	# The realistic guest (hot_tub_guest.gd) too; she's in swimwear (no shirt or shorts), her
+	# elbows rest on the lip (not in it) and her toes are clear of the tub floor.
+	var hb: int = g2._b["Head"]
+	var hp: Transform3D = g2._sk.get_bone_global_pose(hb)
+	var fwd: Vector3 = g2._sk.global_basis * ((hp.basis * g2._sk.get_bone_global_rest(hb).basis.inverse()) * (g2._to_sk * Vector3.FORWARD))
+	var who2: Variant = g2._gaze._person
+	var look2: Vector3 = g2._gaze.near.get(who2, Vector3.INF) if who2 != null else Vector3.INF
+	var facing2 := fwd.normalized().dot((look2 - g2._sk.global_transform * hp.origin).normalized()) if look2 != Vector3.INF else -1.0
+	var clothes := false
+	for part: MeshInstance3D in g2.find_children("*", "MeshInstance3D", true, false):
+		var pm := part.get_active_material(0)
+		clothes = clothes or (pm != null and pm.resource_name in ["Denim_shorts", "Female_T_Shirt"])
+	check(facing2 > 0.95 and not clothes,
+		"hot tub realistic guest: in swimwear, and looks at someone who comes near (cos %.2f)" % facing2)
+	var lip_y: float = (aht.global_transform * Vector3(0, aht.LIP_TOP, 0)).y
+	var floor_y: float = aht.floor_height()
+	var ok := true
+	for side: String in ["L_", "R_"]:
+		var elbow: Vector3 = g2._wpos(side + "Forearm")
+		ok = ok and elbow.y > lip_y + 0.02 and elbow.y < lip_y + 0.06
+		for toe: String in ["BigToe1", "ToeBase", "Foot"]:
+			ok = ok and g2._wpos(side + toe).y > floor_y + 0.02
+	check(ok, "hot tub realistic guest: elbows resting on the lip, toes clear of the floor")
+	var el1: Vector3 = g1._wpos("L_Forearm")
+	var hand_gap: float = g1._wpos("R_Hand").distance_to(g1._thigh_spot(1.0))
+	var ok1 := el1.y > lip_y + 0.02 and el1.y < lip_y + 0.06 and hand_gap < 0.01
+	for side: String in ["L_", "R_"]:
+		for toe: String in ["BigToe1", "ToeBase", "Foot"]:
+			ok1 = ok1 and g1._wpos(side + toe).y > floor_y + 0.02
+	check(ok1, "hot tub bather: left elbow on the lip (%.3f), right hand on her thigh (%.3f off), toes clear of the floor" % [el1.y - lip_y, hand_gap])
+	# The guest on the lip (hot_tub_sitter.gd): no wrap skirt or sandals, sitting on the lip with
+	# her hands on her thighs, feet in the water and clear of the bench and floor; and she looks at
+	# someone who comes near.
+	var g3: Node3D = aht.guest3
+	var hb3: int = g3._b["Head"]
+	var hp3: Transform3D = g3._sk.get_bone_global_pose(hb3)
+	var fwd3: Vector3 = g3._sk.global_basis * ((hp3.basis * g3._sk.get_bone_global_rest(hb3).basis.inverse()) * (g3._to_sk * Vector3.FORWARD))
+	var who3: Variant = g3._gaze._person
+	var look3: Vector3 = g3._gaze.near.get(who3, Vector3.INF) if who3 != null else Vector3.INF
+	var facing3 := fwd3.normalized().dot((look3 - g3._sk.global_transform * hp3.origin).normalized()) if look3 != Vector3.INF else -1.0
+	var wrap := false
+	for part: MeshInstance3D in g3.find_children("*", "MeshInstance3D", true, false):
+		var pm := part.get_active_material(0)
+		wrap = wrap or (pm != null and pm.resource_name in ["Cloth", "Lace", "Sandals"])
+	check(facing3 > 0.95 and not wrap,
+		"hot tub lip guest: in her bikini, and looks at someone who comes near (cos %.2f)" % facing3)
+	var bench_y: float = (aht.global_transform * Vector3(0, aht.BENCH_Y, 0)).y
+	var seat := ""
+	for side: String in ["L_", "R_"]:
+		var hip3: Vector3 = g3._wpos(side + "Thigh")
+		if hip3.y < lip_y + 0.04 or hip3.y > lip_y + 0.13:
+			seat += " %ship %.3f" % [side, hip3.y - lip_y]
+		var hand_off: float = g3._wpos(side + "Hand").distance_to(g3._thigh_spot(-1.0 if side == "L_" else 1.0))
+		if hand_off > 0.01:
+			seat += " %shand off her thigh by %.3f" % [side, hand_off]
+		if g3._wpos(side + "Foot").y > water_y - 0.05:
+			seat += " %sfoot out of the water" % side
+		for toe: String in ["BigToe1", "ToeBase", "Foot"]:
+			if g3._wpos(side + toe).y < bench_y + 0.02:
+				seat += " %s%s %.3f" % [side, toe, g3._wpos(side + toe).y - bench_y]
+	check(seat == "", "hot tub lip guest: sitting on the lip, hands on her thighs, feet in the water%s" % seat)
 	var step: Vector3 = aht.global_transform * Vector3(0, 0, (aht.Z_FRONT + aht.WALL + aht.STEP_Z) / 2.0 + 0.05)
 	a.place_at(Vector3(step.x, 0, step.z), 0.0)
 	await _wait(0.3)

@@ -22,7 +22,7 @@ history, the gotchas and what's next. This file is the short version.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `69 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `75 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.

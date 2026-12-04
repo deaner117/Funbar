@@ -17,7 +17,9 @@ extends Node3D
 
 const Kit := preload("res://kit.gd")
 const Button3D := preload("res://button3d.gd")
-const HotTubNPC := preload("res://hot_tub_npc.gd")
+const HotTubBather := preload("res://hot_tub_bather.gd")
+const HotTubGuest := preload("res://hot_tub_guest.gd")
+const HotTubSitter := preload("res://hot_tub_sitter.gd")
 
 const GROUND := 0.05      # the player's floor (world y 0) in local coordinates
 const DECK_Y := 0.12      # top of the deck
@@ -35,7 +37,7 @@ const LIP_TOP := RIM_Y + 0.06
 const WATER_Y := 0.35
 const DEPTH := 0.92       # chest-high sitting on a chair, waist-high standing
 const FLOOR_Y := WATER_Y - DEPTH
-const BENCH_Y := FLOOR_Y + 0.45   # seat height
+const BENCH_Y := FLOOR_Y + 0.57   # seat height: high enough that a guest's elbows reach the lip
 const BENCH_R := 0.95     # the benches curve along the sides, from BENCH_R out to the wall,
 const BENCH_A := Vector2(0.85, 2.2)   # between these angles on each side
 const STAIR_HALF := 0.6   # stairs: |x| < STAIR_HALF, in an alcove at the front
@@ -49,7 +51,10 @@ const COUNTER_Z := Vector2(Z_BACK - 0.25, Z_BACK + 0.18)
 const PIT := Rect2(-1.0, Z_BACK - 1.15, 2.0, 0.9)   # the service pit's floor (x, z), at FLOOR_Y
 const BAR_HOME := Vector3(0, FLOOR_Y, Z_BACK - 0.65)
 const SEATS := 6
-const GUEST_SEAT := 2   # where the guest (hot_tub_npc.gd) sits
+const GUEST_SEAT := 2   # where the guest hot_tub_bather.gd sits: left side, middle
+const GUEST2_SEAT := 1  # where the realistic guest (hot_tub_guest.gd) sits: back right, by the bar
+const SITTER_A := 0.85  # where the guest on the lip (hot_tub_sitter.gd) sits: front right, clear
+const SITTER_R := 1.41  # of the stair rail (angle and radius as lip_point)
 const LIGHTS := [
 	["OFF", Color(0, 0, 0)],
 	["AQUA", Color(0.2, 0.85, 1.0)],
@@ -142,7 +147,9 @@ void fragment() {
 """
 
 var main: Node
-var guest: Node3D   # hot_tub_npc.gd
+var guest: Node3D   # hot_tub_bather.gd
+var guest2: Node3D  # hot_tub_guest.gd
+var guest3: Node3D  # hot_tub_sitter.gd
 var jets := true
 var light_mode := 1
 
@@ -162,14 +169,53 @@ func setup(anchor: Array) -> void:
 	rotation.y = anchor[1]
 	_build()
 	_apply()
-	# A guest relaxing on the middle of the left bench (proof of concept: one for now). A
-	# "noguest" file in user:// leaves her out, to measure what she costs (docs/HANDOFF.md).
+	# Two guests relaxing on the benches (hot_tub_bather.gd, hot_tub_guest.gd) and one sitting on
+	# the lip with her feet in (hot_tub_sitter.gd). A "noguest" file in user:// leaves them all
+	# out, and "noguest1" to "noguest3" one each, to measure what they cost (docs/HANDOFF.md).
 	if FileAccess.file_exists("user://noguest"):
 		return
-	guest = HotTubNPC.new()
-	guest.main = main
-	add_child(guest)
-	guest.setup(seat_transform(GUEST_SEAT))
+	if not FileAccess.file_exists("user://noguest1"):
+		guest = HotTubBather.new()
+		guest.main = main
+		add_child(guest)
+		guest.setup(seat_transform(GUEST_SEAT), self)
+	if not FileAccess.file_exists("user://noguest2"):
+		guest2 = HotTubGuest.new()
+		guest2.main = main
+		add_child(guest2)
+		guest2.setup(seat_transform(GUEST2_SEAT), self)
+	if not FileAccess.file_exists("user://noguest3"):
+		guest3 = HotTubSitter.new()
+		guest3.main = main
+		add_child(guest3)
+		guest3.setup(edge_transform(SITTER_A, SITTER_R), self)
+	var all := [guest, guest2, guest3].filter(func(g: Node3D) -> bool: return g != null)
+	for g: Node3D in all:
+		g.buddies = all.filter(func(o: Node3D) -> bool: return o != g)
+
+
+## The lip, for a guest resting her arms on it (world): a point on a ring of radius r about the
+## middle at height y above the lip's top, at angle a (0 toward the stairs, positive toward +x).
+func lip_point(a: float, r: float, y: float) -> Vector3:
+	return global_transform * Vector3(r * sin(a), LIP_TOP + y, ZC + r * cos(a))
+
+
+## A place to sit on the lip (world): origin on its top at angle a, radius r (as lip_point), -z
+## facing the middle of the tub.
+func edge_transform(a: float, r: float) -> Transform3D:
+	var out := Vector3(sin(a), 0, cos(a))
+	return global_transform * Transform3D(Basis.looking_at(-out), Vector3(0, LIP_TOP, ZC) + out * r)
+
+
+## The angle of a world point about the middle (as lip_point uses).
+func lip_angle(p: Vector3) -> float:
+	var l := global_transform.affine_inverse() * p
+	return atan2(l.x, l.z - ZC)
+
+
+## The tub floor's height (world).
+func floor_height() -> float:
+	return (global_transform * Vector3(0, FLOOR_Y, 0)).y
 
 
 ## Where the swim-up bar's bartender stands (world), and her settings (see bartender.gd).
@@ -495,7 +541,11 @@ func _build_bar(cedar: Material, lip_m: Material, steel: Material, xbo: float, x
 	for s: float in [-1.0, 1.0]:
 		Kit.add_rbox(self, Vector3(0.08, 1.9, 0.08), Vector3(s * 1.05, DECK_Y + 0.95, shelf_z), cedar, 0.015)
 	Kit.add_rbox(self, Vector3(2.2, 0.34, 0.06), Vector3(0, DECK_Y + 1.85, shelf_z), Kit.mat(Color("5e3a22"), 0.7), 0.02)
-	Kit.add_label(self, "SWIM-UP BAR", 0.16, Vector3(0, DECK_Y + 1.85, shelf_z + 0.035), 0.0, Color(1.0, 0.85, 0.55))
+	# The sign: "Tiki Tub" in bamboo lettering (Hanalei Fill), sunny yellow with a dark edge.
+	var sign := Kit.add_label(self, "Tiki Tub", 0.26, Vector3(0, DECK_Y + 1.85, shelf_z + 0.035), 0.0, Color(1.0, 0.8, 0.3))
+	sign.font = Kit.font("HanaleiFill-Regular.ttf")
+	sign.outline_size = 10
+	sign.outline_modulate = Color(0.16, 0.08, 0.03)
 	Kit.omni(self, Vector3(0, DECK_Y + 1.6, BAR_HOME.z + 0.25), Color(1.0, 0.78, 0.5), 0.7, 3.5)
 	# Nobody walks into the pit: not across the counter from the tub, not in from the deck.
 	for b: Array in [[Vector3(-xbf, -1.0, COUNTER_Z.x), Vector3(xbf, 2.5, Z_BACK)], [Vector3(p0.x - WALL, -1.0, p0.y - WALL - 0.1), Vector3(p1.x + WALL, 2.5, p0.y)],
