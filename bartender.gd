@@ -13,8 +13,11 @@ extends Node3D
 ## There can be more than one (the arcade bar and the hot tub's swim-up bar). Each describes its
 ## bar in its own frame, the anchor: she stands at its origin facing +z (the customers) and
 ## walks along x. Pass a config to setup() to change any of the defaults below (the arcade bar).
+## With order_button set she greets people but serves only those who press the ORDER A DRINK
+## button on the counter (the hot tub bar): the press goes to the host, who queues the order.
 
 const Kit := preload("res://kit.gd")
+const Button3D := preload("res://button3d.gd")
 
 const SCENE := "res://models/bartender/Female_Party_01.fbx"
 const TEX := "res://models/bartender/"
@@ -33,6 +36,10 @@ var serve := Vector2(0.75, 1.112)
 var customers := Vector2(1.05, 2.95)
 var drink_homes: Array = []
 var layers := Kit.VIS_INDOOR
+## Serve only when asked, with a button on the counter at order_at (the anchor's frame), rather
+## than whenever someone without a drink comes up to the bar.
+var order_button := false
+var order_at := Vector3(1.0, 1.1, 0.52)
 
 var _frame := Transform3D.IDENTITY   # the anchor (bar frame) in world space
 var _home := Vector3.ZERO
@@ -62,6 +69,8 @@ var _greeted := {}            # slot -> time
 var _served := {}             # slot -> time
 var _think := 0.0
 var _wipe := 0.0
+var _order_b: Button3D
+var _orders: Array[int] = []  # (host) slots waiting for a drink they ordered
 
 
 func setup(anchor: Array, cfg := {}) -> void:
@@ -92,6 +101,47 @@ func setup(anchor: Array, cfg := {}) -> void:
 	for i in drink_homes.size():
 		var home := Transform3D(Basis.IDENTITY, _frame * (drink_homes[i] as Vector3))
 		drinks.append(pr.add_prop("cocktail", home, DRINKS[i % DRINKS.size()]))
+	if order_button:
+		_build_order_button()
+
+
+## The "ORDER A DRINK" button on a little stand on the counter (in the bar's frame at
+## order_at, tilted back to face customers), for a bar that serves only when asked.
+func _build_order_button() -> void:
+	var stand := Node3D.new()
+	stand.name = prefix + "_order"
+	get_parent().add_child(stand)
+	stand.global_transform = _frame * Transform3D(Basis.IDENTITY, order_at)
+	var wood := Kit.mat(Color(0.42, 0.25, 0.13), 0.7)
+	Kit.add_rbox(stand, Vector3(0.28, 0.05, 0.09), Vector3(0, 0.028, 0), wood, 0.01)   # 3 mm up: never flush with the counter
+	for mi: MeshInstance3D in stand.find_children("*", "MeshInstance3D", true, false):
+		mi.layers = layers
+	_order_b = Button3D.new("ORDER A DRINK", Vector2(0.25, 0.08), Color(0.7, 0.3, 0.15), _on_order)
+	_order_b.position = Vector3(0, 0.085, 0.0)
+	_order_b.rotation.x = -0.6
+	stand.add_child(_order_b)
+
+
+## Someone here pressed the order button: the host takes the order.
+func _on_order() -> void:
+	if main.is_host():
+		_order(main.me())
+	else:
+		main.send({"t": prefix + "_o", "sl": main.me()})
+
+
+## (Host) slot asked for a drink: serve them if they're at the bar, now or once she's free.
+func _order(slot: int) -> void:
+	for p: Array in _people():
+		if p[0] != slot:
+			continue
+		var l := _frame.affine_inverse() * (p[2] as Vector3)
+		var at_bar: bool = l.z > customers.x and l.z < customers.y and l.x > walk.x - 0.5 and l.x < walk.y + 0.5
+		if not at_bar:
+			_say_all("Come on up to the bar, %s!" % p[1])
+		elif not _orders.has(slot):
+			_orders.append(slot)
+		return
 
 
 func _build_model() -> void:
@@ -191,15 +241,38 @@ func _people() -> Array:
 func _decide() -> void:
 	if _state != "idle":
 		return
+	if order_button and not _orders.is_empty():
+		var here := _people().map(func(p: Array) -> int: return p[0])
+		if not here.has(_orders[0]):
+			_orders.pop_front()   # gone before she got to them
 	var now := _t
 	for p: Array in _people():
 		var pos: Vector3 = p[2]
 		var d := pos.distance_to(global_position + Vector3(0, 1.6, 0))
 		if d < 4.5 and now - float(_greeted.get(p[0], -999.0)) > 90.0:
 			_greeted[p[0]] = now
-			_say_all(["Hey %s! What can I get you?", "Hi %s! Thirsty?", "Welcome back, %s!"][randi() % 3] % p[1])
+			if order_button:
+				_say_all(["Hi %s! Press the button if you'd like a drink.", "Hey %s! Order whenever you're ready.", "Welcome back, %s!"][randi() % 3] % p[1])
+			else:
+				_say_all(["Hey %s! What can I get you?", "Hi %s! Thirsty?", "Welcome back, %s!"][randi() % 3] % p[1])
 			return
 		var l := _frame.affine_inverse() * pos
+		if order_button:
+			# Only those who ordered, in turn, and only while they're still at the bar.
+			if _orders.is_empty() or _orders[0] != p[0]:
+				continue
+			_orders.pop_front()
+			if not (l.z > customers.x and l.z < customers.y and l.x > walk.x - 0.5 and l.x < walk.y + 0.5):
+				continue
+			var oi := _free_drink(pos)
+			if oi < 0:
+				_say_all("Sorry %s, no clean glasses right now!" % p[1])
+				return
+			var om := {"t": prefix + "_s", "z": snappedf(clampf(l.x, walk.x, walk.y), 0.01), "sl": p[0], "nm": p[1], "d": oi}
+			main.send(om)
+			_start_serve(om)
+			(main.modules["pr"]).take_for_serving(drinks[oi])
+			return
 		var at_bar: bool = l.z > customers.x and l.z < customers.y and l.x > walk.x - 0.5 and l.x < walk.y + 0.5
 		if not at_bar or now - float(_served.get(p[0], -999.0)) < 25.0:
 			continue
@@ -413,6 +486,9 @@ func handle(msg: Dictionary, _from: int) -> void:
 			_start_serve(msg)
 		"_say":
 			_say(str(msg.get("x", "")))
+		"_o":
+			if main.is_host():
+				_order(int(msg.get("sl", -1)))
 
 
 func full_state() -> Dictionary:
@@ -426,3 +502,4 @@ func on_identity_changed(_old_id: int, _new_id: int) -> void:
 func on_peer_left(slot: int) -> void:
 	_greeted.erase(slot)
 	_served.erase(slot)
+	_orders.erase(slot)

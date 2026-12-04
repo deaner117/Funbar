@@ -163,10 +163,13 @@ func _ready() -> void:
 
 
 ## --bench: stands at a few spots in turn and logs the frame rate and draw calls at each, with
-## the room culling on and then off.
+## the room culling on and then off. The hot tub guests are brought out (the costlier case; the
+## noguest files in user:// still leave them out, see docs/HANDOFF.md).
 func _bench() -> void:
 	for i in 300:
 		await get_tree().process_frame
+	if modules.has("ht"):
+		modules["ht"].set_guests(true)
 	var spots := [["lawn by the tub steps, facing the house", Vector3(3.6, 0, 27.0), 0.0],
 		["in the tub, facing the house", Vector3(7.25, 0, 25.0), 0.0],
 		["in the tub, facing the steps and patio", Vector3(8.6, 0, 26.0), PI / 2],
@@ -422,6 +425,8 @@ func _build_games() -> void:
 	add_child(ht)
 	modules["ht"] = ht
 	ht.setup(mansion.anchors["hot_tub"])
+	for xf: Transform3D in ht.beer_homes():
+		pr.add_prop("beer", xf)   # beers on the tub's lip
 	# The swim-up bar's bartender: the same behaviour as the arcade's, in the tub's bar pit.
 	var bt2 := Bartender.new()
 	bt2.main = self
@@ -567,6 +572,8 @@ func place_at(pos: Vector3, yaw: float) -> void:
 
 func travel(room: String) -> void:
 	var sp: Array = mansion.spawns.get(room, mansion.spawns["Grand Hall"])
+	if room == "Hot Tub" and modules.has("ht"):
+		sp = modules["ht"].travel_spot()
 	place_at(sp[0], sp[1])
 	menu.close()
 
@@ -892,6 +899,7 @@ func _take_shots(dir: String) -> void:
 		await get_tree().process_frame
 	var views := [
 		["hall", Vector3(0, 0, 5.5), 0.0, -0.05],
+		["hall_from_patio", Vector3(0, 0, 7.6), 0.0, -0.05],
 		["hall_back", Vector3(0, 0, -4.5), PI, -0.05],
 		["welcome_board", Vector3(-1.4, 0, 4.0), 0.75, -0.12],
 		["doorway", Vector3(-4.6, 0, 2.2), PI / 4, 0.0],
@@ -899,6 +907,7 @@ func _take_shots(dir: String) -> void:
 		["air_hockey", Vector3(-2.6, 0, -15.2), PI, -0.45],
 		["connect_four", Vector3(3.3, 0, -13.0), -PI / 2, -0.1],
 		["gym", Vector3(12.0, 0, 2.5), -PI / 2 - 0.2, 0.1],
+		["gym_court", Vector3(14.6, 0, 0), -PI / 2, -1.2, 6.6],
 		["lounge", Vector3(-12.0, 0, 3.0), PI / 2 - 0.3, -0.1],
 		["patio", Vector3(-2.0, 0, 8.8), PI - 0.2, -0.05],
 		["patio_back", Vector3(-1.0, 0, 18.0), 0.2, 0.05],
@@ -910,11 +919,43 @@ func _take_shots(dir: String) -> void:
 		["lawn", Vector3(-1.0, 0, 22.0), PI, -0.15],
 		["hot_tub", Vector3(3.6, 0, 23.6), -2.07, -0.2],
 		["hot_tub_in", Vector3(7.4, 0, 26.0), -PI / 2, -0.15],
-		["swim_bar", Vector3(8.3, 0, 26.3), -PI / 2, -0.1],
-		["tub_bench", Vector3(7.9, 0, 27.05), 0.0, -0.25],
+		["swim_bar", Vector3(8.7, 0, 26.3), -PI / 2, -0.1],
+		["swim_bar_order", Vector3(8.65, 0, 26.75), -PI / 2 + 0.25, -0.3, 1.2],
+		["tiki_sign", Vector3(7.4, 0, 26.0), -PI / 2, 0.08],
+		["tub_bench", Vector3(7.9, 0, 27.45), 0.0, -0.25],
 		["tub_stairs", Vector3(4.4, 0, 26.0), -PI / 2, -0.45],
+		["tub_guest", Vector3(7.85, 0, 25.5), 0.0, -0.05],
+		["tub_guest_face", Vector3(7.85, 0, 25.0), 0.0, 0.0],
+		["tub_guest_wide", Vector3(5.4, 0, 27.0), -0.87, -0.35],
+		["tub_guest2", Vector3(8.09, 0, 26.43), -2.738, -0.1],
+		["tub_guest2_face", Vector3(8.26, 0, 26.84), -2.738, 0.0],
+		["tub_guest2_wide", Vector3(4.6, 0, 28.3), -1.23, -0.3],
+		["tub_guest2_side", Vector3(6.93, 0, 27.03), -PI / 2, -0.15],
+		["tub_sitter", Vector3(7.62, 0, 26.31), 2.42, -0.35],
+		["tub_sitter_face", Vector3(7.36, 0, 26.61), 2.42, -0.1],
+		["tub_sitter_wide", Vector3(4.9, 0, 26.3), -1.92, -0.3],
+		["tub_sitter_back", Vector3(5.64, 0, 28.56), -0.724, -0.35],
+		["tub_sitter_side", Vector3(5.48, 0, 27.42), -1.52, -0.65],
+		["tub_bather_arm", Vector3(8.75, 0, 24.75), 1.13, -0.2, 1.1],
+		["tub_bather_hand", Vector3(7.75, 0, 25.35), 0.0, -0.75, 1.2],
+		["tub_bather_hand_close", Vector3(7.7, 0, 25.0), 0.0, -1.0, 1.0],
+		["tub_guest2_bar", Vector3(8.25, 0, 26.75), -2.38, -0.4, 1.2],
+		["tub_beer", Vector3(6.85, 0, 23.75), PI, -0.6],
+		["tub_guest2_chest", Vector3(8.29, 0, 26.91), -2.73, -0.25, 1.05],
+		["tub_guest2_chest_side", Vector3(7.95, 0, 27.29), -1.86, -0.25, 1.05],
+		["tub_bather_chest", Vector3(7.85, 0, 24.9), 0.0, -0.25, 1.0],
+		["tub_bather_chest_side", Vector3(8.29, 0, 24.68), 0.88, -0.25, 1.0],
+		["tub_fidget_arm", Vector3(8.09, 0, 26.43), -2.738, -0.25, 1.2],
+		["tub_fidget_thigh", Vector3(7.85, 0, 25.5), 0.0, -0.35, 1.2],
+		["tub_fidget_kick", Vector3(7.85, 0, 25.5), 0.0, -0.35, 1.2],
+		["tub_fidget_kick2", Vector3(8.09, 0, 26.43), -2.738, -0.35, 1.2],
 		["lawn_house", Vector3(3.6, 0, 27.0), 0.0, 0.0],
 		["patio_door", Vector3(0.3, 0, 12.0), 0.0, 0.0],
+		["facade", Vector3(0, 0, 36.0), 0.0, 0.2],
+		["facade_corner", Vector3(-11.5, 0, 22.5), 0.35, 0.3],
+		["facade_door", Vector3(0, 0, 10.5), 0.0, 0.4],
+		["facade_column", Vector3(-4.6, 0, 9.6), -0.5, 0.75],
+		["facade_roof", Vector3(-13.0, 0, 17.0), 0.25, -0.3, 13.5],
 		["cake", Vector3(0, 0, 0.6), 0.0, -0.75],
 		["scoreboard", Vector3(13.0, 0, -1.2), 0.15, 0.2],
 		["gravity", Vector3(12.0, 0, 4.9), PI, -0.15],
@@ -942,6 +983,9 @@ func _take_shots(dir: String) -> void:
 		["bartender_serve", Vector3(-11.2, 0, -15.5), PI / 2 + 0.35, -0.2],
 		["hands", Vector3(0, 0, 4.0), 0.0, 0.0],
 		["menu", Vector3(0, 0, 4.0), 0.0, 0.0],
+		["menu_travel", Vector3(0, 0, 4.0), 0.0, -0.4],
+		["tub_guests_button", Vector3(11.75, 0, 25.6), PI / 2 - 0.3, -0.65],
+		["tub_guests_off", Vector3(3.6, 0, 23.6), -2.07, -0.2],
 	]
 	var hand_demo: Array[Node3D] = []
 	for v: Array in views:
@@ -963,10 +1007,24 @@ func _take_shots(dir: String) -> void:
 		place_at(v[1], v[2])
 		_pitch = v[3]
 		camera.rotation.x = _pitch
+		# The hot tub's guests are out for every view but the ones that show them away.
+		if modules.has("ht"):
+			modules["ht"].set_guests(not shot in ["tub_guests_off", "tub_guests_button"])
+		if shot.begins_with("tub_fidget"):
+			# Both bench guests mid-fidget (their resting pose is the other tub views).
+			var kick := shot.contains("kick")
+			modules["ht"].guest.start_fidget("kick" if kick else "thigh", 1.0)
+			modules["ht"].guest2.start_fidget("kick" if kick else "lip", -1.0)
+			await get_tree().create_timer(0.9).timeout
 		if shot == "menu":
 			menu.open_at(camera.global_transform)
-		if shot in ["hot_tub_in", "swim_bar", "tub_bench"]:
+		if shot == "menu_travel":
+			menu.open_at(camera.global_transform)
+			menu.show_page("Travel")
+		if shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.2   # sitting on a chair, inside the tub
+		if v.size() > 4:
+			camera.position.y = v[4]   # an eye height of its own (up in the air)
 		if shot == "hands":
 			# Both hand models in front of the camera, palms toward each other as if holding
 			# controllers: left one open, right one making a fist.
@@ -980,9 +1038,10 @@ func _take_shots(dir: String) -> void:
 			await get_tree().process_frame
 		var img := get_viewport().get_texture().get_image()
 		img.save_png("%s/%s.png" % [dir, shot])
-		print("shot %s: %d draw calls, %d culled" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0])
+		var art: Vector2i = mansion.art_counts()
+		print("shot %s: %d draw calls, %d culled, %d/%d artworks live" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0, art.x, art.y])
 		menu.close()
-		if shot in ["hot_tub_in", "swim_bar", "tub_bench"]:
+		if v.size() > 4 or shot in ["hot_tub_in", "swim_bar", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.6
 		for hm in hand_demo:
 			hm.queue_free()

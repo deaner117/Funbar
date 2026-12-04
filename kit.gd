@@ -16,6 +16,7 @@ const VIS_ALL := 3
 static var vis_layers := VIS_INDOOR
 static var _mats := {}
 static var _meshes := {}
+static var _fonts := {}
 
 
 static func mat(color: Color, rough := 0.85, metal := 0.0, emission := 0.0) -> StandardMaterial3D:
@@ -148,6 +149,26 @@ static func label(text: String, height: float, color := Color.WHITE, billboard :
 		l.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 		l.double_sided = true
 	return l
+
+
+## A font from res://fonts (see CREDITS.md), cached. weight: for a variable font (Cinzel), from
+## 400 to 900; spacing: extra pixels between letters (at font size 64). The fonts are imported
+## as MSDF, so they stay sharp however big a label is.
+static func font(file: String, weight := 0, spacing := 0) -> Font:
+	var key := "%s|%d|%d" % [file, weight, spacing]
+	if _fonts.has(key):
+		return _fonts[key]
+	var f: Font = load("res://fonts/" + file)
+	if weight > 0 or spacing != 0:
+		var fv := FontVariation.new()
+		fv.base_font = f
+		if weight > 0:
+			fv.variation_opentype = {TextServerManager.get_primary_interface().name_to_tag("wght"): weight}
+		fv.spacing_glyph = spacing
+		fv.spacing_space = spacing * 2
+		f = fv
+	_fonts[key] = f
+	return f
 
 
 static func add_label(parent: Node, text: String, height: float, pos: Vector3, yaw := 0.0, color := Color.WHITE) -> Label3D:
@@ -539,13 +560,13 @@ static func soft_texture() -> Texture2D:
 
 
 ## Greyscale detail textures that tint a material's colour. Kinds: planks, tiles, pavers,
-## grain, plaster, carpet, fabric, grass, bark.
+## grain, bricks, ashlar, plaster, carpet, fabric, grass, bark.
 static func tex(kind: String) -> Texture2D:
 	if _texs.has(kind):
 		return _texs[kind]
 	var t: Texture2D
 	match kind:
-		"planks", "tiles", "pavers", "grain", "bricks":
+		"planks", "tiles", "pavers", "grain", "bricks", "ashlar":
 			# Mipmaps, or the patterns shimmer and stair-step in the distance.
 			var img := _pattern(kind)
 			img.generate_mipmaps()
@@ -635,6 +656,19 @@ static func _pattern(kind: String) -> Image:
 					var v := tints[row * 5 + col] * (0.92 + 0.08 * n.get_noise_2d(x * 1.5, y * 1.5))
 					if y % 32 < 3 or (x + shift) % 64 < 3:
 						v = 0.72
+					img.set_pixel(x, y, Color(v, v, v))
+		"ashlar":   # dressed stone blocks, 2 across and 4 courses, thin joints
+			var tints := PackedFloat32Array()
+			for i in 12:
+				tints.append(rng.randf_range(0.9, 1.0))
+			for y in size:
+				var row := y / 64
+				var shift := 64 if row % 2 == 1 else 0
+				for x in size:
+					var col := ((x + shift) % size) / 128
+					var v := tints[row * 3 + col] * (0.95 + 0.05 * n.get_noise_2d(x * 1.2, y * 1.2))
+					if y % 64 < 2 or (x + shift) % 128 < 2:
+						v = 0.8
 					img.set_pixel(x, y, Color(v, v, v))
 		"pavers":   # 3 x 3 stone slabs
 			var tints := PackedFloat32Array()

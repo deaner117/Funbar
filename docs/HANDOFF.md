@@ -49,6 +49,8 @@ main.tscn          Just a Node3D with main.gd
 mansion.gd         Builds every room, the patio, pool, string lights and grounds. Exposes
                    spawns, anchors (where games/props go), rooms (for "where's my friend"),
                    structure (nodes hidden in passthrough mode)
+facade.gd          The back of the house: a Greek temple front (columns, arches, pediment)
+fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
 kit.gd             Static helpers: layers, cached materials/meshes, add_box/rbox/cylinder/
                    sphere/label/omni, rounded-box mesh, tube mesh, catenary, MultiMesh,
                    procedural textures (tex/tmat), halo glow material, transform packing
@@ -73,6 +75,14 @@ room_cull.gd       Hides what's in rooms you can't see into (only through lined-
 hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop lowers your view),
                    water (refracting only while you're in it), steam, LED strips, bubbling sound, a solid lip, a swim-up bar
                    (bar_anchor/bar_config feed a second Bartender, prefix "bt2"); "ht_" messages
+hot_tub_guest.gd   A realistic guest sitting in the hot tub (models/hottub1, a Character Creator rig): dressed
+                   for the tub and posed in code like the bartender; looks at the nearest person; local only
+hot_tub_bather.gd  A guest on a bench (models/hottub4, a Mixamo rig): bikini painted on, one arm on the lip;
+                   extends hot_tub_sitter.gd; local only. (hot_tub_npc.gd, the first, code-dressed guest
+                   from models/hottub2, is no longer used.)
+hot_tub_sitter.gd  A third guest (models/hottub3) sitting on the tub's lip with her feet in the water;
+                   extends hot_tub_guest.gd; local only
+gaze.gd            Where an NPC looks: newcomers first, then people, other guests and spots in turn
 net.gd             WebSocket client with reconnect/backoff, JSON + binary messages
 voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamGenerator on
                    each avatar's head
@@ -138,7 +148,7 @@ tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 
 **Culling check**: `--nocull` turns the room culling off. Render the shots both ways and diff
 them; only animated things (water, fire, moving targets) should show red:
 ```powershell
-tools\Godot_v4.7.2-stable_win64_console.exe --headless --path . -s tests/_imgdiff.gd -- <shots dir> <nocull shots dir> <diff dir>
+tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_imgdiff.gd -- <shots dir> <nocull shots dir> <diff dir>
 ```
 
 **Benchmark on the headset** (the headset doesn't need to be worn). `--bench` stands at fixed
@@ -155,9 +165,16 @@ adb shell am start -n com.homebrew.hangoutmansion/com.godot.game.GodotAppLaunche
 adb logcat -s godot:* | Select-String "Bench"     # about 3 minutes, ends with "Bench: done"
 adb shell am broadcast -a com.oculus.vrpowermanager.automation_disable
 ```
+Wake the headset first if it's asleep (`adb shell input keyevent KEYCODE_WAKEUP`); otherwise the
+app never renders and no "Bench:" lines come. To measure without the hot tub guest, also
+`adb shell run-as com.homebrew.hangoutmansion touch files/noguest` (remove it afterwards);
+`noguest1`, `noguest2` and `noguest3` leave out one guest each (bather, realistic guest, lip guest).
+In play the guests start away (history item 16), but the benchmark brings them out.
+Numbers at the tub vary a few fps from run to run with where the idle headset happens to
+point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`69 passed, 0 failed`):
+`85 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -392,7 +409,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      and a flat **solid cedar lip** with a furniture-layer collider, so a can put down on it
      stays. `floor_drop()` follows the steps.
    - Then, at the owner's request, it was made smaller and **rounded**: the sides are arcs of
-     radius 1.35 m about (0, `ZC`) (about 2.7 m across), with curved benches on both sides so
+     radius 1.35 m about (0, `ZC`) (about 2.7 m across; later 1.755 m, see 14), with curved benches on both sides so
      people sitting face each other (`seat_transform()` gives 6 spots); the stair alcove and
      the straight back under the bar stayed. The curved walls, benches, tile band, lip, cedar
      facing and the deck around them are `Kit.add_prism()` shapes (a polygon extruded, smooth
@@ -457,6 +474,240 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      60 → 90, in the tub facing the house 80 → 90, lawn west 86 → 90.
    - The test grew to 69 checks (culling from the lawn, in the gym and switched off; which water
      each player sees), all passing.
+8. **Hot tub guest, proof of concept (2026-12-03, branch `claude-updates-dec03-2026`)**.
+   - The owner supplied two models. `models/hottub1/realistic_female.glb` (Sketchfab
+     "Realistic Female" by Biviyt, CC-BY-SA 4.0) is 82k triangles and 97 MB with 46 textures:
+     far too heavy for the Quest. It is unused and kept out of the APK (`export_presets.cfg`
+     exclude filter). `models/hottub2/person_2500_BaseMesh.glb` is a plain 5k-triangle standing
+     base mesh with no rig, UVs or materials. It is the one in use.
+   - `hot_tub_npc.gd` makes everything else in code, as one skinned mesh and one draw call:
+     a 17-bone skeleton placed by measuring the mesh, skin weights (nearest bone by distance
+     over limb thickness, blended across joints), a hair shell copied from the scalp plus a
+     bun, and one shader that paints skin, a halter bikini, the face (eyes with iris and
+     catchlight, lashes, brows, lips, blush) and hair. It paints from each vertex's rest-pose
+     position, which is carried in UV/UV2. She sits at `HotTub.seat_transform(GUEST_SEAT)`
+     leaning back, breathes, and turns her head to the nearest person within 4.5 m. She is
+     local only, with no network messages. Arms raised onto the rim folded the shoulders badly
+     (plain linear skinning), so her arms rest on her thighs.
+   - Screenshot views `tub_guest`, `tub_guest_face`, `tub_guest_wide`. The test has 70 checks
+     (the guest is rigged and looks at the nearest person), all passing.
+   - On the Quest, back to back: with her, the tub spots ran 89.5–90 fps with culling on;
+     without her (`files/noguest`), 83–89. So she costs nothing measurable.
+9. **The realistic hot tub guest (2026-12-03, branch `hottub-realistic-guest`)**.
+   - `hot_tub_guest.gd` puts the 97 MB model (`models/hottub1`, CC-BY-SA, see CREDITS.md) on
+     the back-right seat by the bar (`HotTub.GUEST2_SEAT`). It's a Character Creator rig: 102
+     named bones (`CC_Base_L_Upperarm_053` etc., looked up without the prefix and number),
+     26 meshes, 82k triangles as shipped, all textures already 1024 px.
+   - Dressed for the tub in code. The crop tee, denim shorts, heels and tongue are freed, and
+     the underwear is recoloured teal as bikini bottoms. A matching bikini top is painted onto
+     the torso's skin (`TOP_SHADER`): the body mesh is copied with each vertex's rest position
+     in CUSTOM0 (its unused facial blend shapes are dropped), and the shader draws a band, cups,
+     a centre panel and straps from it, around the bust's front-most point found in the mesh.
+     The cups shade as smooth ellipsoids so they read as a moulded shell. The hair, scalp,
+     brows and lashes change from blended to alpha-scissor with alpha-to-coverage, and the
+     hair's converted specular-glossiness shine is turned down. What's left is about 20 meshes
+     and 58k triangles.
+   - Posed like `bartender.gd` (her one animation clip is the rest pose and is freed). Her
+     elbows are placed on the lip itself: `HotTub.lip_point()` gives points on a ring about the
+     middle, and she searches it for the spot one upper arm's length from her shoulder (elbow on
+     the lip, 1.47 m out), then one forearm's length on toward the inner edge (wrist), with the
+     hand draped over that edge. The benches were raised 12 cm (`BENCH_Y`) so her shoulders come
+     up to the lip and her upper arms clear its inner corner. Her thighs slope a little down
+     the bench, her shins reach just above the floor (or hang if they can't), and her feet turn
+     up until the toes clear it (`HotTub.floor_height()`). She sits 8 cm forward of the seat's
+     origin so her back clears the wall and the lip's overhang.
+   - Both guests look around casually (`gaze.gd`). Someone who comes near gets a look first.
+     After that, every few seconds she picks the nearest people (40%), the other guest or the
+     bartender, or a spot out in front, and holds it for 2–6 s. The realistic guest shares each
+     turn between her neck, head and eyes.
+   - On the headset the owner found she "looks good and runs well". If she ever gets heavy,
+     the hair (about 28k triangles in four layers) and teeth (about 5k) are the first things to
+     cut, then merging her meshes into fewer surfaces.
+   - Screenshot views `tub_guest2`, `tub_guest2_face`, `tub_guest2_side`, `tub_guest2_wide`.
+     The test checks that each guest looks at someone who comes near, that the realistic one
+     wears no shirt or shorts, and that her elbows rest on the lip and her toes clear the floor.
+10. **A guest on the lip, feet in the water (2026-12-03, branch `hottub-realistic-guest`)**.
+   - `models/hottub3/sayuri_dans_2k.glb` is "Sayuri Dans" by Vasian-Digital3D (Sketchfab,
+     CC-BY 4.0, see CREDITS.md): a Character Creator rig like hottub1's, but authored at 2.9
+     units tall, facing +z, with `_scaleCompensation` bones between every bone and its parent
+     (skipped when the bones are looked up). 13 meshes, 92k triangles, 2k textures; one dance
+     clip (freed). She already wears a frilled bikini, under a lace wrap skirt and sandals.
+   - `hot_tub_sitter.gd` extends `hot_tub_guest.gd` (posing helpers, gaze, `_process`). The
+     model is turned round and scaled 0.56 (about 1.63 m). The skirt and sandals are freed
+     (about 67k triangles left), and the hair, lashes, bikini, scrunchie and charm become
+     alpha-scissor with alpha-to-coverage.
+   - She sits on the lip at `HotTub.edge_transform(SITTER_A, SITTER_R)`, front right, clear of
+     the stair rail, where there's no bench under her feet. Her hip joints are 8.5 cm above the
+     lip's top, her thighs go out over the inner edge and her shins hang into the water,
+     each swinging slowly. She leans forward a little with her hands on her thighs. The arms are
+     placed by a two-bone reach (`_reach`) with the upper arm rolled so the elbow bends the way
+     it does in the rest pose. Each hand is turned (sharing the turn with the forearm's two
+     twist bones) and then bent back to lie palm down. Propping herself on the lip was tried
+     first, but her arms (0.44 m shoulder to wrist) are too short for that pose.
+   - Screenshot views `tub_sitter`, `tub_sitter_face`, `tub_sitter_side`, `tub_sitter_back`,
+     `tub_sitter_wide`. The test (now 74 checks) checks that she isn't wearing the skirt or
+     sandals, that she looks at someone who comes near, that her hips are on the lip, that her
+     hands are on her thighs, and that her feet are in the water and clear of the bench.
+   - On the headset (benchmark, back to back) she cost 16–20 fps while in view: in the tub
+     facing the steps, 71 fps with the guests against 87–90 without. The cause found: every
+     guest texture (hottub1, 3 and 4: 72 of them) had been imported lossless
+     (`compress/mode=0`), i.e. uncompressed RGBA on the GPU, because Godot only switches a
+     texture to VRAM compression when the *editor* sees it used in 3D, and these were only ever
+     imported headless. They are now `compress/mode=2` (ETC2/ASTC on the Quest), and hottub3's
+     2k textures are capped at 1024 px (`process/size_limit`). Not re-measured yet: the headset
+     was showing a Guardian dialog. **When you add a model, set its textures' import to VRAM
+     compressed** (edit the `.import` files or reimport in the editor).
+11. **The bather replaces the first guest (2026-12-03, branch `hottub-realistic-guest`)**.
+   - `models/hottub4/realistic_character_model_14_anims.glb`: "Beautiful Realistic Undressed
+     Girls - 14 Anims" by Polygonal Studios (Sketchfab, CC-BY 4.0, see CREDITS.md). It holds 15
+     copies of one character, each with its own Mixamo rig (66 bones) and animation. One copy
+     (`Armature_133`) is kept and the rest are freed at load. Per copy: body 20k triangles with
+     one 2048x1024 texture, hair-and-face cards 9k (alpha-tested now), scalp. No eye bones.
+   - `hot_tub_bather.gd` extends `hot_tub_sitter.gd`. Her Mixamo bones are looked up under the
+     Character Creator names the other guests pose by (`ALIASES`), so `_bench_legs`,
+     `_arm_on_lip` (now functions in hot_tub_guest.gd), `_reach` and `_hand_on_thigh` all work
+     on her. She's turned to face -z from the way her toes point (the copies stand rotated).
+   - She comes undressed, so `BIKINI_SHADER` paints a bikini on her skin: a triangle top with an
+     under-bust band and halter straps, plus full-coverage bottoms. Each vertex's rest position
+     is skinned on the CPU at setup (the mesh's bind pose isn't its rest pose) into CUSTOM0, with
+     w = 0 for arm and head vertices so they're never painted. Landmarks are found in the mesh:
+     the bust's front-most points, the crease under it (where the front is back to the
+     ribcage's depth), the crotch, and the hips' width. The cups take smoothed normals and the
+     skin under the tips is pushed in 1 cm so it reads as a moulded cup.
+   - She sits on the left bench (`GUEST_SEAT`, where `hot_tub_npc.gd` sat; that script and
+     models/hottub2 are no longer used), her left arm up along the lip and her right hand on her
+     thigh under the water. The test (75 checks) checks one copy, the bikini, her look, her
+     elbow on the lip, her hand on her thigh and her toes. Screenshot views `tub_guest`,
+     `tub_guest_face`, `tub_guest_wide`.
+12. **A Greek facade on the back of the house (2026-12-03, branch `hottub-realistic-guest`)**.
+   - `facade.gd` replaces the brick back wall and its windows with a pale stone temple front,
+     43 m wide and 12 m to the cornice, 15 m at the top of the pediment. There's still one
+     storey behind it, but it reads as three: an arcade of blind arches, then arched niches with
+     small balustrades, then square attic panels, with belt courses between them. Six fluted
+     Ionic columns (custom shaft mesh with entasis, lathe bases, boxes and cylinders for the
+     capitals) carry a forward-standing entablature with "SAM AND DEAN WORLDWIDE" on the frieze
+     and a pediment with an "S & D" medallion. The wings have pilasters and a roof balustrade
+     with urns. No glass and no lights.
+   - How it's built: the old wall (`_wall_x` at z 7.06, with the doorway) stays and is now the
+     dark stone at the back of every arch. A 32 cm skin (z 7.08 to 7.40) stands in front of it,
+     made of prisms (`Kit.prism_mesh`, turned to lie in the wall's plane) whose outlines go round
+     the arches, so the arches have real depth and soffits. Everything else is in front of the
+     skin, set 2 cm into it. It all stays at z > 7.02, so room culling counts it as outdoors.
+     Five materials (ashlar stone with a new `ashlar` texture, marble, recess, a blue-grey
+     accent) merge to a few meshes, and all the balusters are one MultiMesh. Draw calls are
+     about the same as the brick wall: lawn facing the house 490 → 495.
+   - The doorway is unchanged. It's the middle arch, with a carved fan over the door and a
+     balcony above. Moved to fit the columns: the door lamps (onto the piers), the speakers
+     (x ±1.95), the string-light hooks (onto the four middle columns) and the two posts by the
+     house, and the side railings now start at the corner columns' pedestals (z 8.45).
+     Invisible colliders cover the skin and the pedestals.
+   - Screenshot views: `facade`, `facade_corner`, `facade_door`, `facade_column`, and
+     `facade_roof`. A view can now take a fifth value, its eye height.
+13. **Lettering and court lines (2026-12-03)**.
+   - The first real fonts, in `fonts/` (OFL, see CREDITS.md), loaded with `Kit.font(file,
+     weight, spacing)`. It caches them and wraps them in a FontVariation for a variable font's
+     weight and for letter spacing. Both are imported as MSDF with mipmaps (in their `.import`
+     files), so a label stays sharp at any size. Cinzel (Roman inscription capitals, weight 700)
+     is used on the facade's frieze and medallion. Hanalei Fill (bamboo Tiki letters, with a
+     dark outline) is on the hot tub bar's sign, which now says "Tiki Tub". Every other label
+     still uses Godot's default font.
+   - The gym's dashed lines were crooked: each dash was a box turned the wrong way round the
+     arc. They're now curved flat strips that follow the arcs (`_dashed_arc`, `_dashed_line`,
+     `_flat_strips` in mansion.gd), evenly spaced with a dash at each end, as one mesh. The
+     three-point line is now 6.4 m out (it nearly touched the free-throw circle), with straight
+     corner runs to the baseline. Screenshot views `gym_court` and `tiki_sign`.
+14. **A roomier tub, seat heights, and beers on the lip (2026-12-03)**.
+   - The round part is 30% bigger: `R` 1.35 → 1.755 m, with `Z_BACK` (the straight back
+     under the bar) scaled to match. The steps and the front stayed where they were, so the
+     lowest treads now reach into the round part. The realistic guest's arm-on-lip radii are
+     now relative to `R`, and at the bigger radius her right hand rests on the lip beside the
+     bar counter instead of in it.
+   - Each seat has its own bench height: `SEAT_RAISE` (metres above `BENCH_Y`, one per seat)
+     and `seat_height(i)`. The bench is built in one stretch per seat. The bather's seat
+     (`GUEST_SEAT` 2) is 10 cm up (later 7 cm), so her shoulder sits above the elbow she has on
+     the lip. Before, it was hunched up to the lip.
+   - The bather's hand on her thigh was sinking up to 6 cm into it. Her `_thigh_top` is now
+     0.15 (the wrist 15 cm above the thigh bone), which leaves a gap of about 1 cm.
+   - The two glasses on the lip are now **grabbable beers** (`"beer"` props from
+     `HotTub.beer_homes()`, added in main.gd after `ht.setup`). Each is a clear pint glass with
+     amber beer, a foam head and a few bubbles, and "Cheers" works with it as with a can.
+   - The test now has 78 checks. They skin the guests' meshes on the CPU to make sure the
+     bather's hand doesn't sink into her thigh and the realistic guest's hands are clear of the
+     counter (`_verts`, `_into_thigh` in `_multi.gd`). They also pick up a beer.
+   - The close-up screenshot views were moved out with the guests. New views:
+     `tub_bather_arm`, `tub_bather_hand`, `tub_guest2_bar` and `tub_beer`.
+15. **Swimwear, fidgets, an order button, and art drawn only where you are (2026-12-03)**.
+   - The realistic guest (`hot_tub_guest.gd`) now wears a **tube top**: a mesh of its own,
+     built at setup by `_tube_top()` from her body's rest pose. Rings from the crease under her
+     bust to 6.5 cm above it each follow the torso's convex outline, so the fabric bridges her
+     cleavage instead of dipping into it. Up and down, each side follows the outermost
+     straight-line envelope, so the fabric runs straight from the bust's fullest point to each
+     hem. The hems are rolled in a little. Every tube vertex is skinned like the nearest torso
+     vertex (same Skin, same skeleton), so it moves with her. The skin under it is painted the
+     suit colour, in case it pokes through. Her old painted top had straps that stopped dead
+     at her shoulders and an edge that broke up at the armpits. One draw call, about 1.3k
+     triangles.
+   - The bather's painted bikini (`hot_tub_bather.gd`) is about half the fabric now: triangle
+     cups, a string band, halter strings that go up the sides of her neck and round the back,
+     and string bottoms with small front and back panels. Every piece is a signed distance in
+     the shader, so they all share one edge and one trim and join without seams. The cups no
+     longer get the shiny moulded-shell shading that made them look different from the
+     straps. The neck and shoulder bones are no longer masked out, which is what cut the
+     straps off at her neck. The cups are centred `CUP_OUT` (2 cm) outside the bust's
+     front-most point, because her nipples sit further out than that. They are `CUP_SCALE`
+     (1.2) wider than the first cut, and their outer edge bows out by `CUP_BULGE` (1 cm) to
+     follow the side of the bust.
+   - The bather's arm on the lip was pointing almost straight back (its direction was 0.99
+     backward). `_arm_on_lip(s, elbow_in, clav_back)` now takes how far onto the lip the
+     elbow rests and how far back the collarbone swings. For her they are 4 cm and 0 (the
+     realistic guest keeps 12 cm and 0.22), so her upper arm goes out to the side, about 45°
+     back. Her seat came down 3 cm (`SEAT_RAISE` 0.07), so she sits a little deeper. A fourth
+     argument, `wrist_in`, puts her wrist 6 cm out over the water (-0.06), so her elbow bends
+     more and her hand dangles clear of the tub's edge instead of sinking into it. The test
+     checks that her hand has no vertices in the lip or wall.
+   - The bather's hand on her thigh has its own `_hand_on_thigh` in hot_tub_bather.gd. The
+     sitter's version turns the palm back and bends the wrist to lay the hand flat, but on this
+     rig (palms toward the legs in the rest pose) that left the hand on its edge with the
+     wrist cocked. Now `_orient()` turns the hand straight to its target frame: the wrist
+     nearly in line with the forearm, the palm down on the thigh, and the fingers on toward the
+     knee. `_curl_fingers()` curls each finger a little, more toward the little finger. New
+     view: `tub_bather_hand_close`.
+   - **Fidgets** (`_fidget()` in hot_tub_guest.gd): every 4 to 11 s, one of the bench guests
+     lifts a forearm off the lip and over the water, swishes a hand off her thigh through the
+     water (the bather), or kicks a foot out. Each lasts about 2 s and eases in and out. The
+     guest on the lip doesn't use them; she already swings her legs. `fidgets = false` holds a
+     guest still (the test does this for the resting-pose checks). `start_fidget(kind, side)`
+     starts one at once. Screenshot views: `tub_fidget_arm`, `_thigh`, `_kick` and `_kick2`.
+   - The **tub bartender serves only on request**: `order_button` in her config puts an ORDER
+     A DRINK button (`Button3D`) on a stand on the counter (`order_at`, in the bar's frame).
+     Pressing it sends `bt2_o` to the host, who queues the order and serves it if you're at the
+     bar ("Come on up to the bar" if you're not). The arcade bartender still serves anyone who
+     comes up without a drink. Screenshot view: `swim_bar_order`.
+   - **Optical-illusion art only where you are**: the procedural shader costs a lot per pixel,
+     and the Grand Hall's six are in view through the patio door from the whole back yard.
+     `mansion._bake_art()` renders each one once at startup into a 256 px-high texture
+     (SubViewport, orthographic camera, unshaded). Each canvas shows that still picture unless
+     you're in one of its `live_in` rooms (by default the room it faces into). The lounge's
+     painting over the fireplace is also live from the Grand Hall. The canvases are left out of
+     `merge_static` so their material can be switched. The screenshot log now prints "n/14
+     artworks live", and there's a `hall_from_patio` view.
+   - The test has 81 checks: no drink until you order, then one; and the fidgets move a foot
+     and a hand.
+16. **Guests on request, and Hot Tub in the travel menu (2026-12-03)**.
+   - The three guests (bather, realistic guest, the one on the lip) are still built at
+     startup, but they start **away**: hidden and with processing off, so they cost no draw
+     calls or posing. A **GUESTS** button on the back of the bar's bottle shelf (on the deck
+     behind the Tiki Tub bar, facing the lawn) brings them out or sends them away for
+     everyone. It's hot_tub.gd's `guests_on`, sent with jets and lights in `ht_set` / `ht_full`
+     (`"g"`), so late joiners get it too. `set_guests(on)` sets it locally. The screenshot
+     views bring the guests out, except `tub_guests_off` and `tub_guests_button`.
+   - **Travel > Hot Tub** in the menu (six rooms now; "Go to my friend" moved to its own row
+     below) puts you on the deck at the foot of the steps, facing the tub (`travel_spot()`).
+     Screenshot view: `menu_travel`.
+   - The bather's hand on her thigh is eased: the fingers barely bend (`FINGER_CURL`), and her
+     thumb lifts out from under them instead of tucking in.
+   - The test has 85 checks: the guests are away at the start, come out for both players when
+     Alice presses GUESTS, and Travel > Hot Tub puts her by the steps.
 
 ---
 
@@ -515,10 +766,12 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - Look at other VR hangout apps (Rec Room, Horizon Worlds, Bigscreen, VRChat worlds) for more
   backyard and party activities: e.g. beer pong (see the owner's earlier USA vs Vietnam
   project), a TV or projector, darts, a dance floor with lights.
-- **NPCs in the hot tub**: the owner will provide character models (asked for .glb, rigged,
-  ~10–20k triangles, 1024 px textures, ideally a sitting idle animation) in `models/<name>/`.
-  Seat them at `HotTub.seat_transform(i)` (on the bench, facing the middle); pose them in code
-  like `bartender.gd` if there's no animation.
+- **NPCs in the hot tub**: three guests are in: the bather on the left bench (`hot_tub_bather.gd`,
+  history item 11, which replaced the code-dressed base mesh of item 8), the realistic one on
+  the back-right bench (`hot_tub_guest.gd`, item 9), and one sitting on the lip
+  (`hot_tub_sitter.gd`, item 10). None of them blink: hottub1's blend shapes are unnamed
+  (`morph_0`…) and the others have none to speak of. Next: idle gestures (a sip from a glass,
+  shifting position now and then), and maybe a fourth guest on the free seats by the stairs.
 - Hands still pass through things. Better grab poses per object (wrap fingers around a can)
   would add realism.
 - The cornhole score is only announced, not kept. A scoreboard like basketball's would help.

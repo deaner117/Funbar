@@ -2,6 +2,7 @@ extends Node3D
 ## Things to pick up, throw and play with, plus the fixtures they live on:
 ##   cake (hall coffee table)        throw it hard and it splats; a fresh one appears
 ##   drinks (cooler on the patio)    bring one to your mouth: cheers
+##   beers (on the hot tub's lip)    the same
 ##   meat (BBQ grill)                on the grill it cooks: raw, browned, then charred
 ##   logs (woodpile by the fire pit) drop one in a fire and it burns away, the fire roars
 ##   marshmallows on sticks          hold in the fire to toast; too long and it catches fire
@@ -491,6 +492,12 @@ func _make(kind: String, home: Transform3D, extra: Variant) -> void:
 			shape = _cyl_shape(0.035, 0.16)
 			shape_pos = Vector3(0, 0.08, 0)
 			_cocktail_visual(b, extra)
+		"beer":
+			b.mass = 0.5
+			b.reach = 0.07
+			shape = _cyl_shape(0.041, 0.155)
+			shape_pos = Vector3(0, 0.0775, 0)
+			_beer_visual(b)
 	var cs := CollisionShape3D.new()
 	cs.shape = shape
 	cs.rotation = shape_rot
@@ -555,6 +562,25 @@ func _cocktail_visual(b: Prop, c: Variant) -> void:
 	_vis(b, Kit.cylinder_mesh(0.008, 0.06, 0.039, 20), lm, Vector3(0, 0.112, 0))
 	_vis(b, Kit.cylinder_mesh(0.016, 0.004, -1.0, 12), Kit.mat(Color(0.45, 0.8, 0.2), 0.5), Vector3(0.036, 0.15, 0), Vector3(0, 0, PI / 2))
 	_vis(b, Kit.sphere_mesh(0.008, 8), Kit.mat(Color(0.8, 0.05, 0.1), 0.3), Vector3(-0.01, 0.145, 0.01))
+
+
+## A pint of beer (origin at the bottom): a tall glass widening to the top, golden beer with
+## a few bubbles rising in it, and a thick white head that bulges a little over the rim.
+func _beer_visual(b: Prop) -> void:
+	var glass := Kit.mat(Color(0.88, 0.94, 1.0, 0.22), 0.04)
+	var beer := Kit.mat(Color(0.93, 0.6, 0.12), 0.15, 0.0, 0.25)
+	var foam := Kit.mat(Color(0.98, 0.96, 0.9), 0.9)
+	# The beer, solid and just inside the glass; a thick base of glass under it.
+	_vis(b, Kit.cylinder_mesh(0.03, 0.012, 0.031, 20), glass, Vector3(0, 0.006, 0))
+	_vis(b, Kit.cylinder_mesh(0.0295, 0.115, 0.0375, 20), beer, Vector3(0, 0.0695, 0))
+	_vis(b, Kit.cylinder_mesh(0.0375, 0.022, 0.0395, 20), foam, Vector3(0, 0.138, 0))
+	var head := _vis(b, Kit.sphere_mesh(0.0395, 16), foam, Vector3(0, 0.149, 0))
+	head.scale = Vector3(1.0, 0.22, 1.0)
+	for i in 5:
+		var a := TAU * i / 5.0 + 0.4
+		_vis(b, Kit.sphere_mesh(0.0025, 6), Kit.mat(Color(1.0, 0.9, 0.6), 0.2), Vector3(cos(a) * 0.022, 0.035 + i * 0.019, sin(a) * 0.022))
+	# The glass round it all, a little bigger and taller so its faces never touch the beer's.
+	_vis(b, Kit.cylinder_mesh(0.032, 0.154, 0.041, 20), glass, Vector3(0, 0.077, 0))
 
 
 func _cake_visual(b: Prop) -> void:
@@ -784,7 +810,7 @@ func _physics_process(delta: float) -> void:
 					_event(b, "out")
 				if b.hand != null and b.tip().distance_to(_mouth()) < 0.1 and not b.on_fire:
 					_eat(b)
-			"can", "cocktail":
+			"can", "cocktail", "beer":
 				if b.hand != null and now > b.cheers_at and b.global_position.distance_to(_mouth()) < 0.12 \
 						and b.global_transform.basis.y.y < 0.5:
 					b.cheers_at = now + 4.0

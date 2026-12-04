@@ -21,6 +21,7 @@ const Kit := preload("res://kit.gd")
 const Fire := preload("res://fire.gd")
 const Illusions := preload("res://illusions.gd")
 const HotTub := preload("res://hot_tub.gd")
+const Facade := preload("res://facade.gd")
 
 const NAME := "SAM AND DEAN WORLDWIDE"
 const WALL_T := 0.2
@@ -90,8 +91,8 @@ var anchors := {
 	"cornhole_a": [Vector3(0, -0.05, 24.5), 0.0],
 	"cornhole_b": [Vector3(0, -0.05, 31.5), PI],
 	"hot_tub": [Vector3(8.0, -0.05, 26.0), -PI / 2],   # steps face west, toward the cornhole
-	"speaker_l": [Vector3(-2.3, 0, 7.75), 0.0],
-	"speaker_r": [Vector3(2.3, 0, 7.75), 0.0],
+	"speaker_l": [Vector3(-1.95, 0, 7.85), 0.0],   # between the doorway and the columns
+	"speaker_r": [Vector3(1.95, 0, 7.85), 0.0],
 	"pool": [POOL, WATER_Y],
 }
 ## Which room a point is in (by floor area), for "where's my friend".
@@ -108,6 +109,9 @@ var structure: Array[Node3D] = []
 var chairs: Array = []
 var _floats: Array[Node3D] = []
 var _t := 0.0
+## The optical-illusion canvases: [MeshInstance3D, live ShaderMaterial, still material (once
+## baked), rooms (Rect2) where the live one is drawn].
+var _art: Array = []
 
 
 func build() -> void:
@@ -127,8 +131,80 @@ func build() -> void:
 	for f in find_children("*", "Node3D", false, false):
 		if f is Fire:
 			skip.append(f)
+	for a: Array in _art:
+		skip.append(a[0])   # each has its own material anyway; kept so it can be switched
 	var merged := Kit.merge_static(self, skip, room_at, structure)
 	print("Mansion: merged %d meshes" % merged)
+	_bake_art.call_deferred()
+
+
+## Renders each optical illusion once into a small texture (256 px high, unshaded), for a cheap
+## still material to show from other rooms: the procedural shader is costly per pixel, and the
+## Grand Hall's are in view through the patio door from the whole back yard.
+func _bake_art() -> void:
+	var vps: Array[SubViewport] = []
+	for a: Array in _art:
+		var canvas: MeshInstance3D = a[0]
+		var size: Vector2 = (canvas.mesh as QuadMesh).size
+		var vp := SubViewport.new()
+		vp.own_world_3d = true
+		vp.size = Vector2i(roundi(256.0 * size.x / size.y), 256)
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		vp.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
+		var cam := Camera3D.new()
+		cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+		cam.size = size.y
+		cam.position = Vector3(0, 0, 1)
+		vp.add_child(cam)
+		var quad := MeshInstance3D.new()
+		quad.mesh = canvas.mesh
+		quad.material_override = a[1]
+		vp.add_child(quad)
+		add_child(vp)
+		vps.append(vp)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	for i in vps.size():
+		var img := vps[i].get_texture().get_image()
+		vps[i].queue_free()
+		if img == null or img.is_empty():
+			continue
+		img.generate_mipmaps()
+		var still := StandardMaterial3D.new()
+		still.albedo_texture = ImageTexture.create_from_image(img)
+		still.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		still.roughness = 0.8
+		_art[i][2] = still
+
+
+## Live artworks only in the room you're in.
+func _update_art() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var at := Vector2(cam.global_position.x, cam.global_position.z)
+	for a: Array in _art:
+		if a[2] == null:
+			continue
+		var live := art_live
+		if not live:
+			for r: Rect2 in a[3]:
+				live = live or r.has_point(at)
+		var want: Material = a[1] if live else a[2]
+		if (a[0] as MeshInstance3D).material_override != want:
+			(a[0] as MeshInstance3D).material_override = want
+
+
+## Every artwork live, wherever you are (for screenshots that compare the two).
+var art_live := false
+
+
+## How many artworks are drawn live right now, and how many there are.
+func art_counts() -> Vector2i:
+	var n := 0
+	for a: Array in _art:
+		n += 1 if (a[0] as MeshInstance3D).material_override == a[1] else 0
+	return Vector2i(n, _art.size())
 
 
 func set_structure_visible(on: bool) -> void:
@@ -145,6 +221,7 @@ func room_at(p: Vector3) -> String:
 
 func _process(delta: float) -> void:
 	_t += delta
+	_update_art()
 	for i in _floats.size():
 		var f := _floats[i]
 		f.position.y = WATER_Y + 0.02 + 0.015 * sin(_t * 1.3 + i * 2.0)
@@ -233,6 +310,52 @@ func _wall_z(x: float, z0: float, z1: float, h: float, m: Material, door: Varian
 	for p: Array in _spans(z0, z1, h, door):
 		if p[1] - p[0] > 0.01 and p[3] - p[2] > 0.01:
 			_s(Kit.add_box(self, Vector3(thick, p[3] - p[2], p[1] - p[0]), Vector3(x, (p[2] + p[3]) / 2.0, (p[0] + p[1]) / 2.0), m, Kit.LAYER_STRUCTURE))
+
+
+## Dashes along an arc on the floor plan (x, z): centre c, radius r, from angle a0 to a1, where
+## angle a is the point c + (-cos a, sin a) * r. Each dash (dash long, gap between) is added to
+## out as its centre line. The spacing is stretched a little so the arc starts and ends on a dash.
+func _dashed_arc(out: Array, c: Vector2, r: float, a0: float, a1: float, dash: float, gap: float) -> void:
+	var length := r * absf(a1 - a0)
+	var n := maxi(1, roundi((length + gap) / (dash + gap)))
+	var pitch := (length - dash) / maxf(n - 1, 1)
+	for i in n:
+		var pts := PackedVector2Array()
+		for k in 5:
+			var a := a0 + signf(a1 - a0) * (i * pitch + dash * k / 4.0) / r
+			pts.append(c + Vector2(-cos(a), sin(a)) * r)
+		out.append(pts)
+
+
+## Dashes along a straight line from a to b on the floor plan, a dash at each end.
+func _dashed_line(out: Array, a: Vector2, b: Vector2, dash: float, gap: float) -> void:
+	var length := a.distance_to(b)
+	var n := maxi(1, roundi((length + gap) / (dash + gap)))
+	var pitch := (length - dash) / maxf(n - 1, 1)
+	var d := (b - a).normalized()
+	for i in n:
+		out.append(PackedVector2Array([a + d * i * pitch, a + d * (i * pitch + dash)]))
+
+
+## Flat strips (width w, facing up, 3.5 mm above the floor) along each line in lines (x, z).
+func _flat_strips(lines: Array, w: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var up: Array[Vector3] = [Vector3.UP, Vector3.UP, Vector3.UP, Vector3.UP]
+	for pts: PackedVector2Array in lines:
+		for k in pts.size() - 1:
+			# Sides from the direction at each end (averaged at the joins), so curves stay even.
+			var side := func(j: int) -> Vector2:
+				var d := pts[mini(j + 1, pts.size() - 1)] - pts[maxi(j - 1, 0)]
+				return Vector2(-d.y, d.x).normalized() * w / 2.0
+			var s0: Vector2 = side.call(k)
+			var s1: Vector2 = side.call(k + 1)
+			var q: Array[Vector3] = []
+			for p: Vector2 in [pts[k] - s0, pts[k] + s0, pts[k + 1] + s1, pts[k + 1] - s1]:
+				q.append(Vector3(p.x, 0.0035, p.y))
+			Kit._tri(st, q, up, 0, 1, 2)
+			Kit._tri(st, q, up, 0, 2, 3)
+	return st.commit()
 
 
 ## A pivot node at pos turned by yaw, for building furniture in its own space (+z = front).
@@ -394,8 +517,13 @@ func _plant(pos: Vector3, size_k := 1.0) -> void:
 ## A framed optical-illusion artwork (Illusions.INFO[kind]) hung on a wall, facing along +z
 ## turned by yaw: a moulded gold frame with a linen liner, a brass picture light above and a
 ## brass plaque with the title underneath.
-func _painting(pos: Vector3, yaw: float, size: Vector2, kind: int, plaque := true) -> void:
+## The live (procedural) artwork is only drawn while you're in one of the rooms named in live_in
+## (default: the room it faces into); from anywhere else it shows a still picture of itself
+## (see _bake_art).
+func _painting(pos: Vector3, yaw: float, size: Vector2, kind: int, plaque := true, live_in: Array = []) -> void:
 	var p := _pivot(pos, yaw)
+	if live_in.is_empty():
+		live_in = [room_at(pos + Vector3(sin(yaw), 0, cos(yaw)))]
 	var gold := Kit.mat(Color(0.86, 0.66, 0.26), 0.32, 0.45)
 	var gold_dark := Kit.mat(Color(0.6, 0.43, 0.15), 0.4, 0.4)
 	var fw := 0.11
@@ -420,6 +548,10 @@ func _painting(pos: Vector3, yaw: float, size: Vector2, kind: int, plaque := tru
 	canvas.position = Vector3(0, 0, 0.024)
 	canvas.layers = Kit.vis_layers
 	p.add_child(canvas)
+	var where: Array[Rect2] = []
+	for rn: String in live_in:
+		where.append(rooms[rn])
+	_art.append([canvas, canvas.material_override, null, where])
 	# Picture light: a brass arm and a hood with a warm glowing strip.
 	var brass := Kit.mat(Color(0.7, 0.55, 0.28), 0.25, 0.9)
 	Kit.add_box(p, Vector3(0.05, 0.05, 0.04), Vector3(0, size.y / 2.0 + fw + 0.06, 0.02), brass)
@@ -818,12 +950,22 @@ func _gym() -> void:
 	Kit.add_box(self, Vector3(0.06, 0.008, 4.0), Vector3(16.2, 0.004, 0), line)
 	for z: float in [-2.0, 2.0]:
 		Kit.add_box(self, Vector3(4.6, 0.008, 0.06), Vector3(18.5, 0.004, z), line)
-	for i in 24:   # free-throw circle and three-point arc, as dashes
-		var a := PI * (i / 23.0) - PI / 2
-		Kit.add_box(self, Vector3(0.06, 0.008, 0.2), Vector3(16.2 - cos(a) * 1.8, 0.004, sin(a) * 1.8), line, 0, Vector3(0, -a, 0))
-	for i in 40:
-		var a := PI * 0.86 * (i / 39.0) - PI * 0.43
-		Kit.add_box(self, Vector3(0.06, 0.008, 0.3), Vector3(20.2 - cos(a) * 6.0, 0.004, sin(a) * 6.0), line, 0, Vector3(0, -a, 0))
+	# The free-throw circle's outer half and the three-point line, dashed: curved dashes that
+	# follow the arcs, evenly spaced, with a dash at each end. The three-point line runs
+	# straight from where its arc ends to the baseline, 0.95 m in from each sideline.
+	var dashes: Array = []
+	_dashed_arc(dashes, Vector2(16.2, 0), 1.8, -PI / 2, PI / 2, 0.22, 0.14)
+	var corner := 5.85
+	var r3 := 6.4   # clear of the free-throw circle by 0.6 m
+	var a_end := asin(corner / r3)
+	_dashed_arc(dashes, Vector2(20.2, 0), r3, -a_end, a_end, 0.3, 0.15)
+	for s: float in [-1.0, 1.0]:
+		_dashed_line(dashes, Vector2(20.2 - cos(a_end) * r3, s * corner), Vector2(20.75, s * corner), 0.3, 0.15)
+	var dm := MeshInstance3D.new()
+	dm.mesh = _flat_strips(dashes, 0.06)
+	dm.material_override = line
+	dm.layers = Kit.vis_layers
+	add_child(dm)
 	Kit.add_box(self, Vector3(0.06, 0.008, 13.6), Vector3(9.5, 0.004, 0), line)
 	# Bleachers along the north wall.
 	var bench := _wood(Color("8a5a2e"), 0.6)
@@ -925,7 +1067,8 @@ func _lounge() -> void:
 	var fire := Fire.new(0.95, 2.4, false)
 	fire.position = Vector3(face_x - 0.3, 0.06, 0)
 	add_child(fire)
-	_painting(Vector3(-20.21, 2.35, 0), PI / 2, Vector2(1.3, 0.9), 13, false)
+	# Over the fireplace: in view from the Grand Hall through the doorway, so live there too.
+	_painting(Vector3(-20.21, 2.35, 0), PI / 2, Vector2(1.3, 0.9), 13, false, ["Lounge", "Grand Hall"])
 	_painting(Vector3(-18.6, 2.35, 6.77), PI, Vector2(1.5, 1.1), 9)
 	_painting(Vector3(-7.23, 2.35, -4.0), -PI / 2, Vector2(1.3, 1.3), 7)
 	_painting(Vector3(-7.23, 2.35, 4.0), -PI / 2, Vector2(1.6, 1.1), 4)
@@ -1029,25 +1172,26 @@ func _patio() -> void:
 	for r: Array in [[-10.0, px0, 7.0, 21.0], [px1, 10.0, 7.0, 21.0], [px0, px1, 7.0, pz0], [px0, px1, pz1, 21.0]]:
 		_s(Kit.add_box(self, Vector3(r[1] - r[0], 0.1, r[3] - r[2]), Vector3((r[0] + r[1]) / 2.0, -0.05, (r[2] + r[3]) / 2.0), pavers, Kit.LAYER_STRUCTURE))
 	_railing()
-	# The house's back wall seen from outside: brick, lit windows with sills, a door frame,
-	# wall lights beside the door, and the roof edge.
-	var brick := Kit.tmat(Color("b5876a"), "bricks", 0.6, 0.95)
-	_wall_x(7.06, -21.2, 21.2, 7.6, brick, 0.0, 0.08)
-	for x: float in [-16.0, -12.0, -3.8, 3.8, 12.0, 16.0]:
-		_window(Vector3(x, 2.6, 7.12), 0.0, Vector2(1.4, 2.0), Color(1.0, 0.85, 0.6))
-	for x: float in [-16.0, -10.0, -4.0, 4.0, 10.0, 16.0]:
-		_window(Vector3(x, 5.6, 7.12), 0.0, Vector2(1.2, 1.4), Color(1.0, 0.85, 0.6))
+	# The house's back wall seen from outside: a Greek temple front (facade.gd) in front of the
+	# old wall, which is now the dark stone at the back of its arches. The door frame sits in
+	# the middle arch, with wall lights either side on the piers.
+	var shell_from := get_child_count()
+	Facade.materials()
+	_wall_x(7.06, -Facade.HALF, Facade.HALF, Facade.TOP, Facade.recess, 0.0, 0.08)
+	Facade.build(self)
+	for i in range(shell_from, get_child_count()):
+		var n := get_child(i) as Node3D
+		if n and not n in structure:
+			_s(n)
 	var trim := Kit.mat(Color(0.95, 0.94, 0.9), 0.5)
 	for sx: float in [-1.0, 1.0]:
 		# 1 cm into the opening and back to the hall's casing, so no wall ends show flush.
 		Kit.add_rbox(self, Vector3(0.16, DOOR_H + 0.1, 0.2), Vector3(sx * (DOOR_W / 2.0 + 0.07), DOOR_H / 2.0, 7.1), trim, 0.02)
-		var lamp := Vector3(sx * (DOOR_W / 2.0 + 0.45), 2.4, 7.2)
+		var lamp := Vector3(sx * 2.0, 2.4, Facade.Z_FACE + 0.06)
 		Kit.add_rbox(self, Vector3(0.14, 0.24, 0.1), lamp, Kit.mat(Color(0.08, 0.08, 0.08), 0.5, 0.5), 0.02)
 		Kit.add_sphere(self, 0.05, lamp + Vector3(0, 0, 0.06), Kit.mat(Color(1.0, 0.82, 0.5), 0.5, 0.0, 4.0), 0, 10)
 		Kit.add_sphere(self, 0.22, lamp + Vector3(0, 0, 0.06), Kit.halo_mat(Color(1.0, 0.7, 0.35), 0.5), 0, 12)
 	Kit.add_rbox(self, Vector3(DOOR_W + 0.5, 0.18, 0.2), Vector3(0, DOOR_H + 0.08, 7.1), trim, 0.03)
-	Kit.add_rbox(self, Vector3(43.0, 0.35, 0.8), Vector3(0, 7.65, 7.3), Kit.mat(Color("5c4a3c"), 0.8), 0.05)
-	Kit.add_rbox(self, Vector3(43.0, 0.08, 0.3), Vector3(0, 0.04, 7.2), trim, 0.02)
 	# Fire pit: a ring of rounded stones round a sunken bed, sofas round it.
 	var fire_pos := Vector3(-5.0, 0, 15.0)
 	var rock := Kit.tmat(Color("7a746c"), "plaster", 3.0, 0.95)
@@ -1129,8 +1273,9 @@ func _railing() -> void:
 	# and only a thin sheet of overdraw when you look through it.
 	var glass := Kit.mat(Color(0.78, 0.92, 0.95, 0.16), 0.05)
 	var segs: Array = [   # [from, to] at floor level
-		[Vector3(-10, 0, 7.2), Vector3(-10, 0, 21)],
-		[Vector3(10, 0, 7.2), Vector3(10, 0, 21)],
+		# From the corner columns' pedestals.
+		[Vector3(-10, 0, 8.45), Vector3(-10, 0, 21)],
+		[Vector3(10, 0, 8.45), Vector3(10, 0, 21)],
 		[Vector3(-10, 0, 21), Vector3(-PATIO_GAP, 0, 21)],
 		[Vector3(PATIO_GAP, 0, 21), Vector3(10, 0, 21)],
 	]
@@ -1265,13 +1410,14 @@ func _pool() -> void:
 func _string_lights() -> void:
 	var wood := _wood(Color("4a3020"), 0.7)
 	var h := 3.3
-	var posts := [Vector3(-9.6, 0, 7.7), Vector3(-9.6, 0, 20.6), Vector3(-3.3, 0, 20.6), Vector3(3.3, 0, 20.6),
-		Vector3(9.6, 0, 20.6), Vector3(9.6, 0, 7.7)]
+	var posts := [Vector3(-9.35, 0, 8.75), Vector3(-9.6, 0, 20.6), Vector3(-3.3, 0, 20.6), Vector3(3.3, 0, 20.6),
+		Vector3(9.6, 0, 20.6), Vector3(9.35, 0, 8.75)]
 	for p: Vector3 in posts:
 		Kit.add_cylinder(self, 0.07, h + 0.15, p + Vector3(0, (h + 0.15) / 2.0, 0), wood, Kit.LAYER_FURNITURE, 0.055, 10)
 		Kit.add_sphere(self, 0.07, p + Vector3(0, h + 0.17, 0), wood, 0, 8)
 		Kit.add_cylinder(self, 0.2, 0.06, p + Vector3(0, 0.03, 0), Kit.mat(Color(0.3, 0.3, 0.3), 0.6, 0.4), 0, 0.12, 12)
-	var hooks := [Vector3(-6.0, 3.6, 7.18), Vector3(-2.0, 3.6, 7.18), Vector3(2.0, 3.6, 7.18), Vector3(6.0, 3.6, 7.18)]
+	# Hooks on the front of the four middle columns.
+	var hooks := [Vector3(-6.65, 3.6, 8.3), Vector3(-3.1, 3.6, 8.3), Vector3(3.1, 3.6, 8.3), Vector3(6.65, 3.6, 8.3)]
 	for hk: Vector3 in hooks:
 		Kit.add_cylinder(self, 0.015, 0.12, hk, Kit.mat(Color(0.1, 0.1, 0.1)), 0, -1.0, 6, Vector3(PI / 2, 0, 0))
 	var top := Vector3(0, h, 0)
