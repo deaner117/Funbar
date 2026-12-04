@@ -426,18 +426,53 @@ func _run() -> void:
 		if h.has_method("stoke") and a.is_ancestor_of(h) and (h as Node3D).global_position.distance_to(fire_pit) < 0.5:
 			pit_fire = h
 	check(pit_fire != null, "props: found the fire pit")
-	# Log into the fire pit: it burns away (on both sides) and the fire flares.
+	# Log onto the fire pit: it stays, catches (for both), feeds the fire, and the rack restocks.
 	var li: int = first.call("log")
-	ah.global_position = apr.props[li].global_position
+	var lg: Node = apr.props[li]
+	var rack_at: Vector3 = apr._slot_home[lg.slot]
+	ah.global_position = lg.global_position
 	a.try_grab(ah)
-	check(ah.held == apr.props[li], "props: Alice grabbed a log")
-	ah.global_position = fire_pit + Vector3(0, 0.5, 0)
+	check(ah.held == lg, "props: Alice grabbed a log")
+	ah.global_position = fire_pit + Vector3(0.1, 0.45, 0.25)
 	await _wait(0.3)
 	ah.velocity = Vector3.ZERO
 	a.release(ah)
+	await _wait(1.5)
+	check(lg.visible and bpr.props[li].visible and pit_fire.contains(lg.global_position), "props: the log stays on the fire")
+	check(pit_fire.intensity > 1.1, "props: the fire flared as it went on (intensity %.2f)" % pit_fire.intensity)
+	await _wait(5.0)
+	check(lg.burn > 0.9 and bpr.props[li].burn > 0.9, "props: it caught, for both (%.2f / %.2f)" % [lg.burn, bpr.props[li].burn])
+	check(pit_fire.fuel > 0.5 and b.modules["pr"]._fuel.size() > 0, "props: it feeds the fire (fuel %.2f)" % pit_fire.fuel)
+	var restocked := [false, false]
+	for k in 2:
+		for p: Node in [apr, bpr][k].props:
+			if p.kind == "log" and p.visible and p.global_position.distance_to(rack_at) < 0.3:
+				restocked[k] = true
+	check(restocked[0] and restocked[1], "props: the rack got another log from the pool")
+	# Taken out and put down on the patio, it goes out.
+	ah.global_position = lg.global_position
+	a.try_grab(ah)
+	ah.global_position = fire_pit + Vector3(0, 0.2, -1.4)
+	await _wait(0.3)
+	ah.velocity = Vector3.ZERO
+	a.release(ah)
+	await _wait(3.6)
+	check(lg.burn == 0.0 and bpr.props[li].burn == 0.0 and lg.visible, "props: out of the pit it goes out (%.2f / %.2f)" % [lg.burn, bpr.props[li].burn])
+	check(pit_fire.fuel < 0.01, "props: and the fire has nothing to burn again")
+	# Back on, and ten minutes on: charred black, then ash, gone for both and back in the pool.
+	ah.global_position = lg.global_position
+	a.try_grab(ah)
+	ah.global_position = fire_pit + Vector3(-0.1, 0.45, 0.1)
+	await _wait(0.3)
+	ah.velocity = Vector3.ZERO
+	a.release(ah)
+	await _wait(2.5)
+	lg.cook = apr.BURN_S + apr.ASH_S - 1.0
+	bpr.props[li].cook = lg.cook
+	await _wait(0.2)
+	check(lg.shown_burn.y >= 1.0 and bpr.props[li].shown_burn.y >= 1.0 and lg.shown_burn.z > 0.9, "props: a long-burnt log is charred black and ashen")
 	await _wait(2.0)
-	check(not apr.props[li].visible and not bpr.props[li].visible, "props: the log burnt away for both")
-	check(pit_fire.intensity > 1.2, "props: the fire flared (intensity %.2f)" % pit_fire.intensity)
+	check(not lg.visible and not bpr.props[li].visible and lg.gone_until > 1.0e6, "props: burnt away for both, back to the pool")
 	# Meat on the grill cooks, and Bob sees it cooking too.
 	var mi: int = first.call("patty")
 	var grill_top: Vector3 = apr._grill.global_position
