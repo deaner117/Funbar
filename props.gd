@@ -616,6 +616,30 @@ func _make(kind: String, home: Transform3D, extra: Variant) -> void:
 			shape = _cyl_shape(0.041, 0.155)
 			shape_pos = Vector3(0, 0.0775, 0)
 			_beer_visual(b)
+		"box":
+			# An empty cardboard box: light, and it slides rather than rolls.
+			var size: Vector3 = extra
+			b.mass = 0.8 + 3.0 * size.x * size.y * size.z
+			b.reach = maxf(size.x, maxf(size.y, size.z)) * 0.5
+			pm.friction = 0.8
+			pm.bounce = 0.05
+			b.angular_damp = 1.0
+			var bx := BoxShape3D.new()
+			bx.size = size
+			shape = bx
+			b.vis = _vis(b, _box_mesh(size, b.index), _box_mat())
+		"keg":
+			# A full keg: heavy enough to shove boxes and cans aside, not to roll about.
+			b.mass = 15.0
+			b.reach = 0.22
+			pm.friction = 0.7
+			pm.bounce = 0.0
+			b.angular_damp = 1.5
+			b.linear_damp = 0.1
+			shape = _cyl_shape(0.203, 0.585)
+			shape_pos = Vector3(0, 0.2925, 0)
+			var keg := _keg()
+			b.vis = _vis(b, keg[0], keg[1])
 	var cs := CollisionShape3D.new()
 	cs.shape = shape
 	cs.rotation = shape_rot
@@ -667,6 +691,129 @@ func _blaster_visual(b: Prop) -> void:
 	guard.rotation = Vector3(0, 0, PI / 2)
 	guard.position = Vector3(0, -0.005, -0.03)
 	b.add_child(guard)
+
+
+var _box_m: StandardMaterial3D
+var _keg_m: StandardMaterial3D
+var _keg_mesh: ArrayMesh
+
+func _box_mat() -> StandardMaterial3D:
+	if _box_m == null:
+		_box_m = Kit.mat(Color(1, 1, 1), 0.85)
+		_box_m.vertex_color_use_as_albedo = true
+		_box_m.vertex_color_is_srgb = true   # the colours below are picked as sRGB
+	return _box_m
+
+
+## A taped-up cardboard box, one mesh (vertex colours, so a draw call each): brown card, and a
+## strip of tape across the top flaps that runs down the front and back.
+func _box_mesh(size: Vector3, seed: int) -> ArrayMesh:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 900 + seed
+	var card := Color(0.66, 0.49, 0.31).lerp(Color(0.74, 0.58, 0.39), rng.randf())
+	var tape := Color(0.8, 0.68, 0.48)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var h := size / 2.0
+	# The six sides. Each: normal, and the two axes across it.
+	for f: Array in [[Vector3.UP, Vector3.RIGHT, Vector3.BACK], [Vector3.DOWN, Vector3.RIGHT, Vector3.FORWARD],
+			[Vector3.RIGHT, Vector3.BACK, Vector3.UP], [Vector3.LEFT, Vector3.FORWARD, Vector3.UP],
+			[Vector3.BACK, Vector3.UP, Vector3.RIGHT], [Vector3.FORWARD, Vector3.DOWN, Vector3.RIGHT]]:
+		var n: Vector3 = f[0]
+		var u: Vector3 = f[1]
+		var v: Vector3 = f[2]
+		var c := n * h
+		var hu := absf(u.dot(h))
+		var hv := absf(v.dot(h))
+		var shade := card.darkened(0.06) if n.y == 0.0 else card
+		_quad(st, c, u * hu, v * hv, n, shade)
+	# Tape along the seam between the top flaps, 2.5 mm proud, and down the front and back.
+	var tw := 0.024
+	_quad(st, Vector3(0, h.y + 0.0025, 0), Vector3(tw, 0, 0), Vector3(0, 0, h.z + 0.0025), Vector3.UP, tape)
+	for s: float in [-1.0, 1.0]:
+		var drop := minf(0.07, h.y)
+		_quad(st, Vector3(0, h.y - drop / 2.0, s * (h.z + 0.0025)), Vector3(tw, 0, 0), Vector3(0, drop / 2.0 + 0.0025, 0), Vector3(0, 0, s), tape)
+	return st.commit()
+
+
+## A rectangle about c, half-extents u and v, facing n, all one colour.
+static func _quad(st: SurfaceTool, c: Vector3, u: Vector3, v: Vector3, n: Vector3, col: Color) -> void:
+	var p := [c - u - v, c + u - v, c + u + v, c - u + v]
+	var order := [0, 1, 2, 0, 2, 3]
+	# Godot's front faces are clockwise seen from the front: flip if this winding faces n.
+	if ((p[1] as Vector3) - p[0]).cross((p[2] as Vector3) - p[0]).dot(n) > 0.0:
+		order = [0, 2, 1, 0, 3, 2]
+	for k: int in order:
+		st.set_color(col)
+		st.set_normal(n)
+		st.add_vertex(p[k])
+
+
+## A stainless half-barrel keg, one mesh (vertex colours, shared by every keg): chimes top and
+## bottom, two rolling bands, a domed top with the spear's neck, and a black coupler with its
+## handle. Origin at the bottom; 0.41 m across and 0.585 m to the top chime.
+func _keg() -> Array:
+	if _keg_mesh == null:
+		_keg_m = Kit.mat(Color(1, 1, 1), 0.3, 0.6)
+		_keg_m.vertex_color_use_as_albedo = true
+		_keg_m.vertex_color_is_srgb = true
+		var steel := Color(0.86, 0.87, 0.89)
+		var dark := Color(0.12, 0.12, 0.13)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		# The profile (radius, height), from the middle of the underside out, up the side and
+		# back in over the top. The domes sit inside the chimes, as on a real keg.
+		_lathe(st, [Vector2(0.0, 0.034), Vector2(0.17, 0.03), Vector2(0.186, 0.012), Vector2(0.19, 0.0),
+			Vector2(0.2, 0.0), Vector2(0.203, 0.006), Vector2(0.203, 0.058), Vector2(0.197, 0.066),
+			Vector2(0.197, 0.13), Vector2(0.205, 0.14), Vector2(0.205, 0.163), Vector2(0.197, 0.173),
+			Vector2(0.197, 0.412), Vector2(0.205, 0.422), Vector2(0.205, 0.445), Vector2(0.197, 0.455),
+			Vector2(0.197, 0.519), Vector2(0.203, 0.527), Vector2(0.203, 0.579), Vector2(0.2, 0.585),
+			Vector2(0.19, 0.585), Vector2(0.186, 0.573), Vector2(0.17, 0.553), Vector2(0.06, 0.566),
+			Vector2(0.034, 0.568), Vector2(0.034, 0.58), Vector2(0.0, 0.58)], steel, 28)
+		# The coupler on the spear: a black puck, and a handle reaching out to one side.
+		_lathe(st, [Vector2(0.0, 0.585), Vector2(0.046, 0.585), Vector2(0.05, 0.59), Vector2(0.05, 0.632),
+			Vector2(0.044, 0.638), Vector2(0.0, 0.638)], dark, 16)
+		var hc := Vector3(0.075, 0.645, 0.0)
+		var hh := Vector3(0.05, 0.009, 0.014)
+		for f: Array in [[Vector3.UP, Vector3.RIGHT, Vector3.BACK], [Vector3.DOWN, Vector3.RIGHT, Vector3.FORWARD],
+				[Vector3.RIGHT, Vector3.BACK, Vector3.UP], [Vector3.BACK, Vector3.UP, Vector3.RIGHT],
+				[Vector3.FORWARD, Vector3.DOWN, Vector3.RIGHT]]:
+			var n: Vector3 = f[0]
+			var u: Vector3 = f[1]
+			var v: Vector3 = f[2]
+			_quad(st, hc + n * hh, u * absf(u.dot(hh)), v * absf(v.dot(hh)), n, dark)
+		_keg_mesh = st.commit()
+	return [_keg_mesh, _keg_m]
+
+
+## A surface of revolution about +y: profile points (radius, height) in order, the surface
+## facing to the right of the direction of travel (outward going up the side). Smooth round
+## the axis, a crease at every profile point.
+static func _lathe(st: SurfaceTool, prof: Array, col: Color, segs: int) -> void:
+	for i in prof.size() - 1:
+		var a: Vector2 = prof[i]
+		var b: Vector2 = prof[i + 1]
+		var d := (b - a).normalized()
+		var n2 := Vector2(d.y, -d.x)   # (radial, up)
+		for s in segs:
+			var t0 := TAU * s / segs
+			var t1 := TAU * (s + 1) / segs
+			var c0 := Vector3(cos(t0), 0, sin(t0))
+			var c1 := Vector3(cos(t1), 0, sin(t1))
+			var p := [c0 * a.x + Vector3.UP * a.y, c1 * a.x + Vector3.UP * a.y,
+				c1 * b.x + Vector3.UP * b.y, c0 * b.x + Vector3.UP * b.y]
+			var nn := [c0 * n2.x + Vector3.UP * n2.y, c1 * n2.x + Vector3.UP * n2.y,
+				c1 * n2.x + Vector3.UP * n2.y, c0 * n2.x + Vector3.UP * n2.y]
+			var mid := (c0 + c1).normalized() * n2.x + Vector3.UP * n2.y
+			var order := [0, 1, 2, 0, 2, 3]
+			# Clockwise from the front (Godot's front faces); a pole's corner pair is one point.
+			if ((p[1] as Vector3) - p[0]).cross((p[2] as Vector3) - p[0]).dot(mid) > 0.0 \
+					or ((p[2] as Vector3) - p[0]).cross((p[3] as Vector3) - p[0]).dot(mid) > 0.0:
+				order = [0, 2, 1, 0, 3, 2]
+			for k: int in order:
+				st.set_color(col)
+				st.set_normal(nn[k])
+				st.add_vertex(p[k])
 
 
 ## A cocktail glass (extra = liquid colour): stem, bowl, a slice of lime.

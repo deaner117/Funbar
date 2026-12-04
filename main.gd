@@ -431,6 +431,10 @@ func _build_games() -> void:
 	ht.setup(mansion.anchors["hot_tub"])
 	for xf: Transform3D in ht.beer_homes():
 		pr.add_prop("beer", xf)   # beers on the tub's lip
+	for bx: Array in ht.box_homes():
+		pr.add_prop("box", bx[0], bx[1])   # cardboard boxes hiding the GUESTS button
+	for xf: Transform3D in ht.keg_homes():
+		pr.add_prop("keg", xf)   # a keg by the boxes, one in the bar pit
 	# The swim-up bar's bartender: the same behaviour as the arcade's, in the tub's bar pit.
 	var bt2 := Bartender.new()
 	bt2.main = self
@@ -1005,6 +1009,13 @@ func _take_shots(dir: String) -> void:
 		["tub_panel", Vector3(4.7, 0, 27.6), -PI / 2, -0.25],
 		["tub_panel_side", Vector3(5.3, 0, 28.5), -0.35, -0.3],
 		["tub_guests_button", Vector3(11.75, 0, 25.6), PI / 2 - 0.3, -0.65],
+		["tiki_boxes", Vector3(12.1, 0, 26.0), PI / 2, -0.5],
+		["tiki_torches", Vector3(5.2, 0, 26.0), -PI / 2, 0.05],
+		["tiki_steps", Vector3(10.0, 0, 21.6), PI, -0.45],
+		["tiki_steps_down", Vector3(10.02, 0, 22.9), PI, -0.85],
+		["tiki_pit", Vector3(9.95, 0, 25.0), PI - 0.5, -0.1],
+		["tiki_kegs", Vector3(12.0, 0, 27.6), 0.76, -0.5],
+		["tiki_pit_keg", Vector3(10.0, 0, 28.0), 0.0, -0.6],
 		["tub_guests_off", Vector3(3.6, 0, 23.6), -2.07, -0.2],
 		["sky_panel", Vector3(4.875, 0, 8.75), 0.0, -0.5],
 		["sky_panel_far", Vector3(2.5, 0, 12.5), -0.2, -0.1],
