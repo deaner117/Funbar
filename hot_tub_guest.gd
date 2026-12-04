@@ -173,6 +173,8 @@ void fragment() {
 
 const TUBE_GAP := 0.004      # fabric this far off the skin where it touches
 const TUBE_RING := 0.008     # height between the tube's rings
+const TUBE_HEM_UP := 0.05    # the bottom hem, this far above the crease under the bust
+const TUBE_TOP_DOWN := 0.02  # the top hem, this far below where it first was (6.5 cm over the bust)
 const TUBE_SIDES := 56
 
 
@@ -237,6 +239,9 @@ func _bikini_top(mi: MeshInstance3D, src: BaseMaterial3D) -> void:
 		y -= 0.004
 	lo = maxf(lo - 0.004, apex.y - 0.1)   # snug under the bust
 	var hi := minf(apex.y + 0.065, armpit - 0.03)
+	# A narrower band (the owner's request): the bottom hem up, the top down.
+	lo += TUBE_HEM_UP
+	hi -= TUBE_TOP_DOWN
 	arr[Mesh.ARRAY_CUSTOM0] = rest
 	var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 	if per == 8:

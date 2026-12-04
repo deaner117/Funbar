@@ -67,10 +67,17 @@ hand_model.gd      A procedural human hand (palm, thumb pad, wrist, 5 jointed fi
 avatar.gd          A remote friend: head + visor, torso, two HandModels (finger curls from the
                    network), name tag, voice player
 air_hockey.gd, connect_four.gd, basketball.gd, jukebox.gd   The games (jukebox also drives the
-                   outdoor speakers via add_speaker())
+                   speakers round the house, in zones, and syncs each zone's volume and mute)
+zone_control.gd    One row of zone controls (name, Vol -, level bar, Vol +, Mute), used on the
+                   speakers, the jukebox, the games room's wall plate and the menu's Music page
 menu.gd            Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
-                   colour), Settings (turning, speed, mute, passthrough, eye height)
+                   colour), Music (songs, Prev/Play/Next, every zone's volume), Settings
+                   (turning, speed, mute, passthrough, eye height)
 button3d.gd        Laser-pressable 3D button
+sky.gd             The sky (prefix "sky"): nine choices on a lectern on the patio, each setting the
+                   background, the sun or moon and the ambient light; panoramas load on a thread
+models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thumbs.jpg;
+                   source/ (not in git) keeps the downloaded GLBs they came from
 room_cull.gd       Hides what's in rooms you can't see into (only through lined-up doorways)
 hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop lowers your view),
                    water (refracting only while you're in it), steam, LED strips, bubbling sound, a solid lip, a swim-up bar
@@ -88,8 +95,9 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 69 checks across every system
+                   local relay; 104 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
+tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
 deploy.ps1         Installs and launches on the Quest over USB or Wi-Fi adb (-Build, -Log, -Wifi)
 screenshot.ps1     Takes a screenshot inside the headset (Oculus metacam) and pulls it
@@ -99,7 +107,8 @@ openxr_action_map.tres, export_presets.cfg, project.godot
 
 Ignored and not in git: `.godot/`, `android/` (the Gradle build template is reinstalled by
 build.ps1), `build/`, `tools/` (the Godot executables), `screenshots/`,
-`server/node_modules`, `server/.wrangler`, and `quest-ip.txt` (the headset's LAN IP).
+`server/node_modules`, `server/.wrangler`, `quest-ip.txt` (the headset's LAN IP) and
+`models/skies/source/` (the downloaded skybox GLBs, 100+ MB).
 
 ---
 
@@ -174,7 +183,7 @@ Numbers at the tub vary a few fps from run to run with where the idle headset ha
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`86 passed, 0 failed`):
+`104 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -225,7 +234,8 @@ menu (Home page) and press Join.
   - `ah_hold/ah_s/ah_goal/ah_reset/ah_full`
   - `c4_req/c4_s/c4_no/c4_reset`
   - `bb_b/bb_score/bb_reset/bb_full`
-  - `jb_s/jb_full`
+  - `jb_s/jb_l/jb_z/jb_full`
+  - `sky_s/sky_full` (the sky everyone sees)
   - `pr_b/pr_e/pr_full`
 - Binary messages carry voice: `[slot, 1, seq lo, seq hi, mu-law bytes...]`, 60 ms per packet.
 - **Authority**:
@@ -314,10 +324,46 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 ### Audio
 - Jukebox songs are synthesized on a `WorkerThreadPool` task into an `AudioStreamWAV`. Its
   `_exit_tree` waits for the task, because quitting mid-render hangs.
-- `jukebox.add_speaker(pos, yaw)` builds an outdoor speaker on a tripod that plays the same
-  stream and has its own Play/Next buttons. There are two by the patio door.
+- **Speaker zones** (history item 18). The jukebox plays through speakers in four zones
+  (`ZoneControl.ZONES`): **Patio** (two stand speakers by the back door), **Yard** (stands by
+  the hot tub deck and the cornhole lane), **Games Room** (four in the ceiling, with a volume
+  plate on the wall by the door) and **Lounge** (the jukebox's own player and two small
+  speakers on the mantel, whose controls pop up over the clock when you're within 1.6 m).
+  Builders in jukebox.gd: `add_speaker(pos, yaw, zone)` (stand, with Play/Next and the zone's
+  controls), `add_shelf_speaker`, `add_ceiling_speaker`, `add_zone_plate`, `add_zone_popup`;
+  main.gd places them from mansion anchors. Each speaker's static parts are merged
+  (`_merge`).
+- Each zone has a level 0..10 (6 at start) and a mute, shared like the song. Levels map on a
+  log curve, `DB_MAX + DB_CURVE * log10(level / 10)`: +6 dB at 10, -4 at 6, -39 at 1, and
+  level 0 is silent. `jb_z` sends one zone, and `jb_full` carries `zv`/`zm` for joiners. Vol + also unmutes.
+- Speakers only decode while their zone is audible and your head is within their
+  `max_distance` + 3 m (`_update_speakers()`, every 0.25 s). One that starts joins at the
+  jukebox player's position. The jukebox's own player always runs (it's the clock and sends
+  `finished`), and now carries 20 m instead of 40.
 - The fire crackle and the BBQ sizzle use the same procedural loop (`Fire.crackle_stream()`;
   the sizzle plays it at pitch 2.6).
+
+### Sky (sky.gd, history item 19)
+- `SKIES` lists the nine choices: Sunset (the original `ProceduralSkyMaterial` evening sky),
+  Sunny day, Cloudy day, Forest, Savanna, Northern lights, City night, Starry night (a sky
+  shader of our own, `STARS_SHADER`: stars on a per-cube-face grid, a faint milky way, a moon
+  drawn where `LIGHT0_DIRECTION` points) and Nebula. Each sets `env.sky`, the sun's direction,
+  colour and energy (main.gd's `sun`, which only lights `VIS_OUTDOOR`) and the ambient light.
+- A panorama with a painted sun or moon gives its spot in the image (`uv`) and the azimuth to
+  put it at (`az`, 0 = toward the house, 180 = over the yard); `_apply()` turns the sky by
+  `env.sky_rotation` so the painted sun sits there and points the light from it. The
+  `skysun_<i>` screenshot views look along the light: the painted sun should be dead centre.
+- Panoramas (`models/skies/*.jpg|png`, 4096x2048) are VRAM-compressed without mipmaps (on the
+  Quest a sky is always magnified, so mipmaps would only cost memory). Picking one loads it with
+  `ResourceLoader.load_threaded_request` and keeps the old sky up meanwhile; only the current
+  one stays in memory (about 8 MB). `set_sky(i, true)` loads at once (tests, screenshots).
+- The panel is a lectern in the first arch right of the back door, between the columns
+  (anchor `sky_panel`). It costs 4 draw calls: the
+  nine thumbnails are one mesh over one image (`models/skies/thumbs.jpg`, names baked in by
+  `tests/_skythumbs.gd`), the Button3Ds are invisible hit areas, and two frames behind mark
+  the current sky and the hovered one.
+- The ambient light is global, so the night skies (ambient 0.3 instead of 0.45) make the
+  indoors a little darker too.
 
 ---
 
@@ -725,6 +771,50 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      differs now (water, the tub's steam, fire, guests, speech text).
    - The test has 86 checks: from the tub deck, nothing that reaches outdoors is hidden. It
      fails on the old culling (737 hidden) and passes now.
+18. **Speaker zones and the Music page (2026-12-04, branch `ambience-updates`)**.
+   - The owner asked for small speakers on the lounge mantel, one by the hot tub, one by the
+     cornhole boards and four in the games room ceiling, with volume in zones: Patio (the two
+     existing stand speakers), Yard (the new stands), Games Room (the ceiling) and Lounge (the
+     jukebox and the mantel speakers). Walking up to a speaker gives that zone's volume and
+     mute, and a new **Music** tab in the menu picks songs and sets every zone from anywhere.
+     See "Speaker zones" in section 5.
+   - Where you can't reach a speaker, the controls go elsewhere: the ceiling speakers' are on a
+     wall plate inside the games room door (in-ceiling speakers are wired to a wall control in
+     real houses too); the mantel speakers' pop up over the mantel clock.
+   - The jukebox's Vol - / Vol + became the Lounge zone's row. Before, volume was per headset;
+     now each zone's level is shared, like the song.
+   - New screenshot views: `menu_music`, `speakers_mantel`, `speaker_mantel_close`,
+     `speakers_ceiling`, `games_volume`, `speaker_tub`, `speaker_cornhole` and `yard_wide`.
+     No new coplanar faces (`--zfight`: 54 overlaps before and after).
+   - The `speaker_tub` view (the camera on the tub deck) is where the culling bug of item 17
+     showed up.
+   - The test has 97 checks: speakers per zone, only speakers in earshot play, a zone's volume
+     and mute reach Bob, the Music page's song and mute buttons, the full state carries the
+     zones, and the mantel controls pop up at the fireplace.
+   - After the first headset try: level 1 was still too loud, so a level now maps on a log
+     curve, `DB_MAX + DB_CURVE * log10(level / 10)` (+6 dB at 10, -4 at 6, -17.5 at 3, -39
+     at 1), keeping the old top. The "CORNHOLE (down the steps)" sign floating between the
+     patio and the yard is gone. The hot tub's jets sign now sits in front of its post (the
+     post poked through its face). The teal guest's tube top is narrower: its top edge 2 cm
+     lower, its hem 5 cm higher (`TUBE_TOP_DOWN`, `TUBE_HEM_UP` in hot_tub_guest.gd). New
+     views `tub_panel` and `tub_panel_side`. Her stretch of bench is 2 cm higher too
+     (`SEAT_RAISE[1]` in hot_tub.gd).
+19. **Sky choices (2026-12-04, branch `ambience-updates`)**.
+   - The owner downloaded eight Sketchfab skyboxes (GLB) and asked for a panel on the patio to
+     pick the sky. See "Sky" in section 5.
+   - Seven are CC-BY 4.0 panoramas on a sphere or faceted ball. The image was taken out of
+     each (the GLBs are kept in the git-ignored `models/skies/source/`), flipped right way up
+     (glTF stores them upside down) and the 8192 px ones scaled to 4096 x 2048. Credits are in
+     CREDITS.md.
+   - The eighth, `night_stars.glb`, is Minecraft's star field extracted from the game, so it
+     isn't used; Starry night is our own shader instead.
+   - The panel first had a Button3D (box and label) per sky: 22 draw calls. It's 4 now (see
+     section 5).
+   - New screenshot views: `sky_panel`, `sky_panel_far`, `sky_<0..8>` (each sky over the
+     yard) and `skysun_<0..8>` (looking along each sky's light). `--zfight` still finds 54.
+   - The test has 104 checks: the sky starts as Sunset, a panel press loads a panorama for
+     both players with its sun in place, quick re-picks end on the last one, starry night,
+     the full state, and back to Sunset.
 
 ---
 

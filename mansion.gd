@@ -93,6 +93,23 @@ var anchors := {
 	"hot_tub": [Vector3(8.0, -0.05, 26.0), -PI / 2],   # steps face west, toward the cornhole
 	"speaker_l": [Vector3(-1.95, 0, 7.85), 0.0],   # between the doorway and the columns
 	"speaker_r": [Vector3(1.95, 0, 7.85), 0.0],
+	"sky_panel": [Vector3(4.875, 0, 7.75), 0.0],   # in the first arch right of the back door, between the columns
+	# Yard speakers on stands: just off the hot tub deck's north edge, facing the tub and a little
+	# toward the steps, and beside the cornhole lane (west of the stepping stones) facing it.
+	"speaker_tub": [Vector3(6.2, -0.05, 23.05), -0.35],
+	"speaker_cornhole": [Vector3(-3.1, -0.05, 28.0), PI / 2],
+	# Small speakers on the lounge mantel (its top is at y 1.375), between the vases and the
+	# candlesticks, facing the room.
+	"speaker_mantel_l": [Vector3(-20.13, 1.375, -0.73), PI / 2],
+	"speaker_mantel_r": [Vector3(-20.13, 1.375, 0.73), PI / 2],
+	"mantel_volume": [Vector3(-20.0, 1.7, 0), PI / 2],   # their controls, over the clock
+	# Speakers in the games room ceiling (its underside is at y 4.5), clear of the light panels,
+	# and their volume plate on the wall beside the door, facing in.
+	"ceiling_speaker_0": [Vector3(-4.0, 4.5, -12.5), 0.0],
+	"ceiling_speaker_1": [Vector3(4.0, 4.5, -12.5), 0.0],
+	"ceiling_speaker_2": [Vector3(-4.0, 4.5, -21.5), 0.0],
+	"ceiling_speaker_3": [Vector3(4.0, 4.5, -21.5), 0.0],
+	"games_volume": [Vector3(2.1, 1.35, -7.2), PI],
 	"pool": [POOL, WATER_Y],
 }
 ## Which room a point is in (by floor area), for "where's my friend".
@@ -1536,5 +1553,4 @@ func _grounds() -> void:
 	for i in 9:
 		stones.append(Transform3D(Basis(Vector3.UP, rng.randf_range(-0.4, 0.4)), Vector3(-1.4 + 0.25 * sin(i * 1.7), -0.045, 22.4 + i * 1.0)))
 	_s(Kit.add_multimesh(self, Kit.rbox_mesh(Vector3(0.6, 0.04, 0.45), 0.08), stones, Kit.tmat(Color("b3aa9c"), "plaster", 2.0, 0.9)))
-	_sign(Vector3(0, 1.4, 20.95), PI, "CORNHOLE  (down the steps)", 0.16, Color(1, 0.95, 0.8))
 	Kit.omni(self, Vector3(0, 3.0, 28.0), Color(1.0, 0.8, 0.55), 0.5, 9.0)

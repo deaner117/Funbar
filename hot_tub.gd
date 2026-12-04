@@ -52,8 +52,9 @@ const PIT := Rect2(-1.0, Z_BACK - 1.15, 2.0, 0.9)   # the service pit's floor (x
 const BAR_HOME := Vector3(0, FLOOR_Y, Z_BACK - 0.65)
 const SEATS := 6
 ## How much higher each seat's stretch of bench is than BENCH_Y (seat order as seat_transform):
-## the bather's is raised so her arm rests on the lip from a natural shoulder height.
-const SEAT_RAISE := [0.0, 0.0, 0.07, 0.0, 0.0, 0.0]
+## the bather's is raised so her arm rests on the lip from a natural shoulder height, and the
+## teal guest's by 2 cm, so she sits a little higher in the water.
+const SEAT_RAISE := [0.0, 0.02, 0.07, 0.0, 0.0, 0.0]
 const GUEST_SEAT := 2   # where the guest hot_tub_bather.gd sits: left side, middle
 const GUEST2_SEAT := 1  # where the realistic guest (hot_tub_guest.gd) sits: back right, by the bar
 const SITTER_A := 0.85  # where the guest on the lip (hot_tub_sitter.gd) sits: front right, clear
@@ -486,12 +487,14 @@ func _build() -> void:
 
 	_build_bar(cedar, lip_m, steel, xbo, xbf)
 
-	# Control panel on a post at the front corner of the deck.
+	# Control panel on a post at the front corner of the deck. The sign is fixed to the post's
+	# front face (its back 2 mm off it), not through it: the post used to poke out of its front.
 	var post := Vector3(1.6, 0, 2.5)
 	Kit.add_rbox(self, Vector3(0.09, 1.05, 0.09), post + Vector3(0, DECK_Y + 0.52, 0), cedar, 0.015)
-	Kit.add_rbox(self, Vector3(0.46, 0.36, 0.04), post + Vector3(0, DECK_Y + 1.12, 0), skirt, 0.015)
+	var sign_z := 0.045 + 0.002 + 0.02
+	Kit.add_rbox(self, Vector3(0.46, 0.36, 0.04), post + Vector3(0, DECK_Y + 1.12, sign_z), skirt, 0.015)
 	var panel := Node3D.new()
-	panel.position = post + Vector3(0, DECK_Y + 1.12, 0.025)
+	panel.position = post + Vector3(0, DECK_Y + 1.12, sign_z + 0.025)
 	add_child(panel)
 	Kit.add_label(panel, "HOT TUB", 0.06, Vector3(0, 0.12, 0.002), 0.0, Color(1.0, 0.9, 0.7))
 	Kit.add_label(panel, "walk on in", 0.03, Vector3(0, 0.06, 0.002), 0.0, Color(0.95, 0.9, 0.8))

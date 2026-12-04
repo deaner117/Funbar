@@ -247,12 +247,104 @@ func _run() -> void:
 	await _wait(0.5)
 	check(b.modules["jb"].song == 3 and b.modules["jb"].playing, "jukebox: picking a song plays it for Bob too")
 
+	# Speaker zones: Patio 2, Yard 2, Games Room 4, Lounge 2 (plus the jukebox).
+	var ajb: Node = a.modules["jb"]
+	var bjb: Node = b.modules["jb"]
+	check([ajb.speaker_count(0), ajb.speaker_count(1), ajb.speaker_count(2), ajb.speaker_count(3)] == [2, 2, 4, 2],
+		"zones: speakers per zone %s" % [[ajb.speaker_count(0), ajb.speaker_count(1), ajb.speaker_count(2), ajb.speaker_count(3)]])
+	# Only speakers in earshot decode the music: on the lawn, the yard's and the patio's play.
+	a.place_at(Vector3(0, 0, 28.0), 0.0)
+	await _wait(0.4)
+	check(ajb.speakers_playing(1) == 2 and ajb.speakers_playing(0) == 2 and ajb.speakers_playing(2) == 0 and ajb.speakers_playing(3) == 0,
+		"zones: on the lawn, yard and patio speakers play, games room and mantel don't (%d %d %d %d)" % [ajb.speakers_playing(0),
+		ajb.speakers_playing(1), ajb.speakers_playing(2), ajb.speakers_playing(3)])
+	# Turning a zone down from one of its speakers turns it down for Bob too.
+	ajb.step_zone(1, -3)
+	await _wait(0.4)
+	var bsp: AudioStreamPlayer3D = bjb._speakers.filter(func(s: Array) -> bool: return s[1] == 1)[0][0]
+	check(bjb.zone_level[1] == 3 and is_equal_approx(bsp.volume_db, bjb.zone_db(1) + 1.0) and bjb.zone_db(1) < bjb.zone_db(0),
+		"zones: Alice turns the yard down to 3, Bob's yard speakers are quieter (%.1f dB)" % bsp.volume_db)
+	# In the games room the ceiling speakers play; muting the zone stops them, for both.
+	a.place_at(Vector3(0, 0, -15.0), 0.0)
+	await _wait(0.4)
+	check(ajb.speakers_playing(2) == 4, "zones: in the games room its 4 ceiling speakers play")
+	ajb.toggle_zone_mute(2)
+	await _wait(0.4)
+	check(bjb.zone_muted[2] and ajb.speakers_playing(2) == 0 and bjb.zone_db(2) <= -80.0, "zones: muting the games room silences it for both")
+	# The menu's Music page: a song and the Lounge's mute, pressed like buttons.
+	a.menu.open_at(a.camera.global_transform)
+	a.menu.show_page("Music")
+	var pressed: bool = (a.menu._song_buttons[5] as Node).press()
+	await _wait(0.4)
+	check(pressed and bjb.song == 5 and bjb.playing, "music page: picking song 6 plays it for Bob")
+	var lounge_mute: Node = null
+	for zc: Node in a.menu._pages["Music"].get_children():
+		if zc.get("zone") == 3:
+			lounge_mute = zc._mute
+	check(lounge_mute != null and lounge_mute.press(), "music page: the Lounge row has a Mute button")
+	await _wait(0.4)
+	check(bjb.zone_muted[3] and is_equal_approx(bjb._player.volume_db, -80.0), "music page: muting the lounge mutes Bob's jukebox")
+	lounge_mute.press()
+	a.menu.close()
+	await _wait(0.4)
+	check(not bjb.zone_muted[3], "music page: and unmuting it")
+	# A joiner gets the zones in the full state.
+	bjb.set_zone(1, 9, true)
+	bjb.handle(ajb.full_state(), a.my_slot)
+	check(bjb.zone_level[1] == 3 and not bjb.zone_muted[1] and bjb.zone_muted[2], "zones: the full state carries every zone")
+	# The mantel speakers' controls pop up when you walk up to the fireplace.
+	var popup: Node3D = null
+	for zc: Node in ajb.zone_controls:
+		if zc.near > 0.0:
+			popup = zc
+	a.place_at(Vector3(-19.2, 0, 0.0), PI / 2)
+	await _wait(0.2)
+	var shown := popup != null and popup.visible
+	a.place_at(Vector3(0, 0, 4.0), 0.0)
+	await _wait(0.2)
+	check(shown and not popup.visible, "zones: the mantel's controls show at the fireplace and hide away from it")
+	ajb.toggle_zone_mute(2)
+	ajb.step_zone(1, 3)
+	await _wait(0.3)
+
 	# Gym: scoreboard and gravity are shared.
 	a.modules["gy"]._on_points(0, 3)
 	a.modules["gy"]._on_planet(2)
 	await _wait(0.5)
 	check(b.modules["gy"].home == 3, "gym: Bob's scoreboard shows HOME 3")
 	check(b.modules["gy"].planet == 2 and is_equal_approx(b.modules["bb"].balls[0].gravity_scale, 1.62 / 9.81), "gym: Moon gravity on Bob's balls")
+
+	# Sky: the patio panel picks the sky (and its sun) for everyone.
+	var asky: Node = a.modules["sky"]
+	var bsky: Node = b.modules["sky"]
+	check(asky.current == 0 and b.env.sky.sky_material is ProceduralSkyMaterial, "sky: both start with the sunset sky")
+	asky._buttons[4].press()   # Savanna: a panorama, loaded on a thread
+	for i in 40:
+		if not asky.loading() and not bsky.loading() and bsky.current == 4:
+			break
+		await _wait(0.1)
+	var pano := func(m: Main, file: String) -> bool:
+		var sm: Material = m.env.sky.sky_material
+		return sm is PanoramaSkyMaterial and (sm as PanoramaSkyMaterial).panorama != null \
+			and (sm as PanoramaSkyMaterial).panorama.resource_path.ends_with(file)
+	check(pano.call(a, "savanna.jpg") and pano.call(b, "savanna.jpg"), "sky: Savanna loads and shows for Alice and Bob")
+	check(b.sun.global_basis.z.y > 0.7 and is_equal_approx(b.sun.light_energy, 1.3), "sky: Bob's sun is high, where Savanna's painted sun is")
+	asky.pick(1)
+	asky.pick(3)   # picked again before the first one loaded: the last pick wins
+	for i in 40:
+		if not asky.loading() and not bsky.loading() and bsky.current == 3:
+			break
+		await _wait(0.1)
+	check(pano.call(a, "forest_clearing.jpg") and pano.call(b, "forest_clearing.jpg"), "sky: quick picks end on the last one, for both")
+	asky.pick(7)   # Starry night: drawn in code, at once
+	await _wait(0.5)
+	check(b.env.sky.sky_material is ShaderMaterial and bsky.current == 7 and b.sun.light_energy < 0.5, "sky: starry night (and its dim moonlight) for Bob")
+	bsky.set_sky(2, true)
+	bsky.handle(asky.full_state(), a.my_slot)
+	check(bsky.current == 7 and b.env.sky.sky_material is ShaderMaterial, "sky: the full state carries the sky")
+	asky.pick(0)
+	await _wait(0.5)
+	check(bsky.current == 0 and b.env.sky.sky_material is ProceduralSkyMaterial, "sky: back to sunset")
 
 	# Chairs: a moved chair moves for Bob.
 	var ch: Node = a.modules["fu"].chairs[0]
