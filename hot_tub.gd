@@ -23,14 +23,14 @@ const HotTubSitter := preload("res://hot_tub_sitter.gd")
 
 const GROUND := 0.05      # the player's floor (world y 0) in local coordinates
 const DECK_Y := 0.12      # top of the deck
-const DECK := Rect2(-2.0, -3.0, 4.0, 6.6)   # deck x, z (mansion cuts the lawn out under it)
-const R := 1.35           # the round sides' inside face: a circle about (0, ZC)
+const DECK := Rect2(-2.5, -3.35, 5.0, 6.95)   # deck x, z (mansion cuts the lawn out under it)
+const R := 1.755          # the round sides' inside face: a circle about (0, ZC) (was 1.35: 30% roomier)
 const ZC := 0.1
 const WALL := 0.12
 const RO := R + WALL      # outside of the walls
 const RF := RO + 0.04     # outside of the cedar facing above the deck
 const RL := RO + 0.1      # outer edge of the lip
-const Z_BACK := -0.95     # the straight back wall, under the bar counter
+const Z_BACK := ZC - 1.365   # the straight back wall, under the bar counter (scaled with R)
 const Z_FRONT := 2.5      # the inside of the front wall: the sill you step over into the tub
 const RIM_Y := 0.43       # top of the walls; the lip sits on them
 const LIP_TOP := RIM_Y + 0.06
@@ -38,7 +38,7 @@ const WATER_Y := 0.35
 const DEPTH := 0.92       # chest-high sitting on a chair, waist-high standing
 const FLOOR_Y := WATER_Y - DEPTH
 const BENCH_Y := FLOOR_Y + 0.57   # seat height: high enough that a guest's elbows reach the lip
-const BENCH_R := 0.95     # the benches curve along the sides, from BENCH_R out to the wall,
+const BENCH_R := R - 0.4  # the benches curve along the sides, from BENCH_R out to the wall,
 const BENCH_A := Vector2(0.85, 2.2)   # between these angles on each side
 const STAIR_HALF := 0.6   # stairs: |x| < STAIR_HALF, in an alcove at the front
 # Treads down from the sill (LIP_TOP) to the floor, about 18 cm each: [inner edge z, top].
@@ -51,10 +51,15 @@ const COUNTER_Z := Vector2(Z_BACK - 0.25, Z_BACK + 0.18)
 const PIT := Rect2(-1.0, Z_BACK - 1.15, 2.0, 0.9)   # the service pit's floor (x, z), at FLOOR_Y
 const BAR_HOME := Vector3(0, FLOOR_Y, Z_BACK - 0.65)
 const SEATS := 6
+## How much higher each seat's stretch of bench is than BENCH_Y (seat order as seat_transform):
+## the bather's is raised so her arm rests on the lip from a natural shoulder height.
+const SEAT_RAISE := [0.0, 0.0, 0.07, 0.0, 0.0, 0.0]
 const GUEST_SEAT := 2   # where the guest hot_tub_bather.gd sits: left side, middle
 const GUEST2_SEAT := 1  # where the realistic guest (hot_tub_guest.gd) sits: back right, by the bar
 const SITTER_A := 0.85  # where the guest on the lip (hot_tub_sitter.gd) sits: front right, clear
-const SITTER_R := 1.41  # of the stair rail (angle and radius as lip_point)
+const SITTER_R := R + 0.06   # of the stair rail (angle and radius as lip_point)
+## Beers waiting on the lip (grabbable props, see beer_homes): angles round the tub.
+const BEERS := [1.3, -0.95]
 const LIGHTS := [
 	["OFF", Color(0, 0, 0)],
 	["AQUA", Color(0.2, 0.85, 1.0)],
@@ -152,6 +157,10 @@ var guest2: Node3D  # hot_tub_guest.gd
 var guest3: Node3D  # hot_tub_sitter.gd
 var jets := true
 var light_mode := 1
+## Whether the guests (the bathers and the guest on the lip) are out. They start away and come
+## out for everyone when someone presses GUESTS behind the bar; while away they're hidden and
+## not posed, so they cost nothing.
+var guests_on := false
 
 var _water: MeshInstance3D
 var _water_mats: Array[ShaderMaterial] = []   # see-through, refracting
@@ -160,6 +169,8 @@ var _light: OmniLight3D
 var _hum: AudioStreamPlayer3D
 var _jets_b: Button3D
 var _lights_b: Button3D
+var _guests_b: Button3D
+var _guest_panel: Node3D   # the GUESTS button's mount, behind the bar
 var _applied := 0.0   # how far the local player's view is lowered right now
 var _t := 0.0
 
@@ -192,6 +203,7 @@ func setup(anchor: Array) -> void:
 	var all := [guest, guest2, guest3].filter(func(g: Node3D) -> bool: return g != null)
 	for g: Node3D in all:
 		g.buddies = all.filter(func(o: Node3D) -> bool: return o != g)
+	_show_guests()
 
 
 ## The lip, for a guest resting her arms on it (world): a point on a ring of radius r about the
@@ -228,7 +240,8 @@ func bar_config() -> Dictionary:
 	for i in 6:
 		homes.append(Vector3(0.7 - i * 0.28, 0.945, -0.45))
 	return {"prefix": "bt2", "walk": Vector2(-0.6, 0.6), "serve": Vector2(0.66, 1.112),
-		"customers": Vector2(0.85, 2.6), "drink_homes": homes, "layers": Kit.VIS_OUTDOOR}
+		"customers": Vector2(0.85, 2.6), "drink_homes": homes, "layers": Kit.VIS_OUTDOOR,
+		"order_button": true}
 
 
 # ---------------------------------------------------------------- shape
@@ -338,10 +351,16 @@ func _build() -> void:
 	_slab(Vector3(-xs, bottom, Z_FRONT), Vector3(xs, RIM_Y, zf), acrylic)
 	_rslab(Vector3(-STEP_HALF, GROUND - 0.05, zf + 0.04), Vector3(STEP_HALF, STEP_TOP, STEP_Z), cedar, 0.02, Kit.LAYER_FURNITURE)
 	_slab(Vector3(-xbo, bottom, zb), Vector3(xbo, COUNTER_TOP - 0.06, Z_BACK), acrylic)
-	# Benches curving round the sides, so people sitting on them face each other.
-	var bench := _arc(BENCH_R, BENCH_A.x, BENCH_A.y)
-	bench.append_array(_arc(R + 0.02, BENCH_A.y, BENCH_A.x))
-	_pair(bench, FLOOR_Y - 0.02, BENCH_Y, acrylic)
+	# Benches curving round the sides, so people sitting on them face each other: a stretch per
+	# seat, each at its own height (SEAT_RAISE).
+	var span := (BENCH_A.y - BENCH_A.x) / (SEATS / 2.0)
+	for i in SEATS:
+		var a1 := BENCH_A.y - span * (i / 2)
+		var bench := _arc(BENCH_R, a1 - span, a1)
+		bench.append_array(_arc(R + 0.02, a1, a1 - span))
+		if i % 2 == 0:
+			bench = _mx(bench)
+		Kit.add_prism(self, bench, FLOOR_Y - 0.02, seat_height(i), acrylic)
 	# Stairs.
 	for st: Array in STAIRS:
 		var e: float = st[0]
@@ -392,11 +411,6 @@ func _build() -> void:
 	for i in towels.size():
 		Kit.add_rbox(self, Vector3(0.42, 0.07, 0.3), Vector3(-1.55, DECK_Y + 0.035 + i * 0.07, 2.5), Kit.tmat(towels[i], "fabric", 6.0, 1.0), 0.03, 0,
 			Vector3(0, 0.15 * (i - 1), 0))
-	var glass := Kit.mat(Color(0.85, 0.95, 1.0), 0.05, 0.3)
-	for a: float in [1.3, -2.0]:
-		var gp := Vector3(1.45 * sin(a), LIP_TOP + 0.07, ZC + 1.45 * cos(a))
-		Kit.add_cylinder(self, 0.035, 0.14, gp, glass, 0, 0.042, 12)
-		Kit.add_cylinder(self, 0.033, 0.09, gp + Vector3(0, -0.02, 0), Kit.mat(Color(0.95, 0.45, 0.2), 0.3), 0, 0.038, 12)
 
 	# Jets in the round walls above the benches, LED strips along the bench fronts, a light below.
 	var jets_tf: Array[Transform3D] = []
@@ -497,7 +511,7 @@ func _build() -> void:
 	add_child(_hum)
 	Kit.vis_layers = prev
 	# One mesh per material: the Quest is limited by draw calls.
-	var skip: Array = [water, panel]
+	var skip: Array = [water, panel, _guest_panel]
 	skip.append_array(leds)
 	Kit.merge_static(self, skip, func(_p: Vector3) -> String: return "tub")
 
@@ -551,6 +565,13 @@ func _build_bar(cedar: Material, lip_m: Material, steel: Material, xbo: float, x
 	for b: Array in [[Vector3(-xbf, -1.0, COUNTER_Z.x), Vector3(xbf, 2.5, Z_BACK)], [Vector3(p0.x - WALL, -1.0, p0.y - WALL - 0.1), Vector3(p1.x + WALL, 2.5, p0.y)],
 			[Vector3(p0.x - WALL - 0.05, -1.0, p0.y), Vector3(p0.x + 0.05, 2.5, COUNTER_Z.x)], [Vector3(p1.x - 0.05, -1.0, p0.y), Vector3(p1.x + WALL + 0.05, 2.5, COUNTER_Z.x)]]:
 		_slab(b[0], b[1], null, Kit.LAYER_BLOCKER).visible = false
+	# The GUESTS switch, on the back of the bottle shelf (facing the lawn behind the bar).
+	_guest_panel = Node3D.new()
+	_guest_panel.position = Vector3(0, DECK_Y + 0.3, shelf_z - 0.12 - 0.012)
+	_guest_panel.rotation.y = PI
+	add_child(_guest_panel)
+	_guests_b = Button3D.new("GUESTS", Vector2(0.3, 0.11), Color(0.55, 0.32, 0.16), _on_guests)
+	_guest_panel.add_child(_guests_b)
 
 
 ## Three seconds of looping bubbling: rumbling brown noise plus random little "blups".
@@ -631,8 +652,23 @@ func seat_transform(i: int) -> Transform3D:
 	var s := -1.0 if i % 2 == 0 else 1.0
 	var a := lerpf(BENCH_A.y, BENCH_A.x, (float(i / 2) + 0.5) / (SEATS / 2.0))
 	var out := Vector3(s * sin(a), 0, cos(a))
-	var pos := out * (BENCH_R + 0.12) + Vector3(0, BENCH_Y, ZC)
+	var pos := out * (BENCH_R + 0.12) + Vector3(0, seat_height(i), ZC)
 	return global_transform * Transform3D(Basis.looking_at(-out), pos)
+
+
+## The top of seat i's stretch of bench (local).
+static func seat_height(i: int) -> float:
+	return BENCH_Y + float(SEAT_RAISE[i])
+
+
+## Where the beers on the lip start (world): standing on it, halfway across, at BEERS' angles.
+## main adds them as props ("beer"), so they can be picked up, drunk from and put down anywhere.
+func beer_homes() -> Array[Transform3D]:
+	var out: Array[Transform3D] = []
+	for a: float in BEERS:
+		var r := (R - 0.04 + RL) / 2.0
+		out.append(global_transform * Transform3D(Basis.IDENTITY, Vector3(r * sin(a), LIP_TOP + 0.002, ZC + r * cos(a))))
+	return out
 
 
 # ---------------------------------------------------------------- buttons and effects
@@ -649,8 +685,19 @@ func _on_lights() -> void:
 	main.send(_set_msg())
 
 
+func _on_guests() -> void:
+	set_guests(not guests_on)
+	main.send(_set_msg())
+
+
+## Brings the guests out (on) or sends them away, here only (_on_guests also tells the others).
+func set_guests(on: bool) -> void:
+	guests_on = on
+	_apply()
+
+
 func _set_msg() -> Dictionary:
-	return {"t": "ht_set", "j": jets, "l": light_mode}
+	return {"t": "ht_set", "j": jets, "l": light_mode, "g": guests_on}
 
 
 func _apply() -> void:
@@ -665,7 +712,16 @@ func _apply() -> void:
 			_hum.play()
 		elif not jets:
 			_hum.stop()
+	_show_guests()
 	_refresh_buttons()
+
+
+## Shows or hides the guests (guests_on); hidden ones aren't posed either.
+func _show_guests() -> void:
+	for g: Node3D in [guest, guest2, guest3]:
+		if g:
+			g.visible = guests_on
+			g.process_mode = Node.PROCESS_MODE_INHERIT if guests_on else Node.PROCESS_MODE_DISABLED
 
 
 func _water_param(n: String, v: Variant) -> void:
@@ -686,6 +742,8 @@ func _refresh_buttons() -> void:
 	_jets_b.active = jets
 	_lights_b.set_text(LIGHTS[light_mode][0])
 	_lights_b.active = light_mode != 0
+	_guests_b.set_text("GUESTS %s" % ("ON" if guests_on else "OFF"))
+	_guests_b.active = guests_on
 
 
 func _ready() -> void:
@@ -704,6 +762,12 @@ func _process(delta: float) -> void:
 			_water.material_override = wm
 
 
+## Where the menu's Travel > Hot Tub puts you: on the deck at the foot of the steps, facing the
+## tub. [position (world), yaw]
+func travel_spot() -> Array:
+	return [global_transform * Vector3(0, 0, Z_FRONT + 0.9), rotation.y]
+
+
 ## Whether a point (a head) is over the water, inside the tub's walls.
 func head_over_water(p: Vector3) -> bool:
 	var l := to_local(p)
@@ -719,11 +783,12 @@ func handle(msg: Dictionary, _from: int) -> void:
 		"ht_set", "ht_full":
 			jets = bool(msg.get("j", jets))
 			light_mode = clampi(int(msg.get("l", light_mode)), 0, LIGHTS.size() - 1)
+			guests_on = bool(msg.get("g", guests_on))
 			_apply()
 
 
 func full_state() -> Dictionary:
-	return {"t": "ht_full", "j": jets, "l": light_mode}
+	return {"t": "ht_full", "j": jets, "l": light_mode, "g": guests_on}
 
 
 func on_identity_changed(_old_id: int, _new_id: int) -> void:

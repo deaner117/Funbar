@@ -109,6 +109,9 @@ var structure: Array[Node3D] = []
 var chairs: Array = []
 var _floats: Array[Node3D] = []
 var _t := 0.0
+## The optical-illusion canvases: [MeshInstance3D, live ShaderMaterial, still material (once
+## baked), rooms (Rect2) where the live one is drawn].
+var _art: Array = []
 
 
 func build() -> void:
@@ -128,8 +131,80 @@ func build() -> void:
 	for f in find_children("*", "Node3D", false, false):
 		if f is Fire:
 			skip.append(f)
+	for a: Array in _art:
+		skip.append(a[0])   # each has its own material anyway; kept so it can be switched
 	var merged := Kit.merge_static(self, skip, room_at, structure)
 	print("Mansion: merged %d meshes" % merged)
+	_bake_art.call_deferred()
+
+
+## Renders each optical illusion once into a small texture (256 px high, unshaded), for a cheap
+## still material to show from other rooms: the procedural shader is costly per pixel, and the
+## Grand Hall's are in view through the patio door from the whole back yard.
+func _bake_art() -> void:
+	var vps: Array[SubViewport] = []
+	for a: Array in _art:
+		var canvas: MeshInstance3D = a[0]
+		var size: Vector2 = (canvas.mesh as QuadMesh).size
+		var vp := SubViewport.new()
+		vp.own_world_3d = true
+		vp.size = Vector2i(roundi(256.0 * size.x / size.y), 256)
+		vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+		vp.debug_draw = Viewport.DEBUG_DRAW_UNSHADED
+		var cam := Camera3D.new()
+		cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+		cam.size = size.y
+		cam.position = Vector3(0, 0, 1)
+		vp.add_child(cam)
+		var quad := MeshInstance3D.new()
+		quad.mesh = canvas.mesh
+		quad.material_override = a[1]
+		vp.add_child(quad)
+		add_child(vp)
+		vps.append(vp)
+	await RenderingServer.frame_post_draw
+	await RenderingServer.frame_post_draw
+	for i in vps.size():
+		var img := vps[i].get_texture().get_image()
+		vps[i].queue_free()
+		if img == null or img.is_empty():
+			continue
+		img.generate_mipmaps()
+		var still := StandardMaterial3D.new()
+		still.albedo_texture = ImageTexture.create_from_image(img)
+		still.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+		still.roughness = 0.8
+		_art[i][2] = still
+
+
+## Live artworks only in the room you're in.
+func _update_art() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var at := Vector2(cam.global_position.x, cam.global_position.z)
+	for a: Array in _art:
+		if a[2] == null:
+			continue
+		var live := art_live
+		if not live:
+			for r: Rect2 in a[3]:
+				live = live or r.has_point(at)
+		var want: Material = a[1] if live else a[2]
+		if (a[0] as MeshInstance3D).material_override != want:
+			(a[0] as MeshInstance3D).material_override = want
+
+
+## Every artwork live, wherever you are (for screenshots that compare the two).
+var art_live := false
+
+
+## How many artworks are drawn live right now, and how many there are.
+func art_counts() -> Vector2i:
+	var n := 0
+	for a: Array in _art:
+		n += 1 if (a[0] as MeshInstance3D).material_override == a[1] else 0
+	return Vector2i(n, _art.size())
 
 
 func set_structure_visible(on: bool) -> void:
@@ -146,6 +221,7 @@ func room_at(p: Vector3) -> String:
 
 func _process(delta: float) -> void:
 	_t += delta
+	_update_art()
 	for i in _floats.size():
 		var f := _floats[i]
 		f.position.y = WATER_Y + 0.02 + 0.015 * sin(_t * 1.3 + i * 2.0)
@@ -441,8 +517,13 @@ func _plant(pos: Vector3, size_k := 1.0) -> void:
 ## A framed optical-illusion artwork (Illusions.INFO[kind]) hung on a wall, facing along +z
 ## turned by yaw: a moulded gold frame with a linen liner, a brass picture light above and a
 ## brass plaque with the title underneath.
-func _painting(pos: Vector3, yaw: float, size: Vector2, kind: int, plaque := true) -> void:
+## The live (procedural) artwork is only drawn while you're in one of the rooms named in live_in
+## (default: the room it faces into); from anywhere else it shows a still picture of itself
+## (see _bake_art).
+func _painting(pos: Vector3, yaw: float, size: Vector2, kind: int, plaque := true, live_in: Array = []) -> void:
 	var p := _pivot(pos, yaw)
+	if live_in.is_empty():
+		live_in = [room_at(pos + Vector3(sin(yaw), 0, cos(yaw)))]
 	var gold := Kit.mat(Color(0.86, 0.66, 0.26), 0.32, 0.45)
 	var gold_dark := Kit.mat(Color(0.6, 0.43, 0.15), 0.4, 0.4)
 	var fw := 0.11
@@ -467,6 +548,10 @@ func _painting(pos: Vector3, yaw: float, size: Vector2, kind: int, plaque := tru
 	canvas.position = Vector3(0, 0, 0.024)
 	canvas.layers = Kit.vis_layers
 	p.add_child(canvas)
+	var where: Array[Rect2] = []
+	for rn: String in live_in:
+		where.append(rooms[rn])
+	_art.append([canvas, canvas.material_override, null, where])
 	# Picture light: a brass arm and a hood with a warm glowing strip.
 	var brass := Kit.mat(Color(0.7, 0.55, 0.28), 0.25, 0.9)
 	Kit.add_box(p, Vector3(0.05, 0.05, 0.04), Vector3(0, size.y / 2.0 + fw + 0.06, 0.02), brass)
@@ -982,7 +1067,8 @@ func _lounge() -> void:
 	var fire := Fire.new(0.95, 2.4, false)
 	fire.position = Vector3(face_x - 0.3, 0.06, 0)
 	add_child(fire)
-	_painting(Vector3(-20.21, 2.35, 0), PI / 2, Vector2(1.3, 0.9), 13, false)
+	# Over the fireplace: in view from the Grand Hall through the doorway, so live there too.
+	_painting(Vector3(-20.21, 2.35, 0), PI / 2, Vector2(1.3, 0.9), 13, false, ["Lounge", "Grand Hall"])
 	_painting(Vector3(-18.6, 2.35, 6.77), PI, Vector2(1.5, 1.1), 9)
 	_painting(Vector3(-7.23, 2.35, -4.0), -PI / 2, Vector2(1.3, 1.3), 7)
 	_painting(Vector3(-7.23, 2.35, 4.0), -PI / 2, Vector2(1.6, 1.1), 4)

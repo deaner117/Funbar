@@ -26,14 +26,17 @@ const ALIASES := {
 	"HandMiddle1": "Mid1", "HandIndex1": "Index1", "HandPinky1": "Pinky1",
 	"UpLeg": "Thigh", "Leg": "Calf", "Foot": "Foot", "ToeBase": "ToeBase", "Toe_End": "BigToe1",
 }
+## How much each finger of her hand on her thigh bends toward the palm at each joint (radians,
+## the last joint 0.7 of it); see _curl_fingers.
+const FINGER_CURL := [["Index", 0.05], ["Middle", 0.07], ["Ring", 0.09], ["Pinky", 0.11], ["Thumb", -0.2]]
 ## Bones whose vertices are never painted (arms and head).
-const UNPAINTED := ["Shoulder", "Arm", "ForeArm", "Hand", "Neck", "Head"]
+const UNPAINTED := ["Arm", "ForeArm", "Hand", "Head"]
 
 
 func setup(seat: Transform3D, tub: Node3D) -> void:
 	global_transform = seat
 	_tub = tub
-	_thigh_top = 0.09
+	_thigh_top = 0.15   # her hand flat on her thigh, clear of it (tests/_multi.gd checks)
 	var ps := load(BATHER_SCENE) as PackedScene
 	if ps == null:
 		push_warning("Hot tub bather model missing")
@@ -116,24 +119,29 @@ uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, r
 uniform vec3 suit : source_color;
 uniform vec3 apex;      // the bust's front-most point: |x|, height, depth (rest pose, metres)
 uniform float band_y;   // the crease under the bust
-uniform float neck_y;   // where the halter straps reach the neck
+uniform float neck_y;   // the base of the neck
+uniform float neck_z;   // the neck's middle, front to back
 uniform float mid_z;    // front/back divide
 uniform float crotch_y;
-uniform float hip_y;    // top of the bottoms at the side
+uniform float hip_y;    // top of the old full-cut bottoms at the side
 uniform float hip_w;    // half the hips' width there
-uniform mat3 to_world;  // her frame (which the rest pose shares) to world
 
 varying vec4 rp;        // rest-pose position (y up, front -z); w 0 where never painted
+
+const float STRING = 0.0045;   // half the width of every string and strap
+// The nipples sit a little outside the bust's front-most point, so the cups are centred this far
+// further out (metres).
+const float CUP_OUT = 0.02;
+const float CUP_SCALE = 1.2;   // cup width against the first, smaller cut
+const float CUP_BULGE = 0.01;  // how far the outer side of each cup bows out (metres)
 
 void vertex() {
 	rp = CUSTOM0;
 	// Under the fabric the nipples flatten: push the skin in a few millimetres right round the
 	// bust's front-most points.
-	float d = length(vec2(abs(CUSTOM0.x), CUSTOM0.y) - apex.xy);
+	float d = length(vec2(abs(CUSTOM0.x) - CUP_OUT, CUSTOM0.y) - apex.xy);
 	VERTEX -= NORMAL * 0.01 * smoothstep(0.03, 0.0, d) * CUSTOM0.w * step(CUSTOM0.z, mid_z);
 }
-
-float lt(float v, float e, float f) { return 1.0 - smoothstep(e - f, e + f, v); }
 
 float seg(vec2 p, vec2 a, vec2 b) {
 	vec2 pa = p - a;
@@ -141,39 +149,59 @@ float seg(vec2 p, vec2 a, vec2 b) {
 	return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
 }
 
+// Signed distance into the triangle abc (positive inside, metres), for a counter-clockwise abc.
+// The edge bc bows outward by up to `bulge` metres at its middle, so a cup's outer side follows
+// the round of the breast instead of cutting straight across it.
+float tri(vec2 p, vec2 a, vec2 b, vec2 c, float bulge) {
+	vec2 e0 = normalize(b - a);
+	vec2 e1 = normalize(c - b);
+	vec2 e2 = normalize(a - c);
+	float t = clamp(dot(p - b, c - b) / dot(c - b, c - b), 0.0, 1.0);
+	float d0 = e0.x * (p.y - a.y) - e0.y * (p.x - a.x);
+	float d1 = e1.x * (p.y - b.y) - e1.y * (p.x - b.x) + bulge * 4.0 * t * (1.0 - t);
+	float d2 = e2.x * (p.y - c.y) - e2.y * (p.x - c.x);
+	return min(d0, min(d1, d2));
+}
+
 void fragment() {
 	vec3 p = rp.xyz;
 	vec2 q = vec2(abs(p.x), p.y);
-	float f = max(length(fwidth(p)) * 0.7, 0.0008);
-	float front = lt(p.z, mid_z, 0.01);
-	// Top: a band right round under the bust; cups (round below, to a point above); a small
-	// centre knot; halter straps from the cups' points up to the neck.
-	float band = lt(abs(p.y - band_y), 0.012, f);
-	vec2 c = q - apex.xy;
-	float rx = apex.x - 0.012;
+	float f = max(length(fwidth(p)) * 0.6, 0.0006);
+	bool front = p.z < mid_z;
+	// Every piece is a distance into it (metres, positive inside), so they all share one edge
+	// and one trim, and join without seams.
+	// Top: a string band right round under the bust; a triangle cup over each breast; halter
+	// strings from the cups' points up the sides of the neck and round the back of it.
+	float d = STRING - abs(p.y - (band_y + 0.002));
 	float ry = apex.y - band_y;
-	vec2 r2 = vec2(c.x > 0.0 ? rx * 0.82 : rx, ry);   // narrower toward the side, so it rounds off
-	float lower = lt(length(c / r2), 1.0, f * 10.0);
-	float upper = lt(c.y / (ry * 1.25) + abs(c.x + 0.006) / (rx * 0.92), 1.0, f * 10.0);
-	float cup = (c.y < 0.0 ? lower : upper) * front;
-	float knot = lt(q.x, 0.016, f) * lt(abs(p.y - (band_y + ry * 0.6)), ry * 0.6, f) * front;
-	vec2 peak = vec2(apex.x - 0.006, apex.y + ry * 1.2);
-	float strap = lt(seg(q, peak, vec2(0.05, neck_y)), 0.007, f) * front;
-	float top = max(max(band, cup), max(knot, strap)) * step(band_y - 0.03, p.y);
-	// Bottoms: up to hip_y (a touch lower in front, 5 cm higher at the back), and down from a
-	// leg line that runs from the crotch out and up to the hip.
-	float back = 1.0 - front;
-	float t = clamp((q.x - 0.03) / (hip_w - 0.03), 0.0, 1.0);
-	float leg = mix(crotch_y - 0.02, hip_y - mix(0.035, 0.03, back), t * t * (3.0 - 2.0 * t) * 0.85 + t * 0.15);
-	float bottoms = lt(p.y, hip_y - 0.01 * front + 0.05 * back, f) * (1.0 - lt(p.y, leg, f));
-	float suit_mask = max(top, bottoms) * rp.w;
+	// Each cup is scaled CUP_SCALE across about its centre and a little less in height (its
+	// bottom stays on the band).
+	float cx = apex.x + CUP_OUT;
+	float cb = band_y - 0.002;
+	vec2 c0 = vec2(cx - (apex.x - 0.012) * CUP_SCALE, cb);
+	vec2 c1 = vec2(cx + (apex.x - 0.012) * 0.68 * CUP_SCALE, cb);
+	vec2 peak = vec2(cx - 0.006 * CUP_SCALE, cb + (apex.y + ry * 0.85 - cb) * (1.0 + (CUP_SCALE - 1.0) * 0.5));
+	vec2 tie = vec2(0.04, neck_y + 0.03);
+	if (front) {
+		d = max(d, tri(q, c0, c1, peak, CUP_BULGE));
+		d = max(d, STRING - seg(q, peak, tie));
+	}
+	if (p.z > neck_z - 0.035 && q.x < 0.065) {
+		d = max(d, STRING - abs(p.y - tie.y));
+	}
+	// Bottoms: a string round the hips, and a small panel front and back narrowing down to the
+	// crotch (the back one a little wider).
+	float sy = hip_y - 0.025;
+	d = max(d, STRING - abs(p.y - sy));
+	float bottom = crotch_y - 0.03;
+	float t = clamp((p.y - bottom) / (sy - bottom), 0.0, 1.0);
+	float wide = mix(0.02, hip_w * (front ? 0.42 : 0.55), t * t * 0.4 + t * 0.6);
+	d = max(d, min(sy + STRING - p.y, min(wide - q.x, p.y - bottom)));
+	float suit_mask = smoothstep(-f, f, d) * rp.w;
+	// A slightly darker trim along every edge.
+	float trim = mix(0.78, 1.0, smoothstep(0.0012, 0.003, d));
 	vec3 skin = texture(albedo_tex, UV).rgb;
-	ALBEDO = mix(skin, suit, suit_mask);
-	// The cups shade as smooth moulded shells rather than the skin under them.
-	vec3 cc = vec3(sign(p.x) * apex.x, apex.y, apex.z + rx * 0.9);
-	vec3 n = (p - cc) / vec3(rx * rx, ry * ry * 1.2, rx * rx * 0.8);
-	vec3 shell = normalize((VIEW_MATRIX * vec4(to_world * normalize(n), 0.0)).xyz);
-	NORMAL = normalize(mix(NORMAL, shell, cup * rp.w * 0.7));
+	ALBEDO = mix(skin, suit * trim, suit_mask);
 	ROUGHNESS = mix(0.6, 0.5, suit_mask);
 	SPECULAR = mix(0.3, 0.4, suit_mask);
 }
@@ -270,11 +298,11 @@ func _paint_bikini(mi: MeshInstance3D, src: BaseMaterial3D) -> void:
 	mat.set_shader_parameter("apex", apex)
 	mat.set_shader_parameter("band_y", band_y)
 	mat.set_shader_parameter("neck_y", neck.y - 0.01)
+	mat.set_shader_parameter("neck_z", neck.z)
 	mat.set_shader_parameter("mid_z", hips.z)
 	mat.set_shader_parameter("crotch_y", crotch_y)
 	mat.set_shader_parameter("hip_y", hip_y)
 	mat.set_shader_parameter("hip_w", hip_w)
-	mat.set_shader_parameter("to_world", global_basis)
 	mi.set_surface_override_material(0, mat)
 	if OS.is_debug_build():
 		print("bather bikini: apex %s band %.3f crotch %.3f hips %.3f wide %.3f neck %.3f mid z %.3f" % [apex, band_y, crotch_y, hip_y, hip_w, neck.y, hips.z])
@@ -303,9 +331,83 @@ func _pose(delta: float) -> void:
 	_turn("Spine02", Vector3.RIGHT, -0.03 + 0.012 * sin(_t * 1.5 + 1.0))
 	for s: float in [-1.0, 1.0]:
 		_bench_legs(s, 0.08)
-	_arm_on_lip(-1.0)
+	# Elbow just onto the lip's inner edge and the collarbone straight out, so the upper arm goes
+	# out to her side (about 45 degrees back) rather than straight behind her; the elbow bent so
+	# the wrist is 6 cm out over the water and the hand dangles clear of the edge.
+	_arm_on_lip(-1.0, 0.04, 0.0, -0.06)
 	_hand_on_thigh(1.0)
+	_fidget(delta, [["lip", -1.0], ["thigh", 1.0], ["kick", -1.0], ["kick", 1.0]])
 	_look_around(delta)
+
+
+## Her hand on side s resting on her thigh in a relaxed, neutral way: the wrist almost in line
+## with the forearm, the palm turned down onto the thigh, the fingers pointing on toward the knee
+## and curled a little. (hot_tub_sitter.gd's version turns the palm back and bends the wrist to
+## lay it flat, which on this rig left the hand on its edge with the wrist cocked.)
+func _hand_on_thigh(s: float) -> void:
+	var side := _side(s)
+	_reach(side + "Upperarm", side + "Forearm", side + "Hand", _thigh_spot(s),
+		global_basis * Vector3(s * 1.0, -0.2, 0.6), Vector3.FORWARD)
+	var inv := _sk.global_basis.inverse()
+	var fore := (_wpos(side + "Hand") - _wpos(side + "Forearm")).normalized()
+	var thigh := (_wpos(side + "Calf") - _wpos(side + "Thigh")).normalized()
+	# The palm faces down, tipped a little toward her other leg (round the top of the thigh).
+	var palm := (-global_basis.y + global_basis.x * -s * 0.25).normalized()
+	var dir := fore * 0.45 + thigh * 0.55
+	dir = (dir - palm * dir.dot(palm) * 0.8).normalized()
+	_orient(_b[side + "Hand"], inv * (_wpos(side + "Mid1") - _wpos(side + "Hand")), _palm[side], inv * dir, inv * palm)
+	_curl_fingers(side, inv * palm)
+
+
+## Turns bone b (skeleton space) so its direction to its child, cur_dir, goes to want_dir, and
+## the palm (rest_palm, a direction fixed to the bone in the rest pose) to want_palm, as far as
+## it can with want_dir held.
+func _orient(b: int, cur_dir: Vector3, rest_palm: Vector3, want_dir: Vector3, want_palm: Vector3) -> void:
+	var g := _sk.get_bone_global_pose(b)
+	var cur_palm := (g.basis * _sk.get_bone_global_rest(b).basis.inverse()) * rest_palm
+	var a := _frame(cur_dir, cur_palm)
+	var w := _frame(want_dir, want_palm)
+	_rotate(b, (w * a.inverse()).get_rotation_quaternion())
+
+
+## An orthonormal basis with x along dir and y as near to up as it can be.
+static func _frame(dir: Vector3, up: Vector3) -> Basis:
+	var x := dir.normalized()
+	var y := (up - x * up.dot(x)).normalized()
+	return Basis(x, y, x.cross(y))
+
+
+## Eases the fingers of the hand on side toward a relaxed rest (palm: skeleton space): each
+## finger bent only slightly toward the palm, a little more toward the little finger, and the
+## thumb lifted out from under them (a negative curl turns it away from the palm).
+func _curl_fingers(side: String, palm: Vector3) -> void:
+	var lr := "Left" if side == "L_" else "Right"
+	for finger: Array in FINGER_CURL:
+		var chain: Array[int] = []
+		for i in [1, 2, 3, 4]:
+			var b := _bone_named("mixamorig_%sHand%s%d" % [lr, finger[0], i])
+			if b < 0:
+				break
+			chain.append(b)
+		for i in chain.size() - 1:
+			var g := _sk.get_bone_global_pose(chain[i])
+			var d := (_sk.get_bone_global_pose(chain[i + 1]).origin - g.origin).normalized()
+			var axis := d.cross(palm)
+			if axis.length() < 0.01:
+				continue
+			_rotate(chain[i], Quaternion(axis.normalized(), float(finger[1]) * (1.0 if i < 2 else 0.7)))
+
+
+var _named := {}
+
+
+## A bone's index by its name before the rig's numeric suffix ("mixamorig_LeftHandIndex1"), or -1.
+func _bone_named(prefix: String) -> int:
+	if _named.is_empty():
+		for k in _sk.get_bone_count():
+			var n := _sk.get_bone_name(k)
+			_named[n.substr(0, n.rfind("_"))] = k
+	return _named.get(prefix, -1)
 
 
 ## The front-most depth of the body (z) at height y, in a strip at the bust's |x|.

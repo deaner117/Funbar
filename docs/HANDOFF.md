@@ -169,11 +169,12 @@ Wake the headset first if it's asleep (`adb shell input keyevent KEYCODE_WAKEUP`
 app never renders and no "Bench:" lines come. To measure without the hot tub guest, also
 `adb shell run-as com.homebrew.hangoutmansion touch files/noguest` (remove it afterwards);
 `noguest1`, `noguest2` and `noguest3` leave out one guest each (bather, realistic guest, lip guest).
+In play the guests start away (history item 16), but the benchmark brings them out.
 Numbers at the tub vary a few fps from run to run with where the idle headset happens to
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`75 passed, 0 failed`):
+`85 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -408,7 +409,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      and a flat **solid cedar lip** with a furniture-layer collider, so a can put down on it
      stays. `floor_drop()` follows the steps.
    - Then, at the owner's request, it was made smaller and **rounded**: the sides are arcs of
-     radius 1.35 m about (0, `ZC`) (about 2.7 m across), with curved benches on both sides so
+     radius 1.35 m about (0, `ZC`) (about 2.7 m across; later 1.755 m, see 14), with curved benches on both sides so
      people sitting face each other (`seat_transform()` gives 6 spots); the stair alcove and
      the straight back under the bar stayed. The curved walls, benches, tile band, lip, cedar
      facing and the deck around them are `Kit.add_prism()` shapes (a polygon extruded, smooth
@@ -615,6 +616,98 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      `_flat_strips` in mansion.gd), evenly spaced with a dash at each end, as one mesh. The
      three-point line is now 6.4 m out (it nearly touched the free-throw circle), with straight
      corner runs to the baseline. Screenshot views `gym_court` and `tiki_sign`.
+14. **A roomier tub, seat heights, and beers on the lip (2026-12-03)**.
+   - The round part is 30% bigger: `R` 1.35 → 1.755 m, with `Z_BACK` (the straight back
+     under the bar) scaled to match. The steps and the front stayed where they were, so the
+     lowest treads now reach into the round part. The realistic guest's arm-on-lip radii are
+     now relative to `R`, and at the bigger radius her right hand rests on the lip beside the
+     bar counter instead of in it.
+   - Each seat has its own bench height: `SEAT_RAISE` (metres above `BENCH_Y`, one per seat)
+     and `seat_height(i)`. The bench is built in one stretch per seat. The bather's seat
+     (`GUEST_SEAT` 2) is 10 cm up (later 7 cm), so her shoulder sits above the elbow she has on
+     the lip. Before, it was hunched up to the lip.
+   - The bather's hand on her thigh was sinking up to 6 cm into it. Her `_thigh_top` is now
+     0.15 (the wrist 15 cm above the thigh bone), which leaves a gap of about 1 cm.
+   - The two glasses on the lip are now **grabbable beers** (`"beer"` props from
+     `HotTub.beer_homes()`, added in main.gd after `ht.setup`). Each is a clear pint glass with
+     amber beer, a foam head and a few bubbles, and "Cheers" works with it as with a can.
+   - The test now has 78 checks. They skin the guests' meshes on the CPU to make sure the
+     bather's hand doesn't sink into her thigh and the realistic guest's hands are clear of the
+     counter (`_verts`, `_into_thigh` in `_multi.gd`). They also pick up a beer.
+   - The close-up screenshot views were moved out with the guests. New views:
+     `tub_bather_arm`, `tub_bather_hand`, `tub_guest2_bar` and `tub_beer`.
+15. **Swimwear, fidgets, an order button, and art drawn only where you are (2026-12-03)**.
+   - The realistic guest (`hot_tub_guest.gd`) now wears a **tube top**: a mesh of its own,
+     built at setup by `_tube_top()` from her body's rest pose. Rings from the crease under her
+     bust to 6.5 cm above it each follow the torso's convex outline, so the fabric bridges her
+     cleavage instead of dipping into it. Up and down, each side follows the outermost
+     straight-line envelope, so the fabric runs straight from the bust's fullest point to each
+     hem. The hems are rolled in a little. Every tube vertex is skinned like the nearest torso
+     vertex (same Skin, same skeleton), so it moves with her. The skin under it is painted the
+     suit colour, in case it pokes through. Her old painted top had straps that stopped dead
+     at her shoulders and an edge that broke up at the armpits. One draw call, about 1.3k
+     triangles.
+   - The bather's painted bikini (`hot_tub_bather.gd`) is about half the fabric now: triangle
+     cups, a string band, halter strings that go up the sides of her neck and round the back,
+     and string bottoms with small front and back panels. Every piece is a signed distance in
+     the shader, so they all share one edge and one trim and join without seams. The cups no
+     longer get the shiny moulded-shell shading that made them look different from the
+     straps. The neck and shoulder bones are no longer masked out, which is what cut the
+     straps off at her neck. The cups are centred `CUP_OUT` (2 cm) outside the bust's
+     front-most point, because her nipples sit further out than that. They are `CUP_SCALE`
+     (1.2) wider than the first cut, and their outer edge bows out by `CUP_BULGE` (1 cm) to
+     follow the side of the bust.
+   - The bather's arm on the lip was pointing almost straight back (its direction was 0.99
+     backward). `_arm_on_lip(s, elbow_in, clav_back)` now takes how far onto the lip the
+     elbow rests and how far back the collarbone swings. For her they are 4 cm and 0 (the
+     realistic guest keeps 12 cm and 0.22), so her upper arm goes out to the side, about 45°
+     back. Her seat came down 3 cm (`SEAT_RAISE` 0.07), so she sits a little deeper. A fourth
+     argument, `wrist_in`, puts her wrist 6 cm out over the water (-0.06), so her elbow bends
+     more and her hand dangles clear of the tub's edge instead of sinking into it. The test
+     checks that her hand has no vertices in the lip or wall.
+   - The bather's hand on her thigh has its own `_hand_on_thigh` in hot_tub_bather.gd. The
+     sitter's version turns the palm back and bends the wrist to lay the hand flat, but on this
+     rig (palms toward the legs in the rest pose) that left the hand on its edge with the
+     wrist cocked. Now `_orient()` turns the hand straight to its target frame: the wrist
+     nearly in line with the forearm, the palm down on the thigh, and the fingers on toward the
+     knee. `_curl_fingers()` curls each finger a little, more toward the little finger. New
+     view: `tub_bather_hand_close`.
+   - **Fidgets** (`_fidget()` in hot_tub_guest.gd): every 4 to 11 s, one of the bench guests
+     lifts a forearm off the lip and over the water, swishes a hand off her thigh through the
+     water (the bather), or kicks a foot out. Each lasts about 2 s and eases in and out. The
+     guest on the lip doesn't use them; she already swings her legs. `fidgets = false` holds a
+     guest still (the test does this for the resting-pose checks). `start_fidget(kind, side)`
+     starts one at once. Screenshot views: `tub_fidget_arm`, `_thigh`, `_kick` and `_kick2`.
+   - The **tub bartender serves only on request**: `order_button` in her config puts an ORDER
+     A DRINK button (`Button3D`) on a stand on the counter (`order_at`, in the bar's frame).
+     Pressing it sends `bt2_o` to the host, who queues the order and serves it if you're at the
+     bar ("Come on up to the bar" if you're not). The arcade bartender still serves anyone who
+     comes up without a drink. Screenshot view: `swim_bar_order`.
+   - **Optical-illusion art only where you are**: the procedural shader costs a lot per pixel,
+     and the Grand Hall's six are in view through the patio door from the whole back yard.
+     `mansion._bake_art()` renders each one once at startup into a 256 px-high texture
+     (SubViewport, orthographic camera, unshaded). Each canvas shows that still picture unless
+     you're in one of its `live_in` rooms (by default the room it faces into). The lounge's
+     painting over the fireplace is also live from the Grand Hall. The canvases are left out of
+     `merge_static` so their material can be switched. The screenshot log now prints "n/14
+     artworks live", and there's a `hall_from_patio` view.
+   - The test has 81 checks: no drink until you order, then one; and the fidgets move a foot
+     and a hand.
+16. **Guests on request, and Hot Tub in the travel menu (2026-12-03)**.
+   - The three guests (bather, realistic guest, the one on the lip) are still built at
+     startup, but they start **away**: hidden and with processing off, so they cost no draw
+     calls or posing. A **GUESTS** button on the back of the bar's bottle shelf (on the deck
+     behind the Tiki Tub bar, facing the lawn) brings them out or sends them away for
+     everyone. It's hot_tub.gd's `guests_on`, sent with jets and lights in `ht_set` / `ht_full`
+     (`"g"`), so late joiners get it too. `set_guests(on)` sets it locally. The screenshot
+     views bring the guests out, except `tub_guests_off` and `tub_guests_button`.
+   - **Travel > Hot Tub** in the menu (six rooms now; "Go to my friend" moved to its own row
+     below) puts you on the deck at the foot of the steps, facing the tub (`travel_spot()`).
+     Screenshot view: `menu_travel`.
+   - The bather's hand on her thigh is eased: the fingers barely bend (`FINGER_CURL`), and her
+     thumb lifts out from under them instead of tucking in.
+   - The test has 85 checks: the guests are away at the start, come out for both players when
+     Alice presses GUESTS, and Travel > Hot Tub puts her by the steps.
 
 ---
 

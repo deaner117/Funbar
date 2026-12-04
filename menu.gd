@@ -126,12 +126,12 @@ func _build_home(p: Node3D) -> void:
 
 func _build_travel(p: Node3D) -> void:
 	_text(p, "Go to a room:", 0.026, Vector3(0, 0.15, 0), Color(0.7, 0.7, 0.75))
-	var rooms := ["Grand Hall", "Game Room", "Gym", "Lounge", "Patio"]
+	var rooms := ["Grand Hall", "Game Room", "Gym", "Lounge", "Patio", "Hot Tub"]
 	for i in rooms.size():
 		var pos := Vector3(-0.19 + (i % 2) * 0.38, 0.08 - (i / 2) * 0.085, 0)
 		_button(p, rooms[i], Vector2(0.34, 0.07), pos, KEY, _on_travel.bind(rooms[i]))
-	_friend_button = _button(p, "Go to my friend", Vector2(0.34, 0.07), Vector3(0.19, -0.09, 0), GO, _on_friend)
-	_where = _text(p, "", 0.024, Vector3(0, -0.19, 0), Color(0.85, 0.85, 0.9), W - 0.08)
+	_friend_button = _button(p, "Go to my friend", Vector2(0.34, 0.07), Vector3(0, -0.175, 0), GO, _on_friend)
+	_where = _text(p, "", 0.024, Vector3(0, -0.25, 0), Color(0.85, 0.85, 0.9), W - 0.08)
 	_where.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
