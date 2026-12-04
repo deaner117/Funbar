@@ -9,6 +9,7 @@ extends SceneTree
 const Main := preload("res://main.gd")
 const Voice := preload("res://voice.gd")
 const Kit := preload("res://kit.gd")
+const Upstairs := preload("res://upstairs.gd")
 
 var server := "ws://127.0.0.1:8787"
 var passed := 0
@@ -52,6 +53,26 @@ func _hand(m: Main) -> FakeHand:
 
 func _wait(sec: float) -> void:
 	await create_timer(sec).timeout
+
+
+## Walks m's head to `to` (x, z) in small steps, the way a player's head moves: the body
+## follows it, stopped by walls, and the floor follows the body. Gives up when a step gets it
+## no nearer (a wall). Returns the floor heights it stood on, in order.
+func _walk(m: Main, to: Vector2) -> PackedFloat32Array:
+	var floors := PackedFloat32Array()
+	var last := INF
+	for i in 600:
+		var cam := m.camera.global_position
+		var d := to - Vector2(cam.x, cam.z)
+		if d.length() < 0.01 or d.length() > last - 0.002:
+			break
+		last = d.length()
+		d = d.limit_length(0.07)
+		m.origin.global_position += Vector3(d.x, 0, d.y)
+		await physics_frame
+		await physics_frame
+		floors.append(m.floor_level)
+	return floors
 
 
 ## [visuals under root, how many of them are drawn (layers not 0)].
@@ -353,6 +374,21 @@ func _run() -> void:
 	bsky.set_sky(2, true)
 	bsky.handle(asky.full_state(), a.my_slot)
 	check(bsky.current == 7 and b.env.sky.sky_material is ShaderMaterial, "sky: the full state carries the sky")
+	# The second panel, in the upstairs hallway's end wall, picks for everyone too, and both
+	# panels show the same choice.
+	var n_sky: int = asky.SKIES.size()
+	var up_b: Node3D = asky._buttons[n_sky + 2]   # Cloudy day
+	up_b.press()
+	for k in 100:
+		if not asky.loading() and not bsky.loading() and bsky.current == 2:
+			break
+		await _wait(0.1)
+	var sels: Array = []
+	for pn: Dictionary in bsky._panels:
+		sels.append((pn["select"] as Node3D).position.is_equal_approx(bsky._cell_pos(2, bsky.Z_SELECT)))
+	check(asky._panels.size() == 2 and up_b.global_position.y > Upstairs.TOP + 1.0 and up_b.global_position.x > 1.4
+		and pano.call(b, "cloudy_day.jpg") and sels == [true, true],
+		"sky: the panel in the upstairs hallway's wall picks Cloudy day for Bob, and both his panels mark it")
 	asky.pick(0)
 	await _wait(0.5)
 	check(bsky.current == 0 and b.env.sky.sky_material is ProceduralSkyMaterial, "sky: back to sunset")
@@ -800,6 +836,291 @@ func _run() -> void:
 	a.place_at(Vector3(deck.x, 0, deck.z), 0.0)
 	await _wait(0.3)
 	check(absf(a.origin.position.y) < 0.001, "hot tub: walking out puts Alice back at ground level")
+
+	# The secret room behind the lounge's middle bookshelf. Locked, the shelf can't be taken hold
+	# of and nothing of the room is drawn from the lounge.
+	var asr: Node = a.modules["sr"]
+	var bsr: Node = b.modules["sr"]
+	var secret_rect: Rect2 = a.mansion.rooms["Secret Room"]
+	var secret_drawn := func(m: Node) -> Vector2i:
+		var n := Vector2i.ZERO
+		for v in m.mansion.find_children("*", "GeometryInstance3D", true, false):
+			var sv := v as GeometryInstance3D
+			var at: Vector3 = (sv.global_transform * sv.get_aabb()).get_center()
+			if sv.visible and secret_rect.has_point(Vector2(at.x, at.z)) and at.y < Upstairs.TOP - 0.5:   # not the hallway over it
+				n.x += 1
+				n.y += 1 if sv.layers != 0 else 0
+		return n
+	a.place_at(Vector3(-16.5, 0, -3.5), 0.0)
+	await _wait(0.4)
+	var sd: Vector2i = secret_drawn.call(a)
+	var shelf_front: Vector3 = asr.shelf.to_global(Vector3(0.9, 1.2, 0.21))
+	check(sd.x > 3 and sd.y == 0 and asr.door_distance(shelf_front) == INF and not asr.unlocked and not bsr.unlocked,
+		"secret room: locked, the shelf can't be pulled and none of the room is drawn from the lounge (%d of %d)" % [sd.y, sd.x])
+	var lights_ok := true
+	for l in a.find_children("*", "Light3D", true, false):
+		var lm: int = (l as Light3D).light_cull_mask
+		if lm != Kit.VIS_SECRET and lm & Kit.VIS_SECRET != 0:
+			lights_ok = false
+	check(lights_ok, "secret room: no light but its own lamp reaches its layer")
+	# The book starts in one of the free spots on the three shelves; dropped onto a spot on an
+	# outer shelf, it stays there (their shelves collide too).
+	var start_ok := false
+	for k in a.mansion.BOOK_SLOTS.size():
+		start_ok = start_ok or asr.book.global_position.distance_to(asr.slot_xf(k).origin) < 0.03
+	var slot0: Transform3D = asr.slot_xf(0)
+	a.modules["pr"].place(asr.book, Transform3D(slot0.basis, slot0.origin + Vector3(0, 0.03, 0)))
+	asr.book.freeze = false
+	await _wait(1.0)
+	check(start_ok and asr.book.global_position.distance_to(slot0.origin) < 0.015,
+		"secret room: the book starts in a free spot, and stands on the west shelf when put there (%.3f off)" % asr.book.global_position.distance_to(slot0.origin))
+	# Alice takes the two-tone book off the shelf and opens it: both see it open.
+	var book: Node3D = asr.book
+	var bbook: Node3D = bsr.book
+	var book_h := _hand(a)
+	book_h.global_position = book.to_global(Vector3(0, 0.05, 0.13))
+	a.try_grab(book_h)
+	check(book_h.held == book, "secret room: Alice takes the book off the shelf by its spine")
+	book_h.global_position += Vector3(0, -0.2, 0.6)
+	a.modules["pr"].prop_trigger(book, book_h)
+	await _wait(0.6)
+	var to_eye: Vector3 = (a.camera.global_position - book.global_position).normalized()
+	check(asr._open and bsr._open and asr._keypad.visible and book.global_basis.x.dot(to_eye) > 0.9,
+		"secret room: the book opens for both (keypad showing), turned to face Alice (%.2f)" % book.global_basis.x.dot(to_eye))
+	asr.type_code("12345")
+	await _wait(0.4)
+	check(not asr.unlocked and not bsr.unlocked, "secret room: a wrong code does nothing")
+	asr.type_code("69420")
+	await _wait(0.8)
+	check(asr.unlocked and bsr.unlocked and absf(asr.angle - asr.CRACK) < 0.002 and absf(bsr.angle - bsr.CRACK) < 0.002,
+		"secret room: 69420 unlocks it and the shelf springs open a crack for both (%.3f, %.3f)" % [asr.angle, bsr.angle])
+	sd = secret_drawn.call(a)
+	check(sd.y > 0, "secret room: through the crack the room is drawn (%d of %d)" % [sd.y, sd.x])
+	a.release(book_h)
+	await _wait(0.4)
+	check(not asr._open and not bsr._open, "secret room: let go of, the book closes for both")
+	asr.set_home_slot(asr.DOOR_SLOT)
+	await _wait(0.4)
+	check(bbook.global_position.distance_to(book.home.origin) < 0.03, "secret room: the book back on its shelf for Bob too")
+	# Alice pulls the shelf open by its front edge, 80 degrees past the crack; Bob sees it swing.
+	var dh := _hand(a)
+	dh.global_position = asr.shelf.to_global(Vector3(0.9, 1.2, 0.23))
+	a.try_grab(dh)
+	var hinge: Vector3 = asr.door.global_position
+	var p0 := dh.global_position
+	for k in 8:
+		dh.global_position = hinge + (p0 - hinge).rotated(Vector3.UP, -1.4 * (k + 1) / 8.0)
+		await _wait(0.05)
+	await _wait(0.5)
+	check(dh.held == asr.door and absf(asr.angle - asr.CRACK - 1.4) < 0.03 and absf(bsr.angle - asr.CRACK - 1.4) < 0.05,
+		"secret room: Alice pulls the shelf open, Bob sees it swing (%.2f, %.2f)" % [asr.angle, bsr.angle])
+	check(book.global_position.distance_to(book.home.origin) < 0.03 and bbook.global_position.distance_to(book.home.origin) < 0.05,
+		"secret room: the book on its shelf swings with it")
+	a.release(dh)
+	b.place_at(Vector3(-17.0, 0, -11.0), 0.0)
+	await _wait(0.5)
+	sd = secret_drawn.call(b)
+	check(b.mansion.room_at(b.camera.global_position) == "Secret Room" and sd.y == sd.x,
+		"secret room: Bob walks in and all of it is drawn (%d of %d)" % [sd.y, sd.x])
+	# Put back on the open shelf (another of its spots), the book goes round with it as it shuts.
+	a.modules["pr"].place(book, asr.slot_xf(3))
+	book.freeze = false
+	await _wait(0.5)
+	# Alice pushes it shut and lets go: it latches and locks for both, and the room is hidden.
+	a.try_grab(dh)
+	for k in 8:
+		dh.global_position = hinge + (dh.global_position - hinge).rotated(Vector3.UP, 1.45 / 8.0)
+		await _wait(0.05)
+	a.release(dh)
+	await _wait(0.5)
+	sd = secret_drawn.call(a)
+	check(not asr.unlocked and not bsr.unlocked and asr.angle == 0.0 and bsr.angle < 0.001 and sd.y == 0,
+		"secret room: pushed shut, it locks for both and is hidden again (%.3f, %d drawn)" % [bsr.angle, sd.y])
+	check(book.global_position.distance_to(asr.slot_xf(3).origin) < 0.03,
+		"secret room: a book put back on the open shelf went round with it (%.3f off)" % book.global_position.distance_to(asr.slot_xf(3).origin))
+	# Shut in, Bob presses EXIT: it unlocks and swings open for both, then comes to rest.
+	check(bsr._exit_b.press(), "secret room: Bob presses EXIT inside")
+	await _wait(3.0)
+	check(asr.unlocked and bsr.unlocked and bsr.angle > 0.4 and absf(asr.angle - bsr.angle) < 0.01 and not bsr._swinging,
+		"secret room: EXIT opens it and it swings to a stop for both (%.2f, %.2f)" % [asr.angle, bsr.angle])
+	# Pushed back and let go while moving, it swings on a little the same way.
+	dh.global_position = asr.shelf.to_global(Vector3(0.9, 1.2, 0.23))
+	a.try_grab(dh)
+	var at_grab: float = asr.angle
+	for k in 6:
+		dh.global_position = hinge + (dh.global_position - hinge).rotated(Vector3.UP, 0.06)
+		await _wait(0.05)
+	a.release(dh)
+	var at_release: float = asr.angle
+	await _wait(2.0)
+	check(dh.held == null and at_release < at_grab - 0.2 and asr.angle < at_release - 0.05 and asr.angle > 0.1 and not asr._swinging,
+		"secret room: let go while pushing it, it swings on a little (%.2f let go, stops at %.2f)" % [at_release, asr.angle])
+	# Flung hard, it hits its stop and bounces back a little, the same for Bob.
+	asr.fling(3.0)
+	var hit_stop := false
+	var until := Time.get_ticks_msec() + 1500
+	while Time.get_ticks_msec() < until and not hit_stop:
+		await process_frame
+		hit_stop = asr.angle >= asr.MAX_OPEN - 0.001
+	await _wait(2.5)
+	check(hit_stop and asr.angle < asr.MAX_OPEN - 0.03 and asr.angle > 1.2 and absf(bsr.angle - asr.angle) < 0.01,
+		"secret room: flung open, it bounces off its stop and settles (%.2f, Bob %.2f)" % [asr.angle, bsr.angle])
+	b.place_at(Vector3(0, 0, 4.0), 0.0)
+
+	# Up the stair tower behind the open shelf: Alice walks in from the secret room and round
+	# and up the spiral, the floor rising smoothly under her (a ramp through the treads' middles),
+	# to the hallway at the top.
+	var top: float = Upstairs.TOP
+	a.place_at(Vector3(-17.5, 0, -15.6), 0.0)
+	await _wait(0.2)
+	await _walk(a, Vector2(-17.5, -17.6))
+	check(a.mansion.room_at(a.camera.global_position) == "Stair Tower" and a.floor_level == 0.0,
+		"stairs: Alice walks through the temple doorway into the tower")
+	var climb := PackedFloat32Array()
+	var u: float = PI / 2.0
+	var tw: Vector2 = Upstairs.TOWER
+	var door_top: float = PI / 2.0 + 2.0 * TAU   # the top doorway, over the bottom one
+	while u < door_top:
+		u = minf(u + 0.06, door_top)
+		climb.append_array(await _walk(a, tw + Vector2(cos(u), sin(u)) * 1.35))   # the walking line, half way out
+	var biggest := 0.0
+	var drop := 0.0
+	for i in range(1, climb.size()):
+		biggest = maxf(biggest, climb[i] - climb[i - 1])
+		drop = maxf(drop, climb[i - 1] - climb[i])
+	check(drop == 0.0 and biggest < 0.06 and climb.size() > 100 and absf(a.floor_level - top) < 0.001,
+		"stairs: round and up the spiral, the floor rises smoothly to the top (%.3f m, %d steps, biggest %.3f, drop %.3f)" % [a.floor_level, climb.size(), biggest, drop])
+	await _walk(a, Vector2(-17.5, -16.0))
+	await _walk(a, Vector2(-17.5, -10.0))
+	check(a.mansion.room_at(a.camera.global_position) == "Upper Hall" and a.floor_level == top and absf(a.camera.global_position.y - top - 1.6) < 0.2,
+		"stairs: out of the tower into the upper hallway, standing on its floor (eye %.2f m up)" % a.camera.global_position.y)
+	await _walk(a, Vector2(-14.5, -10.0))
+	check(a.camera.global_position.x < -16.25, "stairs: the hallway's wall stops Alice (%.2f)" % a.camera.global_position.x)
+	# From up there the rooms below and the outdoors (out of sight of the arch) aren't drawn.
+	await _wait(0.3)
+	var rc: Node = a.room_cull
+	var out_shown := 0
+	for un: Array in rc._rooms[rc._outdoor][3]:
+		out_shown += int(un[3])
+	var hall_units := 0
+	for un: Array in rc._rooms[0][3]:
+		hall_units += int(un[3])
+	check(_drawn(a.modules["gy"]).y == 0 and hall_units == 0 and out_shown == 0,
+		"stairs: from the hallway nothing downstairs or outdoors is drawn (%d Grand Hall, %d outdoor units shown)" % [hall_units, out_shown])
+	# Along the hallway and out through the arch onto the balcony.
+	await _walk(a, Vector2(-17.5, 5.7))
+	await _walk(a, Vector2(0.0, 5.7))
+	await _walk(a, Vector2(0.0, 8.0))
+	check(a.camera.global_position.z > 7.9 and a.floor_level == top, "stairs: down the hallway and out through the arch onto the balcony")
+	await _walk(a, Vector2(0.0, 10.5))
+	var rail_z: float = Upstairs.Facade.Z_IN + Upstairs.Facade.BALCONY_D - 0.2
+	check(a.camera.global_position.z < rail_z - 0.15 and a.camera.global_position.z > rail_z - 0.6 and a.floor_level == top,
+		"balcony: its railing stops Alice (%.2f)" % a.camera.global_position.z)
+	a.place_at(Vector3(0.0, top, 8.0), PI)
+	await _wait(0.6)
+	var bav: Node = b.avatars.values()[0]
+	check(bav.head_position().y > top + 1.0, "balcony: Bob sees Alice up on the balcony (her head %.2f m up)" % bav.head_position().y)
+	# Bob, on the patio, sees into the hallway through the arch; from the lounge he sees none of it.
+	b.place_at(Vector3(0.0, 0, 12.0), 0.0)
+	await _wait(0.4)
+	var brc: Node = b.room_cull
+	var hall_shown := 0
+	for un: Array in brc._rooms[brc._east][3]:
+		hall_shown += int(un[3])
+	# Everything upstairs over the floor just inside the arch is drawn (a mesh merged across both
+	# runs of the hallway was once culled as the run south's, out of sight of the arch).
+	var inside := Vector3(0.0, top - 0.05, 6.0)
+	var arch_meshes := 0
+	var arch_hidden := 0
+	for v in b.mansion.find_children("*", "GeometryInstance3D", true, false):
+		var gv := v as GeometryInstance3D
+		var box := gv.global_transform * gv.get_aabb()
+		if gv.visible and box.get_center().y > top - 0.08 and box.grow(0.01).has_point(inside):
+			arch_meshes += 1
+			arch_hidden += int(gv.layers == 0)
+	b.place_at(Vector3(-11.0, 0, 0.0), PI / 2.0)
+	await _wait(0.4)
+	var hall_hidden := true
+	for ri: int in [brc._east, brc._upper]:
+		for un: Array in brc._rooms[ri][3]:
+			if un[3]:
+				hall_hidden = false
+	check(hall_shown > 0 and arch_meshes > 0 and arch_hidden == 0 and hall_hidden,
+		"stairs: from the patio the hallway shows through the arch (%d units, %d of %d by the arch hidden); from the lounge none of it" % [hall_shown, arch_hidden, arch_meshes])
+	# Bob comes to her: he lands up on the balcony too, not on the patio below it.
+	b.travel_to_friend()
+	await _wait(0.3)
+	var bc := b.camera.global_position
+	check(b.floor_level == top and bc.z > 7.1 and bc.z < Upstairs.Facade.Z_IN + Upstairs.Facade.BALCONY_D - 0.1 and absf(bc.x) < 2.1,
+		"balcony: Bob travels to Alice and stands on the balcony with her (%.2f, %.2f)" % [bc.x, bc.z])
+	# The hookah between the chairs, with two hoses: Alice and Bob sit either side of it.
+	var ahk: Node = a.modules["hk"]
+	var bhk: Node = b.modules["hk"]
+	a.place_at(Vector3(-0.45, top, 8.7), 0.0)
+	b.place_at(Vector3(0.45, top, 8.7), 0.0)
+	await _wait(0.3)
+	# Alice takes hose 0, Bob sees her holding it.
+	var hh := _hand(a)
+	hh.global_position = ahk.hoses[0].tip.global_position
+	a.try_grab(hh)
+	await _wait(0.4)
+	check(hh.held == ahk.hoses[0].tip and ahk.is_held(0) and bhk.hoses[0].remote == a.my_slot, "hookah: Alice picks up a hose, Bob sees her holding it")
+	hh.global_position += Vector3(0.1, 0.4, -0.2)
+	await _wait(0.5)
+	check(bhk.hoses[0].tip.global_position.distance_to(ahk.hoses[0].tip.global_position) < 0.05, "hookah: the mouthpiece follows her hand for Bob")
+	# Bob takes the other one.
+	var bhh := _hand(b)
+	bhh.global_position = bhk.hoses[1].tip.global_position
+	b.try_grab(bhh)
+	await _wait(0.4)
+	check(bhh.held == bhk.hoses[1].tip and bhk.is_held(1) and ahk.hoses[1].remote == b.my_slot and ahk.hoses[0].remote == -1,
+		"hookah: Bob takes the second hose while Alice has the first")
+	# Both to their lips at once: both draw (bubbling for both).
+	hh.global_position += a.camera.global_transform * ahk.MOUTH - ahk.tip_end(0)
+	bhh.global_position += b.camera.global_transform * bhk.MOUTH - bhk.tip_end(1)
+	await _wait(1.2)
+	var all_draw := true
+	for m: Node in [ahk, bhk]:
+		for i in 2:
+			all_draw = all_draw and m.hoses[i].drawing
+	check(all_draw and ahk.any_drawing(), "hookah: Alice and Bob draw on it at the same time, both seen by both")
+	# Alice stops after about a second; Bob draws on a few seconds more. Each breathes out a
+	# cloud sized to their draw, and the other sees it.
+	var puffs_a: int = ahk.puffs
+	var puffs_b: int = bhk.puffs
+	hh.global_position += Vector3(0.0, -0.3, 0.3)
+	await _wait(1.2)
+	var alice_k: float = bhk.last_puff_k
+	check(not ahk.hoses[0].drawing and not bhk.hoses[0].drawing and bhk.hoses[1].drawing and ahk.puffs == puffs_a + 1 and bhk.puffs == puffs_b + 1,
+		"hookah: Alice takes hers away and breathes out a puff, Bob sees it and keeps drawing")
+	await _wait(2.0)
+	bhh.global_position += Vector3(0.0, -0.3, 0.3)
+	await _wait(1.2)
+	var bob_k: float = ahk.last_puff_k
+	check(ahk.puffs == puffs_a + 2 and bhk.puffs == puffs_b + 2 and alice_k > 0.0 and bob_k > alice_k * 2.0 and bob_k < 0.4,
+		"hookah: Bob's longer draw breathes out a bigger cloud (%.3f against Alice's %.3f)" % [bob_k, alice_k])
+	check(ahk.cloud_size(0.1) == 0.0 and ahk.cloud_size(0.2) == 0.0 and is_equal_approx(ahk.cloud_size(10.1), 0.5)
+		and ahk.cloud_size(20.0) == 1.0 and ahk.cloud_size(60.0) == 1.0,
+		"hookah: the cloud grows in step with the draw, from the smallest at 0.2 s to the biggest at 20 s")
+	a.release(hh)
+	b.release(bhh)
+	await _wait(1.5)
+	var home_ok := true
+	for m: Node in [ahk, bhk]:
+		for hs: Variant in m.hoses:
+			home_ok = home_ok and hs.tip.transform.origin.distance_to(hs.home.origin) < 0.01 and hs.remote == -1
+	check(hh.held == null and bhh.held == null and home_ok, "hookah: let go, both hoses go back to the pipe for both")
+	# Pulled too far from the pipe, it slips out of her hand.
+	a.try_grab(hh)
+	hh.global_position += Vector3(0, 0, -3.0)
+	await _wait(0.4)
+	check(hh.held == null and not ahk.is_held(0) and bhk.hoses[0].remote == -1, "hookah: pulled too far, the hose slips out of her hand")
+	# Back down: placed on the ground, she's on the ground floor again.
+	a.place_at(Vector3(0, 0, 2.0), 0.0)
+	b.place_at(Vector3(0, 0, 4.0), 0.0)
+	await _wait(0.3)
+	check(a.floor_level == 0.0 and b.floor_level == 0.0 and absf(a.camera.global_position.y - 1.6) < 0.2,
+		"stairs: travelling back down puts them on the ground floor")
 
 	# My room (passthrough) hides the mansion's structure; every node in it must still exist.
 	a.set_passthrough(true)

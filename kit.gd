@@ -12,6 +12,8 @@ const VIS_INDOOR := 1
 const VIS_OUTDOOR := 2       # the sun only lights this visual layer (it has no shadows)
 const VIS_ALL := 3
 const VIS_BAR_FILL := 4      # the swim-up bartender: only the fill light under her counter lights this
+const VIS_SECRET := 8        # the secret room: only its own light lights it (secret_room.isolate_lights)
+const VIS_UPPER := 16        # the stair tower and the upstairs hallway: only their own lights light them
 
 ## Visual layers given to meshes made by the add_* helpers.
 static var vis_layers := VIS_INDOOR

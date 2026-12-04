@@ -32,7 +32,11 @@ as a separate app).
 | Grand Hall | x -7..7, z -7..7, 6 m high | spawn, sofas, coffee table with the **throwable cake**, chandelier with glowing bulbs, welcome board, name sign |
 | Game Room | north, z -19..-7 | air hockey, Connect Four, arcade cabinets, bar with stools/bottles |
 | Gym | east, x 7..21 | basketball hoop, ball rack, scoreboard, bleachers |
-| Lounge | west, x -21..-7 | recessed stone **fireplace with a real fire**, sofas, bookshelves full of books, card table, **jukebox** |
+| Lounge | west, x -21..-7 | recessed stone **fireplace with a real fire**, sofas, bookshelves full of books (the middle one is the secret room's door), card table, **jukebox** |
+| Secret Room | x -21..-14, z -17..-7, 3.6 m high, behind the lounge's middle bookshelf and the games room's bar wall | empty for now; the bookshelf opens with code 69420 typed in the two-tone book (`secret_room.gd`, history item 24); a little marble temple front in its back wall leads to the stair tower |
+| Stair Tower | round, centre x -17.5, z -19.7, inside radius 2.4 m, behind the secret room | a stone spiral staircase (34 steps, 668 degrees, walked as a smooth ramp) up 6.2 m to the upper hallway (`upstairs.gd`, history item 25) |
+| Upper Hall | floor at y 6.2, over the lounge (x -18.7..-16.3, z -17.5..4.6) and along the Grand Hall's south side (to x 1.6, z 4.6..7) | a long hallway with a red runner, lamps, pictures and plants, ending in the arch onto the balcony and a sky panel set into its end wall |
+| Balcony | over the patio door, x -2.2..2.2, z 7.38..9.58, y 6.2, on stone brackets | two Adirondack chairs looking out at the cornhole, angled toward each other, a **hookah** between them you can smoke (`hookah.gd`) |
 | Patio | south, x -10..10, z 7..21 (outdoors, sunset) | sunken **pool** (water shader, ladder, floats), **fire pit** (stone ring, fire, marshmallow stand, woodpile), **gas BBQ** with meat, **drinks cooler**, umbrella tables, loungers, **string lights on wires**, two **outdoor speakers**, a **glass railing** with a 4.4 m opening (`PATIO_GAP`) to the lawn |
 | Lawn | south of the patio, through a gap in the railing | **cornhole** (2 boards, red/blue bags), **hot tub** with steps and a **swim-up bar** (second bartender, `bt2`; tiki torches either side, steps down into its pit) on a deck at x 8, z 26 (`hot_tub.gd`), hedges, flowers, trees |
 
@@ -49,7 +53,13 @@ main.tscn          Just a Node3D with main.gd
 mansion.gd         Builds every room, the patio, pool, string lights and grounds. Exposes
                    spawns, anchors (where games/props go), rooms (for "where's my friend"),
                    structure (nodes hidden in passthrough mode)
-facade.gd          The back of the house: a Greek temple front (columns, arches, pediment)
+facade.gd          The back of the house: a Greek temple front (columns, arches, pediment) and the
+                   balcony over the patio door (BALCONY_Y, BALCONY_D, its brackets and balustrade)
+secret_room.gd     The secret room's bookshelf door, the two-tone book and its keypad, EXIT (module sr)
+upstairs.gd        The stair tower, the upper hallway and the balcony's chairs and colliders, all
+                   static; floor_at() says how high the floor is under you (the spiral's ramp)
+hookah.gd          The hookah on the balcony (module hk): the hose's mouthpiece is a grabbable,
+                   held to your mouth it bubbles, and taken away you breathe out smoke
 fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
 kit.gd             Static helpers: layers, cached materials/meshes, add_box/rbox/cylinder/
                    sphere/label/omni, rounded-box mesh, tube mesh, catenary, MultiMesh,
@@ -99,7 +109,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 118 checks across every system
+                   local relay; 158 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -187,7 +197,7 @@ Numbers at the tub vary a few fps from run to run with where the idle headset ha
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`118 passed, 0 failed`):
+`158 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -216,11 +226,22 @@ menu (Home page) and press Join.
   the origin shifts back. The left stick walks (relative to where you look); the right stick
   snap- or smooth-turns around the camera.
 - `travel(room)` / `place_at()` teleport. The spawn is the Grand Hall at (0, 0, 4).
+- **Floors above the ground** (the spiral stairs, the upper hallway, the balcony): the body
+  stays level and `main.floor_level` is the height of the floor you're on. Each physics tick
+  `Upstairs.floor_at(body xz, floor_level)` gives it: in the tower, a smooth ramp through the
+  middle of each tread (`ramp`, on whichever turn is nearest your current height);
+  elsewhere the top floor if you're upstairs, else 0. `_set_floor` raises the origin (and the body) by the change, the
+  way the hot tub's `floor_drop` lowers you. `place_at(pos)` with pos.y over 0.5 puts you
+  on the floor nearest that height there (0 otherwise), and `travel_to_friend` lands you on
+  your friend's floor. There's no gravity: the balcony's rails and the hallway's walls stop
+  the body, so the only way up or down is the stairs (or travelling).
 
 ### Layers (kit.gd)
 - Physics: STRUCTURE 1 (walls and floors; the body collides), FURNITURE 2 (balls and props
   bounce), BALL 4 (balls and props), UI 8 (laser buttons), BLOCKER 16 (the body only).
-- Visual: VIS_INDOOR 1, VIS_OUTDOOR 2, VIS_ALL 3. The **sun only lights VIS_OUTDOOR**,
+- Visual: VIS_INDOOR 1, VIS_OUTDOOR 2, VIS_ALL 3, VIS_BAR_FILL 4 (the swim-up bartender),
+  VIS_SECRET 8 (the secret room and its temple front), VIS_UPPER 16 (the tower and hallway,
+  lit only by their own lamps). The **sun only lights VIS_OUTDOOR**,
   because it has no shadows and would otherwise shine through roofs. Set `Kit.vis_layers`
   before building outdoor things. Things that move between inside and outside (hands, props,
   fire) use VIS_ALL.
@@ -356,7 +377,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   moulding, door casings and optional wainscot panels.
 - Furniture helpers: `_sofa` (rounded frame, legs, seat and back cushions, throw pillows),
   `_table`, `_chair`, `_plant` (MultiMesh leaves), `_painting`, `_window`, `_floor_lamp`,
-  `_table_lamp`, `_column`, `_umbrella`, `_lounger`, `_books` (a MultiMesh of hundreds of
+  `_table_lamp`, `_column`, `_umbrella`, `_lounger`, `row_books` (a MultiMesh of hundreds of
   books).
 - **Materials**: `Kit.tmat(color, kind, per_m, rough)` gives a colour broken up by a procedural
   greyscale texture applied with world triplanar mapping. Kinds: planks, tiles, pavers, grain,
@@ -408,7 +429,10 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   `ResourceLoader.load_threaded_request` and keeps the old sky up meanwhile; only the current
   one stays in memory (about 8 MB). `set_sky(i, true)` loads at once (tests, screenshots).
 - The panel is a lectern in the first arch right of the back door, between the columns
-  (anchor `sky_panel`). It costs 4 draw calls: the
+  (anchor `sky_panel`). A second one is set into a niche in the upstairs hallway's east end
+  wall, by the arch onto the balcony (`add_wall_panel`, anchor `sky_panel_upstairs`,
+  VIS_UPPER; the niche is cut in `upstairs._hall`). Both are built by `_board` and mark the
+  same sky; `_buttons` holds all their buttons, the patio's nine first. Each costs 4 draw calls: the
   nine thumbnails are one mesh over one image (`models/skies/thumbs.jpg`, names baked in by
   `tests/_skythumbs.gd`), the Button3Ds are invisible hit areas, and two frames behind mark
   the current sky and the hovered one.
@@ -906,7 +930,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    - **Pit steps** (`_build_pit_steps`, `PIT_STEPS`, `PIT_STEPS_Z`): the pit's -x wall (toward
      the house) is gone. The pit floor and back wall now run to the deck's edge, the deck has
      a stairwell hole there, and three 15.5 cm treads (the lip's darker wood) go down from the
-     lawn to the pit floor. Steel guard rails run along both sides on the deck. Blockers stop
+     lawn to the pit floor (the steel guard rails along the sides were taken out). Blockers stop
      you walking off the deck into the stairwell from the side, so the way in is from the lawn
      at the deck's -x edge. `floor_drop` blends from the lawn down the treads to `FLOOR_Y`
      inside the stairwell and the pit. The pit's floor, walls and treads are on
@@ -985,6 +1009,142 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      bend. Each is now one `Kit.smooth_tube_mesh` (12 sides, corners rounded at 0.19 m) going up
      from a flange on the coping, over in an arch and down into the water, like the hot tub's
      handrails. New view `pool_ladder`.
+24. **Secret room (2026-12-04, branch `secret-room`)**. `secret_room.gd` (module `sr`) and
+   `mansion._secret_room()`.
+   - The room: 7 x 10 m, 3.6 m high, north of the lounge (x -21 to -14, z -17 to -7) and behind
+     the games room's bar wall. Empty for now: green plaster over dark panelling, a plank
+     floor, one pendant lamp. `mansion.rooms["Secret Room"]`.
+   - The way in is the lounge's middle bookshelf, now `secret_room.gd`'s (mansion builds only
+     the two outer ones). The lounge's north wall and the room's south wall both have an opening
+     (`Mansion.SECRET_DOOR`: centre x, width 1.9, height 2.95; `_room` takes a door as a
+     `Vector3` for a plain opening with no casing), lined with a wooden jamb 1 cm proud. The
+     shelf's back panel is 6.7 cm thick, reaches 3 mm from the wall and 5 cm past the opening
+     each side, so nothing shows while it's shut.
+   - It's locked until someone finds the **two-tone book** (navy with a crimson band). It starts
+     in one of six free spots on the three bookshelves (`Mansion.BOOK_SLOTS`: the books leave a
+     gap at each), picked at random on each headset; a joiner gets the host's. All three
+     bookshelves' shelves collide, so it (or anything) can be put on any of them. Someone takes it opens it with the **trigger** while holding
+     it (it turns to face you, held under its spine; let go of, it closes), and types **69420**
+     then OK on the keypad in a hollow in its pages (laser and trigger with the other hand). The
+     book is a prop, kind `book` (props.gd: `builders`, `event_handlers` and `half_size` let a
+     module draw a prop kind and handle its events; open/shut are prop events).
+   - Unlocked (`sr_unlock`): a hiss over a thunk, smoke out of the east side and the top, and
+     the shelf springs open 0.06 rad. Then it's grabbable anywhere (`Door` in group
+     `grabbable`): its angle follows the hand round the hinge (front west corner), 0 to 1.8
+     rad, streamed by the holder (`sr_a`, 20 Hz). Pushed shut and let go, it latches and locks
+     again (`sr_lock`). Let go while it's turning, it swings on (`fling`: slowing by `FRICTION`
+     and `DAMP`; off its stop at `MAX_OPEN` it bounces back at `BOUNCE` of its speed; swung
+     shut, it latches), streamed by whoever let it go. Any prop standing on its shelves (ours
+     to move) goes round with it: the colliders turn, but a resting body wouldn't follow.
+   - **EXIT**: a red button on the room's side of the doorway, east of it (laser and trigger).
+     Locked, it unlocks the shelf (hiss, smoke) and swings it to about 85 degrees
+     (`EXIT_PUSH`), so someone shut in without the book can get out.
+   - The shelf turns, so its wood is a copy of the lounge's with object-space (not world)
+     triplanar mapping, merged into one mesh; colliders (furniture, and a blocker for the body)
+     turn with it.
+   - Lights: the room is on its own visual layer, `Kit.VIS_SECRET` (8), and its lamp lights only
+     that; `_isolate_lights` takes the layer out of every other light's mask. So the lamp
+     doesn't shine through onto the lounge or the bar, nor theirs in. (Hands, avatars and props
+     in there are lit by the ambient light only.)
+   - `room_cull.gd` now treats rooms as a tree: the secret room opens off the lounge, and the
+     doorways between two rooms go up to the room they share and down again. A room can have a
+     gate (`sr.is_open`); while it's shut nothing is seen through it, either way, and a gate
+     changing triggers a refresh.
+   - Views `secret_shelf`, `secret_shelf_side`, `secret_shelf_gap`, `secret_book_shelf`,
+     `secret_book_open`, `secret_cracked`, `secret_cracked_side`, `secret_open`, `secret_room`,
+     `secret_room_back`, `secret_exit` (`sr.demo()` / `demo_book()` pose them, with the book on the
+     door's third shelf). The test has 137 checks: locked and hidden, the book starting in a
+     free spot and standing on an outer shelf, opening for both, a wrong code, the code, the
+     crack, pulling it open, walking in, a book put back on the open shelf going round with it,
+     pushing it shut, EXIT, swinging on when let go, and bouncing off the stop.
+
+25. **Stair tower, upper hallway, balcony and hookah (2026-12-04, branch `secret-room`)**. The
+   owner asked for an enclosed spiral staircase at the back of the secret room, its entry in
+   the facade's Greek style, up to a hallway over the lounge and the Grand Hall that leads to
+   the arch and balcony over the patio door; the balcony deeper, with two lawn chairs and a
+   hookah on the floor between them. From mockups they chose the tower behind the secret
+   room's north wall, the balcony on stone brackets but 2.2 m deep (later 2.7 m), Adirondack chairs side by
+   side looking out at the cornhole, and a hookah you can use. `upstairs.gd` (static builders,
+   called from `mansion.build()`), `hookah.gd` (module `hk`), `facade.gd` (the balcony).
+   - **Temple front**: a passage through the secret room's back wall (`Upstairs.ROOM_DOOR`,
+     1.1 x 2.4 m) with marble jambs and casing, two fluted Ionic columns on plinths, an
+     entablature and a pediment (VIS_SECRET, so the room's lamp lights it).
+   - **Tower**: a stone drum (centre `TOWER`, radius `R_IN` 2.4 inside) with a doorway at the
+     bottom (into the passage) and one over it at the top. 34 wedge treads (18.2 cm rise)
+     round a newel, 668 degrees from `PHI0` (112 degrees, just past the bottom door) to `PHI1`
+     (60 degrees, short of the top door), then a 100 degree landing past the top doorway with
+     a brass rail along its open edge. The first 12 treads are solid to the floor;
+     past them a blocker stops you walking under the flight. A helical brass handrail on
+     brackets and two wall lamps. Treads are visuals only: `floor_at()` gives the height
+     (`ramp(u)`, u the angle unwrapped from PHI0), a smooth slope through each tread's middle.
+     (It went ramp, then stepped like the hot tub's steps at the owner's request, which felt
+     jarring on the headset, so back to the ramp.) The tower was widened from 1.9 m inside,
+     29 treads over 650 degrees (21.4 cm rise, a 27 degree walking slope) to the numbers above
+     (about 21 degrees), its axis moved 0.5 m north so the doorways stay where they were.
+   - **Hallway** (VIS_UPPER): an L, run south (`RUN_A`, over the lounge's east side, from the
+     tower to z 4.6) and run east (`RUN_B`, along the Grand Hall's south side to x 1.6). Floor
+     5 mm over the Grand Hall's ceiling, plank floor, red runner, skirting and crown, six wall
+     lamps (VIS_UPPER only), four gilt pictures, two plants (in the corners at the run east's
+     ends; the one by the arch was in the way), and the second sky panel in a niche in the
+     east end wall (`SKY_NICHE`; the wall is five pieces round it). The south wall has the arch
+     (`arch_wall`, half-width `ARCH_HW` 1.01, springing at 7.55) onto the balcony, and the
+     facade's recess wall has the same arch cut into it (`mansion._patio`).
+   - **Balcony** (`facade.gd`): the second floor's middle opening is opened through, the slab is
+     4.4 x 2.7 m (`BALCONY_D`, at first 2.2) on two scrolled stone brackets reaching 2 m out, with balusters and rails; blockers for the
+     rails and for the facade either side of the arch. Two Adirondack chairs at x +-0.8
+     (`CHAIRS_X`, `CHAIRS_Z`) facing south, each turned 30 degrees (`CHAIRS_TURN`) in toward
+     the other (60 between them), in teal-painted wood (world-space texture, so they merge). Every board is a
+     `plank_mesh`: edges rounded right over and ends rounded off in its own plane like a
+     ski's tip (the legs only a little); seat slats 8 mm apart, back slats a few mm apart at
+     the seat fanning to about 2 cm at their half-round tops, which follow a curve. Seen from
+     above the back follows an arc (`BACK_R`, 0.9 m): the outer slats come forward and turn
+     in, and the cross rail behind them is bowed to match. The chairs and hookah sit 25 cm
+     further out than at first, with the deeper balcony.
+   - **Hookah** (`hk`, anchor `hookah` between the chairs): glass base with water, brass
+     stem, clay bowl with glowing coals, and two hoses (`hoses`, each a `Hose`: its port on
+     either side of the stem, its mouthpiece, a `Tip`, grabbable, hung front and back), so
+     two can smoke at once. Holding one, its end within `LIPS` (9 cm) of your mouth (`MOUTH`,
+     under and in front of the eyes) you draw: the coals glow up and the water bubbles (with
+     sound), for everyone (`hk_d`). Taken away (past `AWAY`), you breathe out a cloud half a
+     second later, its size `cloud_size(draw time)`: in step with the time, from the smallest
+     at `MIN_DRAW` (0.2 s) or less to the biggest at `FULL_DRAW` (20 s) or more (more and
+     bigger particles, a longer, faster breath, a louder, lower sound; `hk_p` carries the
+     size). Whoever holds a hose streams its mouthpiece (`hk_t`, 15 Hz); `hk_g`/`hk_r` take
+     and let go (lower slot wins a tie); every hose message has its index `i`, and `hk_full`
+     lists each hose's holder. Pulled past `DROP_AT` from the pipe it slips out of your hand;
+     let go, it goes back to its hook. Each hose is one `smooth_tube_mesh` (it was
+     `tube_mesh`, separate segments that showed breaks at every bend) along a curve that
+     leaves the port straight out and goes straight into the mouthpiece, sagging with its
+     slack and easing onto the floor.
+   - **Floors**: `main.floor_level` (section 5, "Player rig"). `mansion.room_at` says
+     "Stair Tower" and "Upper Hall".
+   - **Culling** (`room_cull.gd`): rooms have a level (0 ground, 1 upper, -1 the tower, 2
+     outdoors). Your eye is upstairs above `UP_EYE` (5 m); a visual is upstairs if its middle
+     is above `UP_THING`. From upstairs nothing on the ground floor is drawn, and from below
+     nothing upstairs, except through the tower. The outdoors is now a pseudo-room too: drawn
+     from everywhere downstairs as before, but from the hallway only through the arch, and not
+     at all from the tower. The hallway is two rooms, `Upper Hall` (run south) and
+     `Upper Hall East` (the corner and run east, `EAST_RECT`), with the corner as the doorway
+     between them, so from the run south almost nothing is drawn (184 draw calls, from 474).
+     From the patio the run east is seen through the arch. `mansion.build` merges the two runs
+     apart too (its region function adds " East"): one mesh across both was sorted into the
+     run south and vanished from the balcony's view through the arch.
+   - **z-fighting**: back to 54 (the hallway's slabs stop 5 mm short of the walls' outer faces,
+     the passage's jambs 5 mm short of the room's face, the pictures' colour fields 2 mm proud).
+   - Views: `secret_temple`, `tower_bottom`, `tower_up`, `tower_mid`, `tower_top`,
+     `upper_hall`, `upper_hall_corner`, `upper_arch`, `balcony`, `balcony_hookah`,
+     `hookah_hoses`, `hookah_held`, `hookah_puff`, `balcony_from_patio`, `balcony_from_lawn`,
+     `upper_sky_panel`. A view's position with y over 0.5 stands you on the floor at that
+     height.
+   - The test has 158 checks; new: walking through the temple doorway, round and up the spiral
+     (the floor rising smoothly to 6.2 m, never more than 6 cm a step), the upstairs sky
+     panel picking for both, into the hallway, its wall stopping you,
+     nothing downstairs or outdoors drawn from there, along to the balcony, its rail stopping
+     you, Bob seeing Alice up there, the hallway seen from the patio through the arch and not
+     from the lounge, travelling to a friend on the balcony, the hookah (grab, follow, Alice and
+     Bob on a hose each drawing at once, the longer draw's cloud the bigger, the cloud size's
+     range, both returning, slipping out when pulled too far), and travelling back down to
+     the ground.
 
 ---
 
@@ -1022,7 +1182,9 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     one room (within `SPILL`, 0.5 m) is never hidden (history item 17), so big meshes that
     span rooms or reach outdoors stay drawn. A new doorway between rooms, a
     window you can see through, or a room that doesn't open onto the hall breaks its
-    assumptions: update the doorway list in `setup()`.
+    assumptions: update the doorway list in `setup()`. Rooms also have a level (history
+    item 25): ground, upper, or the tower (both); and the outdoors is a room of its own, culled
+    only from upstairs. A visual's level comes from its height at startup.
   - **Screen-reading shaders** (`hint_screen_texture`) are very costly on the Quest with MSAA
     (about 20 fps). The hot tub water only uses one while your head is over its deck.
 - **Two worlds in one tree in tests**: `tests/_multi.gd` runs two Mains with `own_world_3d`, so
@@ -1063,6 +1225,9 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   shifting position now and then), and maybe a fourth guest on the free seats by the stairs.
 - Hands still pass through things. Better grab poses per object (wrap fingers around a can)
   would add realism.
+- **Upstairs**: the hallway has no rooms off it yet; doors off its run south (over the lounge)
+  or a room over the Grand Hall's south side would fit. A new room up there needs a culling
+  room (level 1) in `room_cull.setup()` and its own lamps on VIS_UPPER.
 - The cornhole score is only announced, not kept. A scoreboard like basketball's would help.
 - Possibly a forearm or sleeve to the elbow, and a more human avatar body for friends (still a
   capsule and a head sphere).

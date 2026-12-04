@@ -8,6 +8,19 @@ extends Node
 ## wedge of angles from your head, often none at all. Anything in a room outside its wedge is
 ## hidden. The outdoors is always drawn.
 ##
+## The secret room opens off the Lounge (through the bookshelf door, secret_room.gd), so the
+## rooms make a tree: the doorways between two rooms are those up from one to the room they
+## have in common and down to the other. While the bookshelf is shut, nothing is seen through
+## it either way.
+##
+## Behind the secret room is the stair tower, and up it the hallway (upstairs.gd), which is
+## over the lounge and the Grand Hall. So rooms have a level: the hallway's things are the ones
+## that high up, and your eye is up there when it's above UP_EYE. From up there the rooms below
+## are never seen (their ceilings are in the way); from below, the hallway is seen only from the
+## tower and, from outdoors, through the arch onto the balcony. The tower is on both levels.
+## The outdoors, drawn from everywhere else, is seen from up there only through the arch (the
+## tower: not at all).
+##
 ## Hiding sets a mesh, label or particle system's `layers` to 0 (the camera draws nothing on no
 ## layers), so it changes nothing else: scripts, physics and syncing carry on, and `visible`
 ## stays the game's to use. Lights are never hidden: they have no shadows, so a room's lights
@@ -15,6 +28,7 @@ extends Node
 ## Things you can pick up are never hidden, and visuals made after setup() are left alone.
 
 const Mansion := preload("res://mansion.gd")
+const Upstairs := preload("res://upstairs.gd")
 const Bartender := preload("res://bartender.gd")
 
 ## Each doorway counts as this much wider on both sides: two eyes, and head movement between
@@ -30,6 +44,9 @@ const GROW := 0.4
 ## centre once hid the lawn north of the hot tub deck whenever the games room was out of view.
 const SPILL := 0.5
 const FULL := Vector2(-PI, PI)
+## Above this the eye is upstairs; a visual whose middle is above UP_THING is upstairs.
+const UP_EYE := 5.0
+const UP_THING := Upstairs.TOP - 0.08
 
 var main: Node
 ## Visuals hidden right now (the stats line and the test read it).
@@ -43,12 +60,20 @@ var enabled := true:
 			refresh(Vector2.ZERO, false)
 
 var _out_door: Array   # the hall's back doorway, out to the patio: [end, end]
-## One per room, the hall first: [name, rect: Rect2, door into the hall: [end, end] (none for
-## the hall), units: Array]. A unit is [nodes: Array, saved layers: PackedInt32Array, footprint
-## corners: PackedVector2Array, shown: bool].
+## One per room, the hall first: [name, rect: Rect2, door into its parent room: [end, end]
+## (none for the hall), units: Array, parent index (-1 for the hall), gate: Callable that says
+## whether the door is open (or null: always), level: 0 downstairs, 1 upstairs, -1 both]. A unit is [nodes: Array, saved layers:
+## PackedInt32Array, footprint corners: PackedVector2Array, shown: bool].
 var _rooms: Array = []
 var _eye := Vector2(INF, INF)
 var _d := Vector2.ZERO   # the direction the angles are measured from
+var _gates := -1         # which gates were open at the last refresh (bits)
+var _eye_up := false     # the eye is upstairs
+var _tower := -1         # the stair tower's index in _rooms, and the hallway's
+var _upper := -1         # the hallway's run south, and its run east to the arch
+var _east := -1
+var _arch: Array         # the arch from the hallway onto the balcony: [end, end]
+var _outdoor := -1       # everything outside the rooms, as a room of its own (level 2: no floor)
 
 
 ## Sorts the visuals under mansion and the game modules into rooms. Call it once everything is
@@ -58,10 +83,35 @@ func setup(mansion: Node3D, modules: Dictionary) -> void:
 	var c := hall.get_center()
 	var h: float = Mansion.DOOR_W / 2.0 + MARGIN
 	_out_door = [Vector2(c.x - h, hall.end.y), Vector2(c.x + h, hall.end.y)]
-	_rooms.append(["Grand Hall", hall, [], []])
-	_rooms.append(["Game Room", mansion.rooms["Game Room"], [Vector2(c.x - h, hall.position.y), Vector2(c.x + h, hall.position.y)], []])
-	_rooms.append(["Gym", mansion.rooms["Gym"], [Vector2(hall.end.x, c.y - h), Vector2(hall.end.x, c.y + h)], []])
-	_rooms.append(["Lounge", mansion.rooms["Lounge"], [Vector2(hall.position.x, c.y - h), Vector2(hall.position.x, c.y + h)], []])
+	_rooms.append(["Grand Hall", hall, [], [], -1, null])
+	_rooms.append(["Game Room", mansion.rooms["Game Room"], [Vector2(c.x - h, hall.position.y), Vector2(c.x + h, hall.position.y)], [], 0, null])
+	_rooms.append(["Gym", mansion.rooms["Gym"], [Vector2(hall.end.x, c.y - h), Vector2(hall.end.x, c.y + h)], [], 0, null])
+	_rooms.append(["Lounge", mansion.rooms["Lounge"], [Vector2(hall.position.x, c.y - h), Vector2(hall.position.x, c.y + h)], [], 0, null])
+	if modules.has("sr"):
+		var secret: Rect2 = mansion.rooms["Secret Room"]
+		var sd: Vector3 = Mansion.SECRET_DOOR
+		var sh: float = sd.y / 2.0 + MARGIN
+		_rooms.append(["Secret Room", secret, [Vector2(sd.x - sh, secret.end.y), Vector2(sd.x + sh, secret.end.y)], [], 3,
+			Callable(modules["sr"], "is_open")])
+		# Up the stair tower behind it to the hallway.
+		var td: Vector3 = Upstairs.ROOM_DOOR
+		var th: float = td.y / 2.0 + MARGIN
+		_tower = _rooms.size()
+		_rooms.append(["Stair Tower", mansion.rooms["Stair Tower"], [Vector2(td.x - th, secret.position.y), Vector2(td.x + th, secret.position.y)], [], 4, null, -1])
+		var top_z: float = Upstairs.TOWER.y + Upstairs.R_IN
+		# The run east first: its rect is inside the run south's (which is the whole hallway's).
+		_east = _rooms.size()
+		_upper = _east + 1
+		var ra: Rect2 = Upstairs.RUN_A
+		_rooms.append(["Upper Hall East", Upstairs.EAST_RECT, [Vector2(ra.position.x - MARGIN, ra.end.y), Vector2(ra.end.x + MARGIN, ra.end.y)], [], _upper, null, 1])
+		_rooms.append(["Upper Hall", Upstairs.HALL_RECT, [Vector2(td.x - th, top_z), Vector2(td.x + th, top_z)], [], _tower, null, 1])
+		var ah: float = Upstairs.ARCH_HW + MARGIN
+		_arch = [Vector2(-ah, Upstairs.SOUTH_Z), Vector2(ah, Upstairs.SOUTH_Z)]
+		_outdoor = _rooms.size()
+		_rooms.append(["Outdoors", Rect2(), [], [], -1, null, 2])
+	for room: Array in _rooms:
+		if room.size() < 7:
+			room.append(0)
 	# The mansion's own visuals and the props stand still and spread across rooms: one unit each.
 	_collect(mansion, true, GROW)
 	for k: String in modules:
@@ -88,11 +138,13 @@ func _collect(root: Node, per_node: bool, grow: float) -> void:
 			continue
 		var box := vi.global_transform * vi.get_aabb()
 		var at := box.get_center()
-		var ri := _room_index(Vector2(at.x, at.z))
-		if ri < 0:
-			continue
+		var ri := _room_index(Vector2(at.x, at.z), at.y > UP_THING)
 		var foot := Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
-		if not (_rooms[ri][1] as Rect2).grow(SPILL).encloses(foot):
+		if ri < 0:
+			if _outdoor < 0:
+				continue
+			ri = _outdoor
+		elif not (_rooms[ri][1] as Rect2).grow(SPILL).encloses(foot):
 			continue
 		if per_node:
 			_add_unit(ri, [vi], foot.grow(grow))
@@ -113,9 +165,13 @@ func _add_unit(ri: int, nodes: Array, r: Rect2) -> void:
 	_rooms[ri][3].append([nodes, saved, corners, true])
 
 
-## Which room (index in _rooms) a floor point is in; -1 outside.
-func _room_index(p: Vector2) -> int:
+## Which room (index in _rooms) a floor point is in, on the upper level or not; -1 outside.
+func _room_index(p: Vector2, up := false) -> int:
+	var in_hall := up and _upper >= 0 and Upstairs.HALL_RECT.has_point(p)
 	for i in _rooms.size():
+		var level: int = _rooms[i][6]
+		if level == 2 or (level == 1 and not in_hall) or (level == 0 and in_hall):
+			continue
 		if (_rooms[i][1] as Rect2).has_point(p):
 			return i
 	return -1
@@ -125,25 +181,24 @@ func _process(_delta: float) -> void:
 	if main == null or main.camera == null or not enabled:
 		return
 	var p := Vector2(main.camera.global_position.x, main.camera.global_position.z)
-	if p.distance_to(_eye) >= MOVE:
+	var up: bool = main.camera.global_position.y > UP_EYE
+	if p.distance_to(_eye) >= MOVE or _gate_bits() != _gates or up != _eye_up:
+		_eye_up = up
 		refresh(p)
 
 
 ## Shows and hides for an eye at p (x, z on the floor plan); cull false shows everything.
 func refresh(p: Vector2, cull := true) -> void:
 	_eye = p
-	var mine := _room_index(p)
+	_gates = _gate_bits()
+	var mine := _room_index(p, _eye_up)
 	hidden_count = 0
 	for i in _rooms.size():
 		var room: Array = _rooms[i]
-		# The doorways between the eye and this room, nearest first.
-		var doors: Array = []
-		if i != mine:
-			if mine != 0:
-				doors.append(_out_door if mine < 0 else _rooms[mine][2])
-			if i != 0:
-				doors.append(room[2])
-		var wedge := _wedge(p, doors) if cull else FULL
+		var wedge := FULL
+		if cull and i != mine:
+			var doors: Variant = _doors_between(mine, i)
+			wedge = _wedge(p, doors) if doors != null else Vector2(1.0, 0.0)   # a shut door: nothing
 		# The wedge's edges, for a quick test of each unit.
 		var lo := _d.rotated(wedge.x)
 		var hi := _d.rotated(wedge.y)
@@ -158,6 +213,52 @@ func refresh(p: Vector2, cull := true) -> void:
 						(nodes[j] as GeometryInstance3D).layers = saved[j] if show else 0
 			if not show:
 				hidden_count += (u[0] as Array).size()
+
+
+## The doorways an eye in room `from` (-1: outdoors, which opens into the hall through the back
+## door) looks through into room `to`, nearest first; null if one of them is shut.
+func _doors_between(from: int, to: int) -> Variant:
+	# Upstairs: the hallway is seen from the tower through its top doorway, and from outdoors
+	# through the arch; from the hallway, only the tower and outdoors (through the arch).
+	# Nothing else sees it. Downstairs the outdoors is always drawn (no doorways: the whole view).
+	if _upper >= 0:
+		var corner: Array = _rooms[_east][2]
+		if to == _outdoor:
+			return [_arch] if from == _east else [corner, _arch] if from == _upper else null if from == _tower else []
+		if from < 0 and to == _east:
+			return [_arch]
+		if from < 0 and to == _upper:
+			return [_arch, corner]
+		var up_from: bool = from >= 0 and _rooms[from][6] == 1
+		var up_to: bool = _rooms[to][6] == 1
+		if (up_from and _rooms[to][6] == 0) or (up_to and from >= 0 and _rooms[from][6] == 0):
+			return null   # a floor between them
+	var above_to: Array = []   # to and the rooms it opens off, up to the hall
+	var r := to
+	while r >= 0:
+		above_to.append(r)
+		r = _rooms[r][4]
+	var doors: Array = []
+	r = from
+	while not r in above_to:
+		if r >= 0 and _rooms[r][5] != null and not (_rooms[r][5] as Callable).call():
+			return null
+		doors.append(_out_door if r < 0 else _rooms[r][2])
+		r = 0 if r < 0 else _rooms[r][4]
+	for k in range(above_to.find(r) - 1, -1, -1):
+		var room: Array = _rooms[above_to[k]]
+		if room[5] != null and not (room[5] as Callable).call():
+			return null
+		doors.append(room[2])
+	return doors
+
+
+func _gate_bits() -> int:
+	var bits := 0
+	for i in _rooms.size():
+		if _rooms[i][5] != null and (_rooms[i][5] as Callable).call():
+			bits |= 1 << i
+	return bits
 
 
 ## The angles (from _d) at which an eye at p sees through all the doorways; empty if x > y.

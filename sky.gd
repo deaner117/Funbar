@@ -114,10 +114,10 @@ var current := 0
 
 var _sun: DirectionalLight3D
 var _loading := {}   # panorama path -> true while a thread loads it
+## Every panel's buttons, in order: the patio's nine, then the upstairs hallway's.
 var _buttons: Array[Button3D] = []
-var _readout: Label3D
-var _select: MeshInstance3D
-var _hover: MeshInstance3D
+## One per panel: {buttons, select, hover, readout}.
+var _panels: Array[Dictionary] = []
 
 
 func setup(anchor: Array, sun: DirectionalLight3D) -> void:
@@ -127,6 +127,20 @@ func setup(anchor: Array, sun: DirectionalLight3D) -> void:
 	p.global_transform = Transform3D(Basis(Vector3.UP, anchor[1]), anchor[0])
 	_build_panel(p)
 	set_sky(0, true)
+
+
+## A second panel set into a wall (upstairs.gd cuts the niche): just the board, its face toward
+## +z of the anchor's yaw, drawn on `layer` (lit by that place's lights).
+func add_wall_panel(anchor: Array, layer: int) -> void:
+	var p := Node3D.new()
+	add_child(p)
+	p.global_transform = Transform3D(Basis(Vector3.UP, anchor[1]), anchor[0])
+	var before := Kit.vis_layers
+	Kit.vis_layers = layer
+	var skip := _board(p, layer)
+	Kit.vis_layers = before
+	Kit.merge_static(p, skip, func(_q: Vector3) -> String: return "")
+	_refresh()
 
 
 ## Shows sky i on this headset (pick() also tells everyone). A panorama not yet loaded is loaded
@@ -156,15 +170,16 @@ func loading() -> bool:
 
 
 func _process(_delta: float) -> void:
-	# The hover frame follows whichever button a laser is on.
-	var hovered: Button3D = null
-	for b in _buttons:
-		if b._hovered:
-			hovered = b
-	if _hover:
-		_hover.visible = hovered != null
+	# On each panel the hover frame follows whichever button a laser is on.
+	for pn: Dictionary in _panels:
+		var hovered: Button3D = null
+		for b: Button3D in pn["buttons"]:
+			if b._hovered:
+				hovered = b
+		var hv: MeshInstance3D = pn["hover"]
+		hv.visible = hovered != null
 		if hovered:
-			_hover.position = Vector3(hovered.position.x, hovered.position.y, Z_HOVER)
+			hv.position = Vector3(hovered.position.x, hovered.position.y, Z_HOVER)
 	if _loading.is_empty():
 		return
 	for path: String in _loading.keys():
@@ -233,10 +248,9 @@ static func _dir(elev: float, az: float) -> Vector3:
 
 
 func _refresh() -> void:
-	if _select:
-		_select.position = _cell_pos(current, Z_SELECT)
-	if _readout:
-		_readout.text = ("SKY: loading %s..." if loading() else "SKY: %s") % SKIES[current]["name"]
+	for pn: Dictionary in _panels:
+		(pn["select"] as MeshInstance3D).position = _cell_pos(current, Z_SELECT)
+		(pn["readout"] as Label3D).text = ("SKY: loading %s..." if loading() else "SKY: %s") % SKIES[current]["name"]
 
 
 # ---------------------------------------------------------------- panel
@@ -261,11 +275,23 @@ func _build_panel(p: Node3D) -> void:
 	head.position = Vector3(0, 1.12, 0.0)
 	head.rotation.x = -0.6
 	p.add_child(head)
+	var skip := _board(head, Kit.VIS_OUTDOOR)
+	Kit.vis_layers = before
+	Kit.merge_static(p, skip, func(_q: Vector3) -> String: return "")
+
+
+## The board itself on `head` (its face at z 0.007, facing +z): the white back, the dark face,
+## the readout, the thumbnails, the buttons over them and the two frames, all drawn on `layer`
+## (Kit.vis_layers must be set to it too). Registers the panel; returns what mustn't be merged.
+func _board(head: Node3D, layer: int) -> Array:
+	var white := Kit.mat(Color("f3eee6"), 0.55)
+	var dark := Kit.mat(Color(0.08, 0.1, 0.14), 0.6)
 	Kit.add_rbox(head, Vector3(0.84, 0.66, 0.05), Vector3(0, 0, -0.025), white, 0.02)
 	Kit.add_box(head, Vector3(0.78, 0.6, 0.01), Vector3(0, 0, 0.002), dark)   # front at z 0.007
-	_readout = Kit.add_label(head, "", 0.036, Vector3(0, 0.237, 0.01), 0.0, Color(1.0, 0.9, 0.65))
-	Kit.vis_layers = before
-	var skip: Array = [_readout]
+	var readout := Kit.add_label(head, "", 0.036, Vector3(0, 0.237, 0.01), 0.0, Color(1.0, 0.9, 0.65))
+	readout.layers = layer
+	var skip: Array = [readout]
+	var buttons: Array[Button3D] = []
 	for i in SKIES.size():
 		var b := Button3D.new("", THUMB, Color.BLACK, pick.bind(i))
 		b.position = _cell_pos(i, Z_THUMB)
@@ -273,32 +299,34 @@ func _build_panel(p: Node3D) -> void:
 			if c is VisualInstance3D:
 				c.visible = false
 		head.add_child(b)
+		buttons.append(b)
 		_buttons.append(b)
 		skip.append(b)
-	_select = _frame(head, THUMB + Vector2(0.012, 0.012), Color(1.0, 0.82, 0.35))
-	_hover = _frame(head, THUMB + Vector2(0.024, 0.024), Color(0.75, 0.85, 1.0))
-	_hover.visible = false
-	skip.append_array([_select, _hover])
+	var sel := _frame(head, THUMB + Vector2(0.012, 0.012), Color(1.0, 0.82, 0.35), layer)
+	var hov := _frame(head, THUMB + Vector2(0.024, 0.024), Color(0.75, 0.85, 1.0), layer)
+	hov.visible = false
+	skip.append_array([sel, hov])
 	if ResourceLoader.exists(THUMBS):
-		var t := _thumbs()
+		var t := _thumbs(layer)
 		head.add_child(t)
 		skip.append(t)
-	Kit.merge_static(p, skip, func(_q: Vector3) -> String: return "")
+	_panels.append({"buttons": buttons, "select": sel, "hover": hov, "readout": readout})
+	return skip
 
 
-func _frame(head: Node3D, size: Vector2, color: Color) -> MeshInstance3D:
+func _frame(head: Node3D, size: Vector2, color: Color, layer: int) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var q := QuadMesh.new()
 	q.size = size
 	mi.mesh = q
 	mi.material_override = Kit.flat(color)
-	mi.layers = Kit.VIS_OUTDOOR
+	mi.layers = layer
 	head.add_child(mi)
 	return mi
 
 
 ## All nine thumbnails as one mesh (one draw call).
-func _thumbs() -> MeshInstance3D:
+func _thumbs(layer: int) -> MeshInstance3D:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var w := THUMB.x / 2.0
@@ -321,7 +349,7 @@ func _thumbs() -> MeshInstance3D:
 	m.albedo_texture = load(THUMBS)
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mi.material_override = m
-	mi.layers = Kit.VIS_OUTDOOR
+	mi.layers = layer
 	return mi
 
 

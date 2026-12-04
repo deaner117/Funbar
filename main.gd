@@ -39,6 +39,9 @@ const Maze := preload("res://maze.gd")
 const Racer := preload("res://racer.gd")
 const Bartender := preload("res://bartender.gd")
 const HotTub := preload("res://hot_tub.gd")
+const SecretRoom := preload("res://secret_room.gd")
+const Upstairs := preload("res://upstairs.gd")
+const Hookah := preload("res://hookah.gd")
 const RoomCull := preload("res://room_cull.gd")
 const Skies := preload("res://sky.gd")
 
@@ -60,6 +63,9 @@ var origin: XROrigin3D
 var camera: XRCamera3D
 var hands: Array = []
 var body: CharacterBody3D
+## How high the floor under you is (0 but on the stairs and upstairs: upstairs.gd). The world
+## is shifted down by this much, and the body stands on it.
+var floor_level := 0.0
 var net: Net
 var voice: Voice
 var menu: Menu
@@ -243,7 +249,7 @@ func _check_height() -> void:
 
 ## Shifts the world vertically so the head is `eye` metres above the mansion floor.
 func set_view_height(eye: float) -> void:
-	origin.position.y = eye - camera.position.y
+	origin.position.y = eye - camera.position.y + floor_level
 
 
 func reset_view_height() -> void:
@@ -389,6 +395,7 @@ func _build_games() -> void:
 	add_child(sy)
 	modules["sky"] = sy
 	sy.setup(mansion.anchors["sky_panel"], sun)
+	sy.add_wall_panel(mansion.anchors["sky_panel_upstairs"], Kit.VIS_UPPER)
 	var fu := Furniture.new()
 	fu.main = self
 	add_child(fu)
@@ -445,6 +452,19 @@ func _build_games() -> void:
 	add_child(bt2)
 	modules["bt2"] = bt2
 	bt2.setup(ht.bar_anchor(), ht.bar_config())
+	# The secret room's bookshelf door, and its book (a prop, standing on the door's shelf).
+	var sr := SecretRoom.new()
+	sr.main = self
+	add_child(sr)
+	modules["sr"] = sr
+	sr.setup(mansion.anchors["secret_shelf"], pr)
+	sr.set_book(pr.add_prop("book", sr.book_home(), sr.book_size()))
+	# The hookah on the balcony over the patio door.
+	var hk := Hookah.new()
+	hk.main = self
+	add_child(hk)
+	modules["hk"] = hk
+	hk.setup(mansion.anchors["hookah"])
 
 
 func _request_mic() -> void:
@@ -471,6 +491,8 @@ func _physics_process(delta: float) -> void:
 			_spawned = true
 			travel("Grand Hall")
 	_locomotion(delta)
+	var bp := body.global_position
+	_set_floor(Upstairs.floor_at(Vector2(bp.x, bp.z), floor_level))
 	_pose_in -= delta
 	if _pose_in <= 0.0 and has_friends():
 		_pose_in = 1.0 / POSE_HZ
@@ -534,7 +556,7 @@ func _locomotion(delta: float) -> void:
 	# The body follows the head on the floor; walls stop it, and the world is shifted back by
 	# however much it was stopped, so you can't walk (or lean) through walls.
 	var cam := camera.global_position
-	var target := Vector3(cam.x, 0.0, cam.z)
+	var target := Vector3(cam.x, floor_level, cam.z)
 	if _body_snap or body.global_position.distance_to(target) > 1.0:
 		body.global_position = target
 		_body_snap = false
@@ -542,7 +564,7 @@ func _locomotion(delta: float) -> void:
 	body.velocity.y = 0.0
 	body.move_and_slide()
 	var after := body.global_position
-	after.y = 0.0
+	after.y = floor_level
 	body.global_position = after
 	origin.global_position += Vector3(after.x - cam.x, 0.0, after.z - cam.z)
 
@@ -580,6 +602,17 @@ func place_at(pos: Vector3, yaw: float) -> void:
 	var cam := camera.global_position
 	origin.global_position += Vector3(pos.x - cam.x, 0.0, pos.z - cam.z)
 	_body_snap = true
+	# pos.y: the floor there (0 for the ground; upstairs or on the stairs, about that high).
+	_set_floor(Upstairs.floor_at(Vector2(pos.x, pos.z), pos.y) if pos.y > 0.5 else 0.0)
+
+
+## Stands you on a floor at height f: the world shifts down by the change, the body goes up.
+func _set_floor(f: float) -> void:
+	if f == floor_level:
+		return
+	origin.position.y += f - floor_level
+	floor_level = f
+	body.global_position.y = f
 
 
 func travel(room: String) -> void:
@@ -595,6 +628,8 @@ func travel_to_friend() -> void:
 		return
 	var av: Node = avatars.values()[0]
 	var their: Vector3 = av.head_position()
+	# The floor they're on (upstairs, or part way up the stairs).
+	var fl := Upstairs.floor_at(Vector2(their.x, their.z), maxf(their.y - STANDING_EYE, 0.0))
 	var space := get_world_3d().direct_space_state
 	var f := -(av.head.global_transform.basis.z as Vector3)
 	f.y = 0.0
@@ -603,15 +638,15 @@ func travel_to_friend() -> void:
 	for i in 8:
 		var a := face_yaw + i * TAU / 8.0
 		var spot := their + Vector3(-sin(a), 0.0, -cos(a)) * 1.2
-		spot.y = 1.0
-		var from := Vector3(their.x, 1.0, their.z)
+		spot.y = fl + 1.0
+		var from := Vector3(their.x, fl + 1.0, their.z)
 		var q := PhysicsRayQueryParameters3D.create(from, spot + (spot - from).normalized() * 0.3, Kit.LAYER_STRUCTURE)
 		if space.intersect_ray(q).is_empty():
 			var look := their - spot
-			place_at(Vector3(spot.x, 0, spot.z), atan2(-look.x, -look.z))
+			place_at(Vector3(spot.x, fl, spot.z), atan2(-look.x, -look.z))
 			menu.close()
 			return
-	place_at(Vector3(their.x, 0, their.z + 0.8), 0.0)
+	place_at(Vector3(their.x, fl, their.z + 0.8), 0.0)
 	menu.close()
 
 
@@ -927,6 +962,19 @@ func _take_shots(dir: String) -> void:
 		["bbq", Vector3(-3.7, 0, 18.7), PI, -0.6],
 		["pool", Vector3(1.2, 0, 10.0), PI * 0.8, -0.4],
 		["pool_ladder", Vector3(1.0, 0, 11.4), -2.6, -0.45],
+		# The secret room: the bookshelf door shut, the book on it, the book open in your hands
+		# (with a few digits typed), the door cracked open, opened, and the room inside.
+		["secret_shelf", Vector3(-16.8, 0, -3.2), 0.0, 0.0],
+		["secret_shelf_side", Vector3(-19.6, 0, -4.9), -1.07, -0.05],
+		["secret_shelf_gap", Vector3(-17.9, 0, -6.1), -0.35, -0.1],
+		["secret_book_shelf", Vector3(-16.55, 0, -5.5), 0.0, 0.0],
+		["secret_book_open", Vector3(-16.55, 0, -4.2), 0.0, -0.3],
+		["secret_cracked", Vector3(-14.9, 0, -4.7), 0.4, -0.05],
+		["secret_cracked_side", Vector3(-14.2, 0, -5.7), 1.23, -0.1],
+		["secret_open", Vector3(-16.4, 0, -3.0), 0.0, -0.05],
+		["secret_room", Vector3(-17.0, 0, -7.9), 0.15, -0.05],
+		["secret_room_back", Vector3(-17.5, 0, -15.8), PI, -0.05],
+		["secret_exit", Vector3(-15.6, 0, -8.4), PI + 0.25, -0.15],
 		["lights", Vector3(0, 0, 9.0), PI, 0.45],
 		["fireplace", Vector3(-17.5, 0, 0.8), PI / 2 + 0.2, -0.3],
 		["woodpile", Vector3(-7.7, 0, 11.6), PI / 2, -0.6],
@@ -1025,6 +1073,23 @@ func _take_shots(dir: String) -> void:
 		["tub_guests_off", Vector3(3.6, 0, 23.6), -2.07, -0.2],
 		["sky_panel", Vector3(4.875, 0, 8.75), 0.0, -0.5],
 		["sky_panel_far", Vector3(2.5, 0, 12.5), -0.2, -0.1],
+		# Upstairs (a view's y is the floor it stands on: upstairs.gd).
+		["secret_temple", Vector3(-17.5, 0, -12.5), 0.0, 0.05],
+		["tower_bottom", Vector3(-17.5, 0, -17.45), 0.0, 0.15],
+		["tower_up", Vector3(-17.6, 0, -18.7), 0.4, 1.1],
+		["tower_mid", Vector3(-18.39, 1.18, -20.72), -1.45, -0.05],
+		["tower_top", Vector3(-18.53, 6.2, -18.83), -0.27, -0.45],
+		["upper_hall", Vector3(-17.5, 6.2, -16.6), PI, -0.02],
+		["upper_hall_corner", Vector3(-17.6, 6.2, 5.8), -PI / 2, -0.02],
+		["upper_arch", Vector3(0, 6.2, 5.0), PI, -0.05],
+		["balcony", Vector3(0, 6.2, 7.75), PI, -0.25],
+		["balcony_hookah", Vector3(0.3, 6.2, 9.6), 0.25, -0.65],
+		["hookah_hoses", Vector3(0.45, 6.2, 9.85), 0.6, -0.85],
+		["hookah_held", Vector3(1.3, 6.2, 9.45), 0.9, -0.35],
+		["hookah_puff", Vector3(-1.4, 6.2, 9.45), -0.9, -0.1],
+		["balcony_from_patio", Vector3(-2.2, 0, 11.6), -0.2, 0.48],
+		["balcony_from_lawn", Vector3(0, 0, 24.0), 0.0, 0.12],
+		["upper_sky_panel", Vector3(-0.6, 6.2, 5.79), -PI / 2, -0.12],
 	]
 	# Every sky from the top of the patio steps, looking up over the yard, and (skysun_) looking
 	# straight at its light, which should be its painted sun or moon.
@@ -1075,6 +1140,19 @@ func _take_shots(dir: String) -> void:
 			modules["ht"].guest.start_fidget("kick" if kick else "thigh", 1.0)
 			modules["ht"].guest2.start_fidget("kick" if kick else "lip", -1.0)
 			await get_tree().create_timer(0.9).timeout
+		if shot.begins_with("secret_"):
+			modules["sr"].demo("cracked" if shot.begins_with("secret_cracked") else "open" if shot in ["secret_open", "secret_room", "secret_room_back"] else "shut")
+			if shot == "secret_book_open":
+				modules["sr"].demo_book(camera.global_transform, "694")
+			await get_tree().create_timer(0.6).timeout
+		if shot == "hookah_held":
+			# The mouthpiece held up in front of you (hose stretched), someone drawing on it.
+			modules["hk"].demo(true, camera.global_transform * Transform3D(Basis(Vector3.UP, 0.6) * Basis(Vector3.RIGHT, 0.3), Vector3(0.12, -0.18, -0.42)))
+		if shot == "hookah_puff":
+			# A big puff breathed out by someone a metre in front of you, across the view.
+			var at: Vector3 = camera.global_transform * Vector3(0.3, -0.05, -1.3)
+			modules["hk"].puff(at, camera.global_transform.basis.x * -1.0, 1.0)
+			await get_tree().create_timer(1.2).timeout
 		if shot == "menu":
 			menu.open_at(camera.global_transform)
 		if shot == "menu_travel":
@@ -1113,6 +1191,10 @@ func _take_shots(dir: String) -> void:
 		var art: Vector2i = mansion.art_counts()
 		print("shot %s: %d draw calls, %d culled, %d/%d artworks live" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0, art.x, art.y])
 		menu.close()
+		if shot.begins_with("secret_"):
+			modules["sr"].demo("shut")
+		if shot == "hookah_held":
+			modules["hk"].demo(false)
 		if shot.begins_with("sky") or shot.ends_with("_night"):
 			modules["sky"].set_sky(0, true)
 		if v.size() > 4 or shot in ["hot_tub_in", "swim_bar", "swim_bar_night", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:

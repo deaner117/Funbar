@@ -47,6 +47,12 @@ const ARCHITRAVE := 10.4
 const DOOR_HW := 1.6
 const DOOR_TOP := 5.2
 
+## The balcony over the door: its floor is the upstairs floor (upstairs.gd), and the arch
+## behind it (the middle niche, opened through) leads into the upstairs hallway.
+const BALCONY_Y := 6.2
+const BALCONY_D := 2.7
+const BALCONY_HW := 2.2
+
 static var stone: StandardMaterial3D    # the skin: dressed blocks
 static var marble: StandardMaterial3D   # columns, mouldings, cornices
 static var recess: StandardMaterial3D   # the back of the arches and niches
@@ -101,7 +107,8 @@ static func _openings(band: int) -> Array:
 				0:
 					out.append([x, DOOR_HW, 0.0, DOOR_TOP, true] if i == 0 else [x, 1.0, 0.9, 4.9, true])
 				1:
-					out.append([x, 1.0, 6.07, 8.55, true] if i == 0 else [x, 0.7, 6.4, 8.45, true])
+					# The middle one is the arch onto the balcony: its sill 3 mm under the floors either side.
+					out.append([x, 1.0, BALCONY_Y - 0.003, 8.55, true] if i == 0 else [x, 0.7, 6.4, 8.45, true])
 				2:
 					out.append([x, 2.2 if i == 0 else 0.95, 9.2, 10.1, false])
 	out.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
@@ -215,12 +222,36 @@ static func _upper_floors(root: Node3D) -> void:
 			_box(root, Vector3(0.12, 1.14, 0.07), Vector3(x + s * (w + 0.06), 9.65, Z_IN + 0.035), marble)
 		for y: float in [9.14, 10.16]:
 			_box(root, Vector3(w * 2.0 + 0.24, 0.12, 0.07), Vector3(x, y, Z_IN + 0.035), marble)
-	# The balcony over the door, on two brackets.
-	_box(root, Vector3(4.4, 0.15, 0.79), Vector3(0, 5.995, Z_IN + 0.395), marble)
+	# The balcony over the door, on two big carved brackets either side of the door's arch.
+	_box(root, Vector3(BALCONY_HW * 2.0, 0.2, BALCONY_D), Vector3(0, BALCONY_Y - 0.1, Z_IN + BALCONY_D / 2.0), marble)
 	for s: float in [-1.0, 1.0]:
-		_box(root, Vector3(0.2, 0.5, 0.5), Vector3(s * 1.7, 5.67, Z_IN + 0.25), marble)
-		_box(root, Vector3(0.12, 0.08, 0.77), Vector3(s * 2.13, 6.87, Z_IN + 0.385), marble)
-	_box(root, Vector3(4.38, 0.08, 0.12), Vector3(0, 6.87, 8.06), marble)
+		_bracket(root, s * 1.95)
+		# The handrails, the sides 2 mm lower where they meet the front's.
+		_box(root, Vector3(0.12, 0.08, BALCONY_D - 0.06), Vector3(s * 2.13, BALCONY_Y + 0.798, Z_IN + (BALCONY_D - 0.06) / 2.0), marble)
+	_box(root, Vector3(4.38, 0.08, 0.12), Vector3(0, BALCONY_Y + 0.8, Z_IN + BALCONY_D - 0.12), marble)
+
+
+## One of the balcony's brackets (x: its middle), seen from the side a deep curve from the
+## slab's front edge down into the wall, with a scroll at its foot.
+static func _bracket(root: Node3D, x: float) -> void:
+	var p := PackedVector2Array()
+	var top := BALCONY_Y - 0.2
+	var foot := 4.55
+	for k in 9:
+		# The underside: a quarter ellipse from under the slab's front down to the wall.
+		var t := PI / 2.0 * k / 8.0
+		p.append(Vector2(-(top - (top - foot) * sin(t)), Z_IN + 0.3 + (BALCONY_D - 0.65 - 0.3) * cos(t)))
+	p.append(Vector2(-foot, Z_IN))
+	p.append(Vector2(-top, Z_IN))
+	p.reverse()
+	var mi := MeshInstance3D.new()
+	mi.mesh = Kit.prism_mesh(p, x - 0.12, x + 0.12)
+	mi.rotation.z = -PI / 2.0   # the outline is (-y, z), extruded along x
+	mi.material_override = marble
+	mi.layers = Kit.vis_layers
+	root.add_child(mi)
+	Kit.add_cylinder(root, 0.13, 0.26, Vector3(x, foot + 0.1, Z_IN + 0.22), marble, 0, -1.0, 18, Vector3(0, 0, PI / 2))
+	Kit.add_cylinder(root, 0.05, 0.28, Vector3(x, foot + 0.1, Z_IN + 0.22), accent, 0, -1.0, 10, Vector3(0, 0, PI / 2))
 
 
 ## An arch's (or niche's) trim: a moulded ring round the head, a keystone, and imposts where it
@@ -462,10 +493,12 @@ static func _balusters(root: Node3D) -> void:
 				put.call(s * lerpf(a, b, float(k) / count), TOP + 0.16, Z_IN + 0.21, 0.65)
 	# Balcony.
 	for k in 17:
-		put.call(-2.0 + k * 0.25, 6.07, 8.06, 0.76)
+		put.call(-2.0 + k * 0.25, BALCONY_Y, Z_IN + BALCONY_D - 0.12, 0.76)
 	for s: float in [-1.0, 1.0]:
-		for z: float in [7.58, 7.83]:
-			put.call(s * 2.13, 6.07, z, 0.76)
+		var z := Z_IN + 0.2
+		while z < Z_IN + BALCONY_D - 0.3:
+			put.call(s * 2.13, BALCONY_Y, z, 0.76)
+			z += 0.25
 	# Niches on the second floor.
 	for o: Array in _openings(1):
 		if float(o[0]) == 0.0:

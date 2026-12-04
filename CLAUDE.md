@@ -7,8 +7,11 @@ history, the gotchas and what's next. This file is the short version.
   get voice chat, avatars with realistic hands, games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
   racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool, a walk-in hot tub with a tiki bar,
-  a jukebox, speakers, a throwable cake), a bartender who serves drinks, and nine skies to
-  pick from on the patio.
+  a jukebox, speakers, a throwable cake), a bartender who serves drinks, a secret room behind a
+  lounge bookshelf (code 69420, typed in a hidden book) with a spiral stair tower up to a
+  hallway and the balcony over the patio door (Adirondack chairs and a hookah you can smoke),
+  and nine skies to
+  pick from on the patio (or from a panel in the upstairs hallway).
 - **Stack**: Godot 4.7.2 (GDScript), OpenXR plus the Meta vendors plugin, mobile renderer, Jolt.
   Everything is generated in code except the bartender, the hot tub guests and the sky
   panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
@@ -23,7 +26,7 @@ history, the gotchas and what's next. This file is the short version.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `118 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `158 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
@@ -50,6 +53,12 @@ history, the gotchas and what's next. This file is the short version.
   once, at startup, by where they are then. So a visual that moves from room to room must be a
   grabbable or be made after startup, or it can vanish. Check visual changes with `--shots`
   and `--nocull` and `tests/_imgdiff.gd` (see docs/HANDOFF.md section 4).
+  Rooms form a tree (the secret room opens off the lounge) and a doorway can have a gate
+  (the bookshelf): shut, nothing is seen through it. Rooms have a level (ground, upper, the
+  stair tower on both) and the outdoors is a room culled only from upstairs.
+- Floors above the ground: the body stays level and `main.floor_level` is the floor's height,
+  from `Upstairs.floor_at()` each tick (in the tower a smooth ramp through the treads' middles;
+  else the top floor if you're up there). `place_at` with pos.y > 0.5 puts you on that floor.
 - Never put two faces in the same plane (a decal flush on a panel, wall ends flush with door
   trim): they flicker. Set them 2+ mm apart. Check with
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -- --solo --zfight`,
@@ -64,5 +73,8 @@ history, the gotchas and what's next. This file is the short version.
   features (emission, transparency, textures) after startup (docs/HANDOFF.md item 22).
 - Outdoor visuals use `Kit.VIS_OUTDOOR` (the sun lights only that layer). Indoor ones use
   `VIS_INDOOR`. `VIS_BAR_FILL` is the swim-up bartender's own (lit only by her fill light).
+  `VIS_SECRET` is the secret room's (lit only by its lamp; `secret_room._isolate_lights` keeps
+  every other light off it). `VIS_UPPER` is the stair tower's and the hallway's (lit only by
+  their lamps, the same way).
 - Write files as UTF-8 without a BOM. Use an edit tool, not PowerShell string replace, for
   multi-line edits.
