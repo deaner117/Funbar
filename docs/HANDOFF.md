@@ -101,7 +101,8 @@ hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (
                    (bar_anchor/bar_config feed a second Bartender, prefix "bt2") with a sunken pit you can walk down
                    into from the lawn, tiki torches, two kegs and cardboard boxes hiding the GUESTS button; "ht_" messages
 hot_tub_guest.gd   A realistic guest sitting in the hot tub (models/hottub1, a Character Creator rig): dressed
-                   for the tub and posed in code like the bartender; looks at the nearest person; local only
+                   for the tub and posed in code like the bartender; looks at the nearest person; her face plays
+                   the model's own clip, blinks and smiles at you; local only
 hot_tub_bather.gd  A guest on a bench (models/hottub4, a Mixamo rig): bikini painted on, one arm on the lip;
                    extends hot_tub_sitter.gd; local only. (hot_tub_npc.gd, the first, code-dressed guest
                    from models/hottub2, is no longer used.)
@@ -113,7 +114,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 171 checks across every system
+                   local relay; 175 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -196,12 +197,13 @@ Wake the headset first if it's asleep (`adb shell input keyevent KEYCODE_WAKEUP`
 app never renders and no "Bench:" lines come. To measure without the hot tub guest, also
 `adb shell run-as com.homebrew.hangoutmansion touch files/noguest` (remove it afterwards);
 `noguest1`, `noguest2` and `noguest3` leave out one guest each (bather, realistic guest, lip guest).
+`noface` keeps the realistic guest but holds her face still (history item 27).
 In play the guests start away (history item 16), but the benchmark brings them out.
 Numbers at the tub vary a few fps from run to run with where the idle headset happens to
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`171 passed, 0 failed`):
+`175 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -847,7 +849,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    - **Fidgets** (`_fidget()` in hot_tub_guest.gd): every 4 to 11 s, one of the bench guests
      lifts a forearm off the lip and over the water, swishes a hand off her thigh through the
      water (the bather), or kicks a foot out. Each lasts about 2 s and eases in and out. The
-     guest on the lip doesn't use them; she already swings her legs. `fidgets = false` holds a
+     guest on the lip has her own (item 27). `fidgets = false` holds a
      guest still (the test does this for the resting-pose checks). `start_fidget(kind, side)`
      starts one at once. Screenshot views: `tub_fidget_arm`, `_thigh`, `_kick` and `_kick2`.
    - The **tub bartender serves only on request**: `order_button` in her config puts an ORDER
@@ -1222,6 +1224,92 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      fingers moved: the hand was placed by the wrist joint's axes, assumed to be OpenXR's
      (+Y out of the back of the hand). It's placed by joint positions only now. The pinch
      and fist thresholds are still to be tuned on the headset.
+27. **Livelier hot tub guests (2026-12-04, branch `hot-tub-life`)**. The owner asked to use
+    more of the guest models' expressions and animation.
+   - What the models have: the realistic guest (`models/hottub1`) has an 18 s clip, a
+     Character Creator facial performance (brows, lids, cheeks, lips moving as she listens,
+     with small head moves) on top of a standing body animation, and 152 face shapes. The
+     guest on the lip (`hottub3`) has the same rig but no face shapes; her clip is a 2 s
+     dance. The bather (`hottub4`) has no face shapes and only standing dances. So only the
+     realistic guest's face could be taken from the model; the others got more movement in
+     code.
+   - **Her face plays the clip** (`_face_setup`, `_face_update` in hot_tub_guest.gd), looped,
+     on the head and the meshes that move with it (lashes, brows, tearlines, eye shadows; not
+     the body skin, which has the same shapes but isn't moved by them). The AnimationPlayer is
+     still freed; the clip's tracks are read straight from the Animation. Only its face shapes
+     are used: half of its head motion was tried on top of the gaze, and on the headset the
+     owner saw it as a constant small wobble, so it's gone. Her eyes and where she looks are
+     still gaze.gd's.
+   - **Blinks and a smile on top**: a blink every 2 to 6 s (shapes 16/17, 0.22 s) and a soft
+     smile (66/67 at 0.45) while she looks at a person. Each face mesh numbers its shapes
+     differently; the twins of a head shape are found by matching the clip's keys for it on
+     each mesh (`_blinks`, `_smiles`). Past about 0.6 the smile and several other shapes
+     show a dark patch on her cheeks, so keep weights moderate. Her face holds still beyond
+     6 m (`FACE_RANGE`).
+   - **More fidgets**: the guest on the lip now has her own: kicks a foot up out of the
+     water (`splash`), tucks her hair behind an ear (`hair`), or stretches both arms up over
+     her head (`stretch`, about 3.4 s). The bather's hand on her thigh goes up to her hair
+     too. `_fid_w()` gives how far into a fidget a guest is; `_reach_up` and `_hand_free`
+     in hot_tub_sitter.gd lift a hand off the thigh. New views: `tub_fidget_hair`,
+     `tub_sitter_hair`, `tub_sitter_stretch`, `tub_sitter_splash`.
+   - **Arms that jumped**: the owner saw the realistic guest's arms jump a little sideways
+     every few seconds. `_on_lip` stepped round the lip in 0.005 rad steps (9 mm there) to
+     place the elbow and wrist, and as her breathing moved her shoulder the pick flipped a
+     step. It now refines between the steps (a ternary search), so they move smoothly (at
+     most 0.2 mm a frame, from 9). The bather's arm on the lip had the same jump.
+   - **Hands hanging off the lip** (`_drape_hand` in hot_tub_guest.gd): they were stiff and
+     open, palm down across the lip and sunk into it (about 70 vertices each in it). Now
+     the wrist is 3 cm out past the lip's edge (`wrist_in` -0.07) and the hand hangs the way
+     a relaxed hand does (the owner's reference photos): palm down in line with the forearm,
+     which puts the thumb on her body's side when the forearm points forward and toward the
+     middle of the tub when the arm lies out along the lip (the forearm's twist bones share
+     that turn), then bent down at the wrist (`DROOP`, 1 rad), the fingers curled loosely
+     toward the palm (`DRAPE_CURL`, more toward the little finger). No hand vertex is in the
+     lip or the wall. A first try turned the palm to the tub wall and hung the hand straight
+     down: it came out with the palm sideways and the thumb at the wall, which the owner
+     called flipped over. `_palm_normal` (Index1 to Pinky1 crossed with the hand's length)
+     was checked against her fingernails, in the rest pose (curled fingers skew that check).
+   - **A wave as she lifts her arm**: in the "lip" fidget her hand comes back up at the
+     wrist (`WAVE_FLEX`), fingers straightening a little, as if starting to wave, then droops
+     again as she sets the arm down.
+   - The bather's hand on the lip uses the same drape, her palm from her rest pose (the one
+     that lays her hand on her thigh, `_palm_normal` in hot_tub_bather.gd) and her fingers
+     relaxed her own rig's way (`_relax_fingers`).
+   - **The bather's thumbs** (`_place_thumb` in hot_tub_bather.gd): left to the rig (a small
+     turn away from the palm), the one on the lip tucked in behind her fingers and the one on
+     her thigh lay against her index finger. Each thumb bone is now aimed along the forearm's
+     line, out to the index finger's side and a little toward the palm (`THUMB_DIR`), the
+     outer joints bent slightly (`THUMB_BEND`). On the drooped hand on the lip that leaves the
+     thumb out level with the forearm while the fingers hang down, which is what the owner
+     asked for.
+   - **The bather's hands, second pass**: the owner found her fingers curled like a claw (the
+     rig's rest bends them about 40 and 30 degrees at the first two joints) and her wrist on
+     the lip kinked sharply down. `_curl_fingers` now sets each finger joint's bend outright
+     (`FINGER_BEND`, about 20, 25 and 10 degrees, like the teal guest's) instead of adding to the
+     rest, and her lip hand droops less (`BATHER_DROOP` 0.5 rad, via the guest's `droop` var):
+     the wrist bend went from 65 to 37 degrees. Her feet point 10 degrees more (`TOE_POINT`)
+     after `_bench_legs`, so her ankles aren't flexed (toes still 11 cm off the floor).
+   - **The teal guest's thumbs** turn in about 4 degrees toward the rest of the hand
+     (`THUMB_IN`, in `_relax_fingers`).
+   - **Seats**: both bench guests' hips and thighs sank about 5 cm into the bench (464 and 278
+     vertices, up to 5 cm deep). Their stretch of bench is now built lower (`SEAT_SINK` in
+     hot_tub.gd, 5.5 cm) while they sit where they did (`seat_height`): 0 vertices in it.
+   - **App icon** (same branch): `art/make_icon.gd` draws it (a marble Greek arched doorway
+     glowing inside, "S&D" in Cinzel, on a twilight sky) into `art/icon.png` and the two
+     adaptive-icon layers. It's `config/icon` and the Android launcher icons (export_presets.cfg),
+     which ends the build's missing-icon complaint. Rerun the script (not headless) after
+     changing it.
+   - The test has 175 checks; new: the lip guest's three fidgets and the bather's hair, the
+     realistic guest's face moving, blinking (8 meshes) and smiling at someone, her hands
+     hanging off the lip's edge (palms down, thumbs to her body, curled, clear of it) and
+     coming up as she lifts one, and the bather's thumbs out on their own along the forearm. (The face check comes after the lip guest's: its 2 s of
+     waiting otherwise let the lip guest's first look run out.)
+   - On the headset her face costs nothing measurable (8 meshes re-blended every frame within
+     6 m; the head has 4,354 vertices, the brows 980). Benchmark back to back with and
+     without `noface` (a file that holds her face still): in the tub facing the house
+     50.0 against 49.7–50.2 fps, facing the steps 62.7 against 63.2, on the lawn by the
+     steps 60.1 against 60.8–61.2. The tub spots are well under 90 fps either way: that's
+     the three guests, as before (item 10), and the first round of each run varies more.
 
 ---
 

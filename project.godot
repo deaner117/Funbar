@@ -10,6 +10,7 @@ config/name="Sam and Dean Worldwide"
 run/main_scene="res://main.tscn"
 boot_splash/bg_color=Color(0, 0, 0, 1)
 config/features=PackedStringArray("4.7", "Mobile")
+config/icon="res://art/icon.png"
 
 [audio]
 

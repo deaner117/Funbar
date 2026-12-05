@@ -26,9 +26,18 @@ const ALIASES := {
 	"HandMiddle1": "Mid1", "HandIndex1": "Index1", "HandPinky1": "Pinky1",
 	"UpLeg": "Thigh", "Leg": "Calf", "Foot": "Foot", "ToeBase": "ToeBase", "Toe_End": "BigToe1",
 }
-## How much each finger of her hand on her thigh bends toward the palm at each joint (radians,
-## the last joint 0.7 of it); see _curl_fingers.
-const FINGER_CURL := [["Index", 0.05], ["Middle", 0.07], ["Ring", 0.09], ["Pinky", 0.11], ["Thumb", -0.2]]
+## How far each finger of her hands bends toward the palm at each of its three joints (radians,
+## measured from the line of the bone before it: Hand to knuckle for the first), set outright
+## rather than added to the rig's rest, which is curled like a claw (about 40 and 30 degrees at
+## the first two joints). The teal guest's relaxed hands bend about 20 and 25; see _curl_fingers.
+const FINGER_BEND := {"Index": [0.30, 0.32, 0.13], "Middle": [0.35, 0.42, 0.19],
+	"Ring": [0.38, 0.47, 0.2], "Pinky": [0.14, 0.12, 0.2]}
+## How far her hand on the lip bends down at the wrist (radians; hot_tub_guest.gd's DROOP): less
+## than the teal guest's, so her hand stays near the forearm's line with the thumb along it.
+const BATHER_DROOP := 0.15
+## How much further her feet point (radians) than _bench_legs leaves them, so her ankles aren't
+## flexed.
+const TOE_POINT := 0.32
 ## Bones whose vertices are never painted (arms and head).
 const UNPAINTED := ["Arm", "ForeArm", "Hand", "Head"]
 
@@ -36,7 +45,8 @@ const UNPAINTED := ["Arm", "ForeArm", "Hand", "Head"]
 func setup(seat: Transform3D, tub: Node3D) -> void:
 	global_transform = seat
 	_tub = tub
-	_thigh_top = 0.15   # her hand flat on her thigh, clear of it (tests/_multi.gd checks)
+	droop = BATHER_DROOP
+	_thigh_top = 0.10  # her hand flat on her thigh, clear of it (tests/_multi.gd checks)
 	var ps := load(BATHER_SCENE) as PackedScene
 	if ps == null:
 		push_warning("Hot tub bather model missing")
@@ -131,9 +141,9 @@ varying vec4 rp;        // rest-pose position (y up, front -z); w 0 where never 
 const float STRING = 0.0045;   // half the width of every string and strap
 // The nipples sit a little outside the bust's front-most point, so the cups are centred this far
 // further out (metres).
-const float CUP_OUT = 0.02;
+const float CUP_OUT = 0.03;
 const float CUP_SCALE = 1.2;   // cup width against the first, smaller cut
-const float CUP_BULGE = 0.01;  // how far the outer side of each cup bows out (metres)
+const float CUP_BULGE = 0.02;  // how far the outer side of each cup bows out (metres)
 
 void vertex() {
 	rp = CUSTOM0;
@@ -331,23 +341,24 @@ func _pose(delta: float) -> void:
 	_turn("Spine02", Vector3.RIGHT, -0.03 + 0.012 * sin(_t * 1.5 + 1.0))
 	for s: float in [-1.0, 1.0]:
 		_bench_legs(s, 0.08)
+		_turn(("L_" if s < 0.0 else "R_") + "Foot", Vector3.RIGHT, -TOE_POINT)
 	# Elbow just onto the lip's inner edge and the collarbone straight out, so the upper arm goes
 	# out to her side (about 45 degrees back) rather than straight behind her; the elbow bent so
 	# the wrist is 6 cm out over the water and the hand dangles clear of the edge.
 	_arm_on_lip(-1.0, 0.04, 0.0, -0.06)
-	_hand_on_thigh(1.0)
-	_fidget(delta, [["lip", -1.0], ["thigh", 1.0], ["kick", -1.0], ["kick", 1.0]])
+	_hand_on_thigh(1.0, _fid_w() if _fid_kind == "hair" else 0.0)   # now and then up to her hair
+	_fidget(delta, [["lip", -1.0], ["thigh", 1.0], ["kick", -1.0], ["kick", 1.0], ["hair", 1.0]])
 	_look_around(delta)
 
 
 ## Her hand on side s resting on her thigh in a relaxed, neutral way: the wrist almost in line
 ## with the forearm, the palm turned down onto the thigh, the fingers pointing on toward the knee
 ## and curled a little. (hot_tub_sitter.gd's version turns the palm back and bends the wrist to
-## lay it flat, which on this rig left the hand on its edge with the wrist cocked.)
-func _hand_on_thigh(s: float) -> void:
+## lay it flat, which on this rig left the hand on its edge with the wrist cocked.) up lifts it
+## off, as in hot_tub_sitter.gd.
+func _hand_on_thigh(s: float, up := 0.0, stretch := false) -> void:
 	var side := _side(s)
-	_reach(side + "Upperarm", side + "Forearm", side + "Hand", _thigh_spot(s),
-		global_basis * Vector3(s * 1.0, -0.2, 0.6), Vector3.FORWARD)
+	_reach_up(s, up, stretch)
 	var inv := _sk.global_basis.inverse()
 	var fore := (_wpos(side + "Hand") - _wpos(side + "Forearm")).normalized()
 	var thigh := (_wpos(side + "Calf") - _wpos(side + "Thigh")).normalized()
@@ -356,7 +367,22 @@ func _hand_on_thigh(s: float) -> void:
 	var dir := fore * 0.45 + thigh * 0.55
 	dir = (dir - palm * dir.dot(palm) * 0.8).normalized()
 	_orient(_b[side + "Hand"], inv * (_wpos(side + "Mid1") - _wpos(side + "Hand")), _palm[side], inv * dir, inv * palm)
+	_hand_free(side, up)
 	_curl_fingers(side, inv * palm)
+
+
+## Her hand hanging off the lip: fingers relaxed her rig's own way (_curl_fingers), the bones
+## named by the Mixamo rig rather than hot_tub_guest.gd's.
+func _relax_fingers(side: String, palm: Vector3, _amount := 1.0) -> void:
+	_curl_fingers(side, _sk.global_basis.inverse() * palm)
+
+
+## Out of the palm of her hand on side, as it is now (world): her rest palm (_palm, the one that
+## lays her hand on her thigh) turned with the hand.
+func _palm_normal(side: String, _s: float) -> Vector3:
+	var b: int = _b[side + "Hand"]
+	var turn := _sk.get_bone_global_pose(b).basis * _sk.get_bone_global_rest(b).basis.inverse()
+	return (_sk.global_basis * (turn * _palm[side])).normalized()
 
 
 ## Turns bone b (skeleton space) so its direction to its child, cur_dir, goes to want_dir, and
@@ -377,25 +403,63 @@ static func _frame(dir: Vector3, up: Vector3) -> Basis:
 	return Basis(x, y, x.cross(y))
 
 
+## The way her thumb points, from the forearm's line (x), out to the index finger's side (y) and
+## toward the palm (z); see _place_thumb.
+const THUMB_DIR := Vector3(0.85, 0.3, 0.22)
+## How much each joint of her thumb bends toward the palm past that, from the base out.
+const THUMB_BEND := [0.2, 0.1, 0.1]
+
+
 ## Eases the fingers of the hand on side toward a relaxed rest (palm: skeleton space): each
 ## finger bent only slightly toward the palm, a little more toward the little finger, and the
-## thumb lifted out from under them (a negative curl turns it away from the palm).
+## thumb out on its own (_place_thumb).
 func _curl_fingers(side: String, palm: Vector3) -> void:
+	_place_thumb(side, palm)
 	var lr := "Left" if side == "L_" else "Right"
-	for finger: Array in FINGER_CURL:
-		var chain: Array[int] = []
+	var hand: int = _b[side + "Hand"]
+	for finger: String in FINGER_BEND:
+		var chain: Array[int] = [hand]
 		for i in [1, 2, 3, 4]:
-			var b := _bone_named("mixamorig_%sHand%s%d" % [lr, finger[0], i])
+			var b := _bone_named("mixamorig_%sHand%s%d" % [lr, finger, i])
 			if b < 0:
 				break
 			chain.append(b)
-		for i in chain.size() - 1:
-			var g := _sk.get_bone_global_pose(chain[i])
-			var d := (_sk.get_bone_global_pose(chain[i + 1]).origin - g.origin).normalized()
-			var axis := d.cross(palm)
+		for i in range(1, chain.size() - 1):
+			var at := _sk.get_bone_global_pose(chain[i]).origin
+			var d_in := (at - _sk.get_bone_global_pose(chain[i - 1]).origin).normalized()
+			var d_out := _sk.get_bone_global_pose(chain[i + 1]).origin - at
+			var axis := d_in.cross(palm)
 			if axis.length() < 0.01:
 				continue
-			_rotate(chain[i], Quaternion(axis.normalized(), float(finger[1]) * (1.0 if i < 2 else 0.7)))
+			axis = axis.normalized()
+			var cur := d_in.signed_angle_to(d_out - axis * d_out.dot(axis), axis)
+			_rotate(chain[i], Quaternion(axis, float(FINGER_BEND[finger][i - 1]) - cur))
+
+
+## Her thumb on side out on its own, clear of her fingers: each of its bones aimed along the
+## forearm's line, out to the index finger's side and a little toward the palm (THUMB_DIR), the
+## outer joints bent slightly toward the palm (THUMB_BEND). (Left to the rig, it tucked in
+## behind her fingers on the lip and lay against her index finger on her thigh.) palm: skeleton
+## space.
+func _place_thumb(side: String, palm: Vector3) -> void:
+	var lr := "Left" if side == "L_" else "Right"
+	var chain: Array[int] = []
+	for i in [1, 2, 3, 4]:
+		var b := _bone_named("mixamorig_%sHandThumb%d" % [lr, i])
+		if b < 0:
+			return
+		chain.append(b)
+	var hand := _sk.get_bone_global_pose(_b[side + "Hand"]).origin
+	var fore := (hand - _sk.get_bone_global_pose(_b[side + "Forearm"]).origin).normalized()
+	var out := _sk.get_bone_global_pose(_b[side + "Index1"]).origin - _sk.get_bone_global_pose(_b[side + "Pinky1"]).origin
+	out = (out - fore * out.dot(fore)).normalized()
+	var p := (palm - fore * palm.dot(fore) - out * palm.dot(out)).normalized()
+	var want := (fore * THUMB_DIR.x + out * THUMB_DIR.y + p * THUMB_DIR.z).normalized()
+	for i in 3:
+		var dir := want.rotated(want.cross(p).normalized(), float(THUMB_BEND[i])) if i > 0 else want
+		var cur := _sk.get_bone_global_pose(chain[i + 1]).origin - _sk.get_bone_global_pose(chain[i]).origin
+		if cur.normalized().dot(dir) < 0.9999:
+			_rotate(chain[i], Quaternion(cur.normalized(), dir))
 
 
 var _named := {}

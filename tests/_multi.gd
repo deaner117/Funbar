@@ -887,9 +887,34 @@ func _run() -> void:
 	var lifted_hand: float = g1._wpos("L_Hand").y - hand0.y
 	check(kicked > 0.08 and lifted_hand > 0.05,
 		"hot tub guests fidget: a kick swings a foot %.2f m forward, a forearm lifts a hand %.2f m" % [kicked, lifted_hand])
-	for g: Node3D in [g1, g2]:
+	# The guest on the lip fidgets too: a kick lifts a foot up out of the water, a hand goes up
+	# to her hair, and she stretches both arms up over her head. The bather's hand on her thigh
+	# goes up to her hair now and then as well.
+	var sit: Node3D = aht.guest3
+	sit.fidgets = false
+	sit._fid_kind = ""
+	g2._fid_kind = ""
+	await _wait(0.1)
+	var sfoot0: Vector3 = sit._wpos("L_Foot")
+	sit.start_fidget("splash", -1.0)
+	g1.start_fidget("hair", 1.0)
+	g2.start_fidget("lip", -1.0)   # and the realistic guest's hand comes up as she lifts it
+	await _wait(1.0)
+	var splashed: float = sit._wpos("L_Foot").y - sfoot0.y
+	var bather_hair: float = g1._wpos("R_Hand").distance_to(g1._wpos("Head"))
+	var wave_up: float = g2._wpos("L_Mid1").y - g2._wpos("L_Hand").y
+	sit.start_fidget("hair", 1.0)
+	await _wait(1.0)
+	var sit_hair: float = sit._wpos("R_Hand").distance_to(sit._wpos("Head"))
+	sit.start_fidget("stretch", 1.0)
+	await _wait(1.5)
+	var over: float = minf(sit._wpos("L_Hand").y, sit._wpos("R_Hand").y) - sit._wpos("Head").y
+	check(splashed > 0.1 and sit_hair < 0.2 and over > 0.1 and bather_hair < 0.25 and wave_up > 0.02,
+		"hot tub guests fidget more: a kick lifts a foot %.2f m, a hand to her hair (%.2f m from her head; the bather's %.2f m), a stretch puts both hands %.2f m over her head, a lifted hand comes up %.2f m as if to wave" % [splashed, sit_hair, bather_hair, over, wave_up])
+	for g: Node3D in [g1, g2, sit]:
 		g.fidgets = false
 		g._fid_kind = ""
+		g._gaze._seen.clear()   # a fresh first look at whoever's near
 	await _wait(1.5)
 	# The bather (hot_tub_bather.gd): one of the model's 15 copies kept, the bikini painted on,
 	# and she looks at someone who comes near.
@@ -952,6 +977,23 @@ func _run() -> void:
 			in_wall += 1
 	check(into < 0.0 and shoulder_up > 0.0 and ua_back < 0.8 and in_wall == 0,
 		"hot tub bather: shoulder above the elbow on the lip (%.3f), upper arm out to the side (%.2f back), dangling hand clear of the edge (%d vertices in it), hand on her thigh not in it (%.3f)" % [shoulder_up, ua_back, in_wall, into])
+	# Both her thumbs stand out on their own, clear of her fingers, along the forearm's line.
+	var thumb_gap := INF
+	var thumb_along := 1.0
+	var bsk: Skeleton3D = g1._sk
+	for lr: String in ["Left", "Right"]:
+		var bside := "L_" if lr == "Left" else "R_"
+		var t1: Vector3 = bsk.global_transform * bsk.get_bone_global_pose(g1._bone_named("mixamorig_%sHandThumb1" % lr)).origin
+		var tip: Vector3 = bsk.global_transform * bsk.get_bone_global_pose(g1._bone_named("mixamorig_%sHandThumb4" % lr)).origin
+		for fname: String in ["Index", "Middle"]:
+			for k in [1, 2, 3, 4]:
+				var fb: int = g1._bone_named("mixamorig_%sHand%s%d" % [lr, fname, k])
+				if fb >= 0:
+					thumb_gap = minf(thumb_gap, tip.distance_to(bsk.global_transform * bsk.get_bone_global_pose(fb).origin))
+		var fore: Vector3 = (g1._wpos(bside + "Hand") - g1._wpos(bside + "Forearm")).normalized()
+		thumb_along = minf(thumb_along, (tip - t1).normalized().dot(fore))
+	check(thumb_gap > 0.04 and thumb_along > 0.8,
+		"hot tub bather: thumbs out on their own (tips %.3f m from her fingers), along the forearm (%.2f)" % [thumb_gap, thumb_along])
 	# The realistic guest's hands on the lip are clear of the swim-up bar's counter.
 	var in_counter := 0
 	var inv: Transform3D = aht.global_transform.affine_inverse()
@@ -962,6 +1004,31 @@ func _run() -> void:
 			if absf(l.x) < counter_x and l.z < aht.COUNTER_Z.y + 0.01 and l.y > aht.COUNTER_TOP - 0.07 and l.y < aht.COUNTER_TOP + 0.01:
 				in_counter += 1
 	check(in_counter == 0, "hot tub realistic guest: hands clear of the bar counter (%d vertices in it)" % in_counter)
+	# Her hands hang off the lip's inner edge the way relaxed hands do: palm down toward the
+	# water, the thumb on her body's side (her forearms point forward along the lip), clear of
+	# the lip and the tub wall under it, the fingers curled a little toward the palm (the middle
+	# finger's tip nearer the wrist than when straight).
+	var in_lip := 0
+	var curled := true
+	var palm_down := 1.0
+	var thumb_in := 1.0
+	var chest: Vector3 = g2._wpos("Spine02")
+	for side: String in ["L_", "R_"]:
+		for v: Vector3 in _verts(g2, side + "Hand"):
+			var l := inv * v
+			var rad := Vector2(l.x, l.z - aht.ZC).length()
+			if (rad > aht.R - 0.038 and l.y > aht.RIM_Y and l.y < aht.LIP_TOP - 0.002) or (rad > aht.R + 0.002 and l.y <= aht.RIM_Y):
+				in_lip += 1
+		var straight: float = g2._len(side + "Hand", side + "Mid1") + g2._len(side + "Mid1", side + "Mid2") + g2._len(side + "Mid2", side + "Mid3")
+		curled = curled and g2._wpos(side + "Mid3").distance_to(g2._wpos(side + "Hand")) < straight - 0.004
+		var wrist: Vector3 = g2._wpos(side + "Hand")
+		palm_down = minf(palm_down, -g2._palm_normal(side, -1.0 if side == "L_" else 1.0).y)
+		var thumb: Vector3 = g2._wpos(side + "Thumb3") - (wrist + g2._wpos(side + "Mid1")) / 2.0
+		var to_body := Vector3(chest.x - wrist.x, 0.0, chest.z - wrist.z).normalized()
+		thumb_in = minf(thumb_in, Vector3(thumb.x, 0.0, thumb.z).normalized().dot(to_body))
+	var hang: float = g2._wpos("L_Hand").y - g2._wpos("L_Mid1").y
+	check(in_lip == 0 and curled and hang > 0.04 and palm_down > 0.3 and thumb_in > 0.5,
+		"hot tub realistic guest: hands hang off the lip's edge (knuckles %.3f m below the wrist), palms down (%.2f), thumbs to her body (%.2f), fingers curled, clear of the lip (%d vertices in it)" % [hang, palm_down, thumb_in, in_lip])
 	# The guest on the lip (hot_tub_sitter.gd): no wrap skirt or sandals, sitting on the lip with
 	# her hands on her thighs, feet in the water and clear of the bench and floor; and she looks at
 	# someone who comes near.
@@ -993,6 +1060,35 @@ func _run() -> void:
 			if g3._wpos(side + toe).y < bench_y + 0.02:
 				seat += " %s%s %.3f" % [side, toe, g3._wpos(side + toe).y - bench_y]
 	check(seat == "", "hot tub lip guest: sitting on the lip, hands on her thighs, feet in the water%s" % seat)
+	# Her face plays her model's clip (on the meshes round her eyes, her brows and lashes too),
+	# blinks, and smiles at whoever she's looking at.
+	var face_mi: MeshInstance3D = null
+	var face_meshes := {}
+	for e: Array in g2._face:
+		face_meshes[e[0]] = true
+		if (e[0] as MeshInstance3D).mesh.surface_get_material(0).resource_name.contains("Skin_Head"):
+			face_mi = e[0]
+	var blink_meshes := {}
+	for e: Array in g2._blinks:
+		blink_meshes[e[0]] = true
+	var shapes0 := PackedFloat32Array()
+	for k in face_mi.get_blend_shape_count():
+		shapes0.append(face_mi.get_blend_shape_value(k))
+	await _wait(0.6)
+	var moved := 0.0
+	for k in face_mi.get_blend_shape_count():
+		moved += absf(face_mi.get_blend_shape_value(k) - shapes0[k])
+	g2._blink_wait = 99.0
+	g2._blink_t = 0.0
+	await _wait(0.1)
+	var shut: float = face_mi.get_blend_shape_value(g2.BLINK[0])
+	g2._smile_w = 0.0
+	g2._gaze._person = who2
+	g2._gaze._hold = 5.0
+	await _wait(1.2)
+	var smile: float = face_mi.get_blend_shape_value(g2.SMILE[0])
+	check(face_meshes.size() >= 6 and blink_meshes.size() >= 4 and moved > 0.05 and shut > 0.5 and smile > 0.4,
+		"hot tub realistic guest: her face moves (%d meshes, %.2f in 0.6 s), blinks (%.2f shut, %d meshes) and smiles at someone (%.2f)" % [face_meshes.size(), moved, shut, blink_meshes.size(), smile])
 	var step: Vector3 = aht.global_transform * Vector3(0, 0, (aht.Z_FRONT + aht.WALL + aht.STEP_Z) / 2.0 + 0.05)
 	a.place_at(Vector3(step.x, 0, step.z), 0.0)
 	await _wait(0.3)
