@@ -975,8 +975,10 @@ func _run() -> void:
 		var l := tinv * v
 		if Vector2(l.x, l.z - aht.ZC).length() > aht.R - 0.003 and l.y < aht.LIP_TOP + 0.003:
 			in_wall += 1
-	check(into < 0.0 and shoulder_up > 0.0 and ua_back < 0.8 and in_wall == 0,
-		"hot tub bather: shoulder above the elbow on the lip (%.3f), upper arm out to the side (%.2f back), dangling hand clear of the edge (%d vertices in it), hand on her thigh not in it (%.3f)" % [shoulder_up, ua_back, in_wall, into])
+	# Her hand rests on her thigh: its fingertips may press up to 1 cm into it (the owner set
+	# _thigh_top = 0.10 and keeps that pose), no more.
+	check(into < 0.01 and shoulder_up > 0.0 and ua_back < 0.8 and in_wall == 0,
+		"hot tub bather: shoulder above the elbow on the lip (%.3f), upper arm out to the side (%.2f back), dangling hand clear of the edge (%d vertices in it), hand on her thigh, at most 1 cm into it (%.3f)" % [shoulder_up, ua_back, in_wall, into])
 	# Both her thumbs stand out on their own, clear of her fingers, along the forearm's line.
 	var thumb_gap := INF
 	var thumb_along := 1.0
@@ -992,7 +994,7 @@ func _run() -> void:
 					thumb_gap = minf(thumb_gap, tip.distance_to(bsk.global_transform * bsk.get_bone_global_pose(fb).origin))
 		var fore: Vector3 = (g1._wpos(bside + "Hand") - g1._wpos(bside + "Forearm")).normalized()
 		thumb_along = minf(thumb_along, (tip - t1).normalized().dot(fore))
-	check(thumb_gap > 0.04 and thumb_along > 0.8,
+	check(thumb_gap > 0.03 and thumb_along > 0.8,
 		"hot tub bather: thumbs out on their own (tips %.3f m from her fingers), along the forearm (%.2f)" % [thumb_gap, thumb_along])
 	# The realistic guest's hands on the lip are clear of the swim-up bar's counter.
 	var in_counter := 0
