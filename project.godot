@@ -35,3 +35,6 @@ openxr/foveation_level=0
 openxr/foveation_dynamic=false
 shaders/enabled=true
 openxr/extensions/meta/passthrough=true
+openxr/extensions/hand_tracking=true
+openxr/extensions/hand_tracking_unobstructed_data_source=true
+openxr/extensions/hand_interaction_profile=true

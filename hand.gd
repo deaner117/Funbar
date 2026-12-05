@@ -1,7 +1,18 @@
 extends XRController3D
-## One tracked controller (aim pose: -Z points where the controller points). Draws a glove,
-## points a laser at buttons (trigger presses them), grabs things with the grip, and measures
-## how fast the hand is moving for throws.
+## One hand: a tracked controller (aim pose: -Z points where the controller points) or, with the
+## controller put down, the tracked bare hand. Draws the hand, points a laser at buttons (the
+## trigger presses them), grabs things with the grip, and measures how fast the hand is moving
+## for throws.
+##
+## With bare hands, gestures stand in for the controller (see trigger_value(), grip_value() and
+## stick_value(), which everything reads instead of the controller's own inputs):
+## - a pinch (thumb and index tips together, the other fingers loose) is the trigger;
+## - a closed hand is the grip;
+## - a pinch where there's no button to press, dragged, is the thumbstick (the left one walks,
+##   the right one turns), with a dot where the pinch started;
+## - the left palm turned toward your face and a pinch is the menu button.
+## The headset's own aim ray for hands (the hand interaction profile) points the laser; if the
+## runtime gives none, a ray from the shoulder through the pinch does.
 
 signal menu_pressed
 
@@ -14,21 +25,44 @@ const GRAB_OFFSET := Vector3(0, -0.03, 0.05)
 const GLOVE_OFFSET := Vector3(0, -0.025, 0.075)
 const PRESS := 0.6
 const LET_GO := 0.35
+## Bare hands: a pinch-drag this long (m) is a full stick; less than the dead zone is none.
+const STICK_FULL := 0.08
+const STICK_DEAD := 0.015
+## OpenXR hand joints used here.
+const J_PALM := 0
+const J_WRIST := 1
+const J_THUMB_PROXIMAL := 3
+const J_THUMB_TIP := 5
+const J_INDEX_PROXIMAL := 7
+const J_INDEX_TIP := 10
+const J_OTHER_TIPS := [15, 20, 25]   # middle, ring, little
 
 var main: Node
 ## The thing this hand holds (a node in the "grabbable" group), or null.
 var held: Node = null
 ## Smoothed world-space speed of the grab point (m/s), for throws.
 var velocity := Vector3.ZERO
+## True while the bare hand is tracked (the controller is down).
+var hand_tracked := false
+## Tests hand in their own tracker; otherwise the OpenXR one for this hand.
+var fake_tracker: XRHandTracker = null
 
-## The visible hand; friends see the same model, posed from `curl_values()`.
+## The visible hand; friends see the same model, posed from `curl_values()` (controllers) or
+## `finger_code()` (bare hands).
 var model: HandModel
 var _laser: MeshInstance3D
 var _dot: MeshInstance3D
+var _anchor: MeshInstance3D
 var _hover: Node = null
 var _samples: Array = []   # [time_s, grab point]
 var _trigger := false
 var _grip := false
+var _local: Array = []   # the 26 tracked joints, in the XR origin's space (bare hands)
+var _pinch := 0.0
+var _grasp := 0.0
+var _drag := false
+var _drag_from := Vector3.ZERO   # where the pinch started, in the XR origin's space
+var _stick := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -54,6 +88,12 @@ func _ready() -> void:
 	_dot.top_level = true
 	_dot.visible = false
 	add_child(_dot)
+	_anchor = MeshInstance3D.new()
+	_anchor.mesh = Kit.sphere_mesh(0.009, 10)
+	_anchor.material_override = Kit.flat(Color(0.6, 0.85, 1.0, 0.8))
+	_anchor.top_level = true
+	_anchor.visible = false
+	add_child(_anchor)
 	button_pressed.connect(_on_button_pressed)
 
 
@@ -61,18 +101,53 @@ func set_color(c: Color) -> void:
 	model.set_cuff_color(c)
 
 
+## Tracked at all: the controller, or the bare hand.
+func is_tracked() -> bool:
+	return hand_tracked or get_has_tracking_data()
+
+
+## The trigger, 0..1 (a pinch with bare hands).
+func trigger_value() -> float:
+	if hand_tracked:
+		return 0.0 if _grasp > 0.5 else maxf(_pinch, get_float("trigger"))
+	return get_float("trigger")
+
+
+## The grip, 0..1 (a closed hand with bare hands).
+func grip_value() -> float:
+	if hand_tracked:
+		return maxf(_grasp, get_float("grip"))
+	return get_float("grip")
+
+
+## The thumbstick (x right, y forward); with bare hands, the pinch-drag.
+func stick_value() -> Vector2:
+	if hand_tracked:
+		return _stick
+	return get_vector2("primary")
+
+
 ## [grip, trigger] as 0..9, for friends' copies of this hand.
 func curl_values() -> Array:
-	return [roundi(get_float("grip") * 9.0), roundi(get_float("trigger") * 9.0)]
+	return [roundi(grip_value() * 9.0), roundi(trigger_value() * 9.0)]
+
+
+## The tracked fingers for friends ("" with a controller).
+func finger_code() -> String:
+	return model.finger_code() if hand_tracked else ""
 
 
 func grab_point() -> Vector3:
+	if hand_tracked:
+		# Just off the palm, where a held thing sits.
+		var p := _joint(J_PALM)
+		return p.origin + model.palm_normal() * 0.025
 	return global_transform * GRAB_OFFSET
 
 
 ## The glove's pose, sent to friends so they see this hand.
 func glove_transform() -> Transform3D:
-	return global_transform * Transform3D(Basis.IDENTITY, GLOVE_OFFSET)
+	return model.glove_transform()
 
 
 func buzz(strength := 0.3, seconds := 0.04) -> void:
@@ -82,6 +157,117 @@ func buzz(strength := 0.3, seconds := 0.04) -> void:
 func _on_button_pressed(button_name: String) -> void:
 	if button_name in ["by_button", "menu_button"]:
 		menu_pressed.emit()
+
+
+func _process(_delta: float) -> void:
+	_update_hand_tracking()
+	if _drag:
+		_anchor.global_position = _origin_xf() * _drag_from
+
+
+func _origin_xf() -> Transform3D:
+	var o := get_parent() as Node3D
+	return o.global_transform if o else Transform3D.IDENTITY
+
+
+## Reads the bare hand, if it's tracked: poses the model from it and works out the pinch and how
+## closed the hand is.
+func _update_hand_tracking() -> void:
+	var t := fake_tracker
+	if t == null:
+		t = XRServer.get_tracker(&"/user/hand_tracker/right" if tracker == &"right_hand" else &"/user/hand_tracker/left") as XRHandTracker
+	var need := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID | XRHandTracker.HAND_JOINT_FLAG_ORIENTATION_VALID
+	var ok := t != null and t.has_tracking_data and t.hand_tracking_source != XRHandTracker.HAND_TRACKING_SOURCE_CONTROLLER \
+		and (t.get_hand_joint_flags(J_WRIST) & need) == need
+	if not ok:
+		if hand_tracked:
+			hand_tracked = false
+			_pinch = 0.0
+			_grasp = 0.0
+			_end_drag()
+			model.use_controller_pose()
+		return
+	hand_tracked = true
+	var ox := _origin_xf()
+	_local.resize(XRHandTracker.HAND_JOINT_MAX)
+	var world := []
+	for j in XRHandTracker.HAND_JOINT_MAX:
+		_local[j] = t.get_hand_joint_transform(j)
+		world.append(ox * (_local[j] as Transform3D))
+	if not get_has_tracking_data():
+		global_transform = _hand_aim()
+	model.pose_from_joints(world)
+	var d := _jp(J_THUMB_TIP).distance_to(_jp(J_INDEX_TIP))
+	_pinch = clampf((0.045 - d) / 0.03, 0.0, 1.0)
+	var curl := 0.0
+	for j: int in J_OTHER_TIPS:
+		curl += _jp(j).distance_to(_jp(J_PALM))
+	_grasp = clampf((0.085 - curl / 3.0) / 0.04, 0.0, 1.0)
+
+
+## Joint j in world space, where the origin is now (it moves as you walk and turn).
+func _joint(j: int) -> Transform3D:
+	return _origin_xf() * (_local[j] as Transform3D)
+
+
+func _jp(j: int) -> Vector3:
+	return _joint(j).origin
+
+
+## A pointing ray for a bare hand: from about the shoulder through the pinch.
+func _hand_aim() -> Transform3D:
+	var at := (_jp(J_THUMB_PROXIMAL) + _jp(J_INDEX_PROXIMAL)) / 2.0
+	var shoulder := at + Vector3(0, 0.3, 0.3)
+	if main and main.get("camera"):
+		var cam: Transform3D = main.camera.global_transform
+		var side := cam.basis.x
+		side.y = 0.0
+		shoulder = cam.origin + Vector3(0, -0.18, 0) + side.normalized() * (0.17 if tracker == &"right_hand" else -0.17)
+	var dir := at - shoulder
+	if dir.length_squared() < 0.0001:
+		dir = Vector3.FORWARD
+	var up := Vector3.UP if absf(dir.normalized().y) < 0.99 else Vector3.BACK
+	return Transform3D(Basis.looking_at(dir.normalized(), up), at)
+
+
+## The left palm turned to face you.
+func _palm_to_face() -> bool:
+	if tracker == &"right_hand" or not main or not main.get("camera"):
+		return false
+	var p := _joint(J_PALM)
+	var to_head: Vector3 = (main.camera.global_position - p.origin).normalized()
+	return model.palm_normal().dot(to_head) > 0.55
+
+
+func _pinch_point() -> Vector3:
+	return ((_local[J_THUMB_TIP] as Transform3D).origin + (_local[J_INDEX_TIP] as Transform3D).origin) / 2.0
+
+
+func _start_drag() -> void:
+	_drag = true
+	_drag_from = _pinch_point()
+	_stick = Vector2.ZERO
+	_anchor.visible = true
+
+
+func _end_drag() -> void:
+	_drag = false
+	_stick = Vector2.ZERO
+	_anchor.visible = false
+
+
+## The pinch-drag as a stick, measured along where you're looking (flat).
+func _update_stick() -> void:
+	var off := _pinch_point() - _drag_from
+	var fwd := Vector3.FORWARD
+	if main and main.get("camera"):
+		fwd = -(main.camera.transform.basis.z as Vector3)
+	fwd.y = 0.0
+	fwd = fwd.normalized() if fwd.length_squared() > 0.0001 else Vector3.FORWARD
+	var right := Vector3(-fwd.z, 0, fwd.x)
+	var v := Vector2(off.dot(right), off.dot(fwd))
+	var l := v.length()
+	_stick = Vector2.ZERO if l < STICK_DEAD else v / l * clampf((l - STICK_DEAD) / (STICK_FULL - STICK_DEAD), 0.0, 1.0)
 
 
 func _physics_process(_delta: float) -> void:
@@ -96,17 +282,28 @@ func _physics_process(_delta: float) -> void:
 		velocity = (p - (_samples[0][1] as Vector3)) / dt
 
 	# Trigger and grip with hysteresis (their analog values are more reliable than clicks).
-	var t := get_float("trigger")
+	var t := trigger_value()
 	if not _trigger and t > PRESS:
 		_trigger = true
 		if held != null and held.has_method("on_trigger"):
 			held.on_trigger(self)
 		elif _hover and _hover.has_method("press") and _hover.press():
 			buzz(0.25, 0.03)
+		elif hand_tracked:
+			if _palm_to_face():
+				menu_pressed.emit()
+			else:
+				_start_drag()
 	elif _trigger and t < LET_GO:
 		_trigger = false
-	var g := get_float("grip")
-	# Holding something keeps the fingers wrapped round it.
+		_end_drag()
+	if _drag:
+		if hand_tracked and held == null:
+			_update_stick()
+		else:
+			_end_drag()
+	var g := grip_value()
+	# Holding something keeps the fingers wrapped round it (a tracked hand shows itself).
 	model.set_curl(maxf(g, 0.75 if held != null else 0.0), t)
 	if not _grip and g > PRESS:
 		_grip = true
@@ -123,7 +320,7 @@ func _physics_process(_delta: float) -> void:
 func _update_laser() -> void:
 	_hover = null
 	var hit := {}
-	if held == null and get_has_tracking_data():
+	if held == null and not _drag and is_tracked():
 		var from := global_position
 		var to := from - global_transform.basis.z * RAY_LENGTH
 		var q := PhysicsRayQueryParameters3D.create(from, to, Kit.LAYER_UI)

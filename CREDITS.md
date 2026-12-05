@@ -76,6 +76,14 @@ licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/lice
 Changed here: one of the 15 copies is used, a bikini is painted onto her skin, the hair
 material is re-set, and she is posed in code.
 
+## Hands (res://models/hands/xrtools)
+
+`hand_l.gltf` and `hand_r.gltf` are the full-detail hand models from Godot XR Tools
+(https://github.com/GodotVR/godot-xr-tools), by DigitalN8m4r3 (Miodrag Sejic), 2022, dedicated
+to the public domain under CC0 1.0 Universal (the waiver is in `LICENSE.md` beside them). The
+mesh was made with MakeHuman Community Edition, whose output is CC0 as well. Changed here: the
+textures are left off and the hand is drawn in one skin colour; it is posed in code.
+
 ## Skies (res://models/skies)
 
 All licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/).

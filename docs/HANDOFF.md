@@ -74,11 +74,15 @@ firewood.gd        Firewood made from a seed: rounds, halves, thirds and quarter
 props.gd           Throwable props and their fixtures (BBQ, cooler, woodpile, marshmallow
                    stand, cornhole boards) plus all their interactions (see section 5)
 hand.gd            The local XRController3D: grab/release, trigger presses via laser, throw
-                   velocity, haptics; shows a HandModel whose fingers follow grip/trigger
-hand_model.gd      A procedural human hand (palm, thumb pad, wrist, 5 jointed fingers with
-                   nails, a wristband in the player's colour). Right is modelled; left mirrors it
-avatar.gd          A remote friend: head + visor, torso, two HandModels (finger curls from the
-                   network), name tag, voice player
+                   velocity, haptics; shows a HandModel whose fingers follow grip/trigger. With
+                   the controller down, the tracked bare hand: gestures stand in for trigger,
+                   grip, stick and menu (trigger_value/grip_value/stick_value)
+hand_model.gd      The skinned XR Tools hand (models/hands/xrtools, CC0) on the 26-joint OpenXR
+                   skeleton, one flat skin colour, ending at the wrist in a capped band in the player's
+                   colour. Posed by set_curl (controllers), pose_from_joints (tracking) or
+                   apply_finger_code (a friend's tracking)
+avatar.gd          A remote friend: head + visor, torso, two HandModels (finger curls or bones
+                   from the network), name tag, voice player
 air_hockey.gd, connect_four.gd, basketball.gd, jukebox.gd   The games (jukebox also drives the
                    speakers round the house, in zones, and syncs each zone's volume and mute)
 zone_control.gd    One row of zone controls (name, Vol -, level bar, Vol +, Mute), used on the
@@ -109,7 +113,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 158 checks across every system
+                   local relay; 171 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -197,7 +201,7 @@ Numbers at the tub vary a few fps from run to run with where the idle headset ha
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`158 passed, 0 failed`):
+`171 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -255,7 +259,8 @@ menu (Home page) and press Join.
 - Message types:
   - `hello` (name, colour)
   - `p` (pose at 15 Hz: `h`/`l`/`r` packed transforms; `g` is
-    `[lgrip, ltrig, rgrip, rtrig]` 0..9 for finger curls)
+    `[lgrip, ltrig, rgrip, rtrig]` 0..9 for finger curls; `fl`/`fr`, only for a tracked bare
+    hand, are its 19 moving bones as base64, 3 bytes each: `HandModel.finger_code()`)
   - `ah_hold/ah_s/ah_goal/ah_reset/ah_full`
   - `c4_req/c4_s/c4_no/c4_reset`
   - `bb_b/bb_score/bb_reset/bb_full`
@@ -359,18 +364,65 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   quickly and dies down slowly. `heat_at` measures from the nearest point, so a spread-out
   fire is hot all over.
 
-### Hands (hand_model.gd)
-- Modelled as a **right** hand: palm down, fingers along -Z, back +Y, **thumb toward -X**. The
-  left hand mirrors it. (The original box "gloves" had the thumbs on the wrong side; the user
-  noticed.)
-- The root is rolled about 60° so the palm faces in toward the controller grip.
-- Each finger is a chain of capsule joints (knuckle, middle, tip) with a nail on the tip, and
-  the thumb is the same chain from the base of the palm.
-- `set_curl(grip, trigger)` bends the joints about local X. Grip curls the middle, ring and
-  pinky fingers (and partly the thumb); trigger curls the index. Holding something keeps the
-  hand at least 75% curled.
+### Hands (hand_model.gd, hand.gd)
+- **The mesh** is Godot XR Tools' full-detail hand (`models/hands/xrtools/hand_l.gltf`,
+  `hand_r.gltf`, 3,052 triangles, CC0, made with MakeHuman): skinned on the 26 OpenXR hand
+  joints (bones `Wrist_L` 0, thumb 1-4, index 5-9, middle 10-14, ring 15-19, little 20-24,
+  `Palm_L` 25; bone b is OpenXR joint b + 1). It's drawn smooth in one flat skin colour
+  (`SKIN`; the owner picked this over the realistic texture and over flat-shaded low poly).
+  The glTF has no materials or textures. At rest the fingers point along -Z and the thumb up
+  (+Y); the left palm faces +X, the right -X.
+- The mesh stops open at the wrist (z 0.026) and the hand ends there: a band in the player's
+  colour covers the edge and a shallow dome of the same colour closes its back, so you never
+  see into the mesh (no coplanar faces). A skin wrist stub carrying on past the band was tried
+  and the owner didn't like it.
+- Everything hangs under `root`. On a controller `root` keeps `_ctrl_pose`: rolled a quarter
+  turn so the back of the hand is up, then the old glove's roll (about 60°) so the palm faces
+  in toward the grip, with the palm's middle on the HandModel node (at `GLOVE_OFFSET` in
+  aim space).
+- `set_curl(grip, trigger)` bends each finger joint about the axis across the finger (its
+  direction × the palm normal). Grip curls the middle, ring and little fingers (and partly the
+  thumb); trigger curls the index. Holding something keeps the hand at least 75% curled.
+- **Hand tracking** (`pose_from_joints`, given the 26 joints in world space): `root` becomes
+  top-level and is placed by the joints' **positions only**: `hand_frame()` of the wrist and
+  the middle, index and little knuckles (-Z toward the middle knuckle, +Y the back of the
+  hand) is worked out the same way for the tracked hand and for the mesh at rest
+  (`_wrist_frame`), and one is put on the other. The joints' own orientations aren't used
+  anywhere (the palm normal comes from the posed mesh, `palm_normal()`): taking the Quest's
+  wrist axes as OpenXR's documented ones put the hand upside down. Each moving bone
+  then turns from its parent the shortest way to point at the next tracked joint. Only
+  directions are used, so the mesh keeps its proportions; `root` is scaled to the player's
+  hand size (wrist to middle tip, 0.8 to 1.25, smoothed). Thumb roll comes from its parent.
+- **Friends' tracked hands**: `finger_code()` packs the 19 moving bones' rotations from rest
+  (axis × angle, 1/40 rad per step, a byte each) into 76 base64 characters, sent as `fl`/`fr`
+  in the pose message; `apply_finger_code()` eases toward them. A hand without a code uses the
+  `g` curls. `glove_transform()` is where the HandModel would have to be on a controller to
+  show the hand where it is, so friends' copies are placed the same way either way.
 - Skin tone is a constant (`SKIN`, light). `set_skin()` exists for the planned skin-tone
   setting.
+- **Bare hands in `hand.gd`**: the hand counts as tracked when `/user/hand_tracker/left|right`
+  has data that isn't from a controller and its wrist is valid (`hand_tracked`; tests set
+  `fake_tracker`). Joints are kept in the XR origin's space (`_local`), so walking and turning
+  don't skew them. Then:
+  - `trigger_value()` is the pinch (thumb tip to index tip: 4.5 cm none, 1.5 cm full; or the
+    runtime's own pinch), but 0 while the hand is closed;
+  - `grip_value()` is how closed the hand is (middle, ring, little tips to the palm: 8.5 cm
+    none, 4.5 cm full);
+  - `grab_point()` is 2.5 cm off the palm joint;
+  - a pinch that isn't pressing a button or used by a held thing starts a **drag**: the pinch
+    point's offset from where it started (flat, along where you look; 1.5 cm dead zone, 8 cm
+    full) is `stick_value()`, so the left hand walks and the right one turns, as the sticks
+    do; a dot marks the start;
+  - the left palm turned to your face (palm normal within about 57° of your head) and a
+    pinch is the menu button;
+  - the laser uses the runtime's aim pose for hands (`hand_interaction_ext` is in the action
+    map, pinch bound to `trigger`, grasp to `grip`); without one, a ray from about the
+    shoulder through the pinch.
+  - `main.hand_input()` is true in the headset or with a hand tracked, and `stick()`,
+    `trigger()`, locomotion and the pose message read the hands through it.
+- Project settings: `openxr/extensions/hand_tracking`, `hand_tracking_unobstructed_data_source`
+  and `hand_interaction_profile` are on; the export asks for hand tracking as optional
+  (`meta_xr_features/hand_tracking=1`, low frequency).
 
 ### Mansion building (mansion.gd)
 - `_room()` builds the floor, ceiling and walls (with door gaps), plus baseboards, crown
@@ -1145,6 +1197,31 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      Bob on a hose each drawing at once, the longer draw's cloud the bigger, the cloud size's
      range, both returning, slipping out when pulled too far), and travelling back down to
      the ground.
+26. **Hand tracking and a new hand (2026-12-04, branch `hand-tracking`)**. The owner wanted
+    full play with bare hands and found the capsule hand "globby" and blocky. They offered a
+    Sketchfab hand of their own; it was compared with the Godot XR Tools hands (renders of
+    open, fist and pointing poses, front and back) and the XR Tools full-detail mesh won on
+    looks, skeleton (the 26 OpenXR joints), licence (CC0, against CC-BY) and having both hands.
+    Of four styles (low poly faceted, low poly smooth, full detail smooth, the realistic
+    texture) the owner picked full detail, smooth, flat skin colour.
+   - `hand_model.gd` rewritten round the skinned mesh (see "Hands" in section 5). Each hand is
+     now 3 draw calls instead of about 25 capsules and spheres.
+   - Hand tracking: OpenXR hand tracking and the hand interaction profile on, Meta hand
+     tracking optional in the export. `hand.gd` drives the model from the tracked joints and
+     turns gestures into the inputs everything already reads (pinch = trigger, closed hand =
+     grip, pinch-drag = stick, left palm to the face + pinch = menu).
+   - Friends see tracked fingers bone by bone (`fl`/`fr`), and controller curls as before.
+   - The test has 171 checks; new: fake hand trackers for Alice's hands (their joint axes
+     deliberately turned half a turn), her model following the tracked index tip and her palm
+     facing the right way, Bob seeing her fingers and hand, pinch as trigger, fist as grip
+     and not a pinch, grabbing at the palm, pinch-drag walking and turning, letting go
+     stopping, the palm-up menu, and losing the hands going back to the controller pose. The
+     walking check found the pinch point skewed by the player's own movement (joints were
+     kept in world space): they're kept in the origin's space now.
+   - On the headset the first try put bare hands upside down, turning inside out as the
+     fingers moved: the hand was placed by the wrist joint's axes, assumed to be OpenXR's
+     (+Y out of the back of the hand). It's placed by joint positions only now. The pinch
+     and fist thresholds are still to be tuned on the headset.
 
 ---
 

@@ -95,10 +95,14 @@ func apply_pose(msg: Dictionary) -> void:
 			_targets[i] = Kit.unpack_tf(msg[keys[i]])
 			if i > 0:
 				_hand_age[i - 1] = 0.0
-	# Finger curls: [left grip, left trigger, right grip, right trigger], 0..9.
+	# Fingers: a bare hand's bones ("fl", "fr"), else controller curls ("g": [left grip, left
+	# trigger, right grip, right trigger], 0..9).
 	var g: Variant = msg.get("g")
-	if g is Array and (g as Array).size() == 4:
-		for i in 2:
+	for i in 2:
+		var code: Variant = msg.get("f" + keys[i + 1])
+		if code is String:
+			hands[i].apply_finger_code(code)
+		elif g is Array and (g as Array).size() == 4:
 			hands[i].set_curl(float(g[i * 2]) / 9.0, float(g[i * 2 + 1]) / 9.0)
 	visible = _targets[0] != null
 

@@ -21,6 +21,10 @@ that follow your fingers, name tag), talk with voice chat, and play and mess aro
 - **Moving:** left stick walks; right stick turns (snap or smooth). You can also walk around physically, and walls stop you.
 - **Grip (grab):** works on mallets, balls, cake, drinks, meat, logs, marshmallow sticks and bean bags. Let go mid-swing to throw.
 - **Trigger:** points a laser at buttons and presses them. Your fingers curl with grip and trigger.
+- **Bare hands** (put the controllers down): your real fingers show, for you and your friends.
+  Pinch is the trigger, close your hand to grab and throw, and pinch at nothing and drag to
+  move (left hand walks, right hand turns). Turn your left palm to your face and pinch for
+  the menu.
 - **Menu (Y or the menu button):**
   - Room code
   - Quick travel and "go to my friend"
