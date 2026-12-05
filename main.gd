@@ -1018,14 +1018,14 @@ func _take_shots(dir: String) -> void:
 		["tub_bather_hand_close", Vector3(7.7, 0, 25.0), 0.0, -1.0, 1.0],
 		["tub_guest2_bar", Vector3(8.25, 0, 26.75), -2.38, -0.4, 1.2],
 		["tub_beer", Vector3(6.85, 0, 23.75), PI, -0.6],
-		["tub_guest2_chest", Vector3(8.29, 0, 26.91), -2.73, -0.25, 1.05],
-		["tub_guest2_chest_side", Vector3(7.95, 0, 27.29), -1.86, -0.25, 1.05],
-		["tub_bather_chest", Vector3(7.85, 0, 24.9), 0.0, -0.25, 1.0],
-		["tub_bather_chest_side", Vector3(8.29, 0, 24.68), 0.88, -0.25, 1.0],
 		["tub_fidget_arm", Vector3(8.09, 0, 26.43), -2.738, -0.25, 1.2],
 		["tub_fidget_thigh", Vector3(7.85, 0, 25.5), 0.0, -0.35, 1.2],
 		["tub_fidget_kick", Vector3(7.85, 0, 25.5), 0.0, -0.35, 1.2],
 		["tub_fidget_kick2", Vector3(8.09, 0, 26.43), -2.738, -0.35, 1.2],
+		["tub_fidget_hair", Vector3(7.85, 0, 25.5), 0.0, -0.15, 1.2],
+		["tub_sitter_hair", Vector3(7.62, 0, 26.31), 2.42, -0.15, 1.2],
+		["tub_sitter_stretch", Vector3(7.62, 0, 26.31), 2.42, 0.0, 1.2],
+		["tub_sitter_splash", Vector3(7.62, 0, 26.31), 2.42, -0.4, 1.2],
 		["lawn_house", Vector3(3.6, 0, 27.0), 0.0, 0.0],
 		["patio_door", Vector3(0.3, 0, 12.0), 0.0, 0.0],
 		["facade", Vector3(0, 0, 36.0), 0.0, 0.2],
@@ -1146,9 +1146,13 @@ func _take_shots(dir: String) -> void:
 		if shot.begins_with("tub_fidget"):
 			# Both bench guests mid-fidget (their resting pose is the other tub views).
 			var kick := shot.contains("kick")
-			modules["ht"].guest.start_fidget("kick" if kick else "thigh", 1.0)
+			modules["ht"].guest.start_fidget("kick" if kick else "hair" if shot.contains("hair") else "thigh", 1.0)
 			modules["ht"].guest2.start_fidget("kick" if kick else "lip", -1.0)
 			await get_tree().create_timer(0.9).timeout
+		if shot in ["tub_sitter_hair", "tub_sitter_stretch", "tub_sitter_splash"]:
+			# The guest on the lip mid-fidget.
+			modules["ht"].guest3.start_fidget(shot.get_slice("_", 2), 1.0)
+			await get_tree().create_timer(1.0).timeout
 		if shot.begins_with("secret_"):
 			modules["sr"].demo("cracked" if shot.begins_with("secret_cracked") else "open" if shot in ["secret_open", "secret_room", "secret_room_back"] else "shut")
 			if shot == "secret_book_open":

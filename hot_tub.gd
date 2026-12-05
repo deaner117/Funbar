@@ -63,6 +63,9 @@ const SEATS := 6
 ## the bather's is raised so her arm rests on the lip from a natural shoulder height, and the
 ## teal guest's by 2 cm, so she sits a little higher in the water.
 const SEAT_RAISE := [0.0, 0.02, 0.07, 0.0, 0.0, 0.0]
+## How much lower each seat's stretch of bench is built than where its guest sits
+## (seat_height): the two bench guests' hips and thighs sank about 5 cm into theirs.
+const SEAT_SINK := [0.0, 0.055, 0.055, 0.0, 0.0, 0.0]
 const GUEST_SEAT := 2   # where the guest hot_tub_bather.gd sits: left side, middle
 const GUEST2_SEAT := 1  # where the realistic guest (hot_tub_guest.gd) sits: back right, by the bar
 const SITTER_A := 0.85  # where the guest on the lip (hot_tub_sitter.gd) sits: front right, clear
@@ -374,7 +377,7 @@ func _build() -> void:
 	_rslab(Vector3(-STEP_HALF, GROUND - 0.05, zf + 0.04), Vector3(STEP_HALF, STEP_TOP, STEP_Z), cedar, 0.02, Kit.LAYER_FURNITURE)
 	_slab(Vector3(-xbo, bottom, zb), Vector3(xbo, COUNTER_TOP - 0.06, Z_BACK), acrylic)
 	# Benches curving round the sides, so people sitting on them face each other: a stretch per
-	# seat, each at its own height (SEAT_RAISE).
+	# seat, each at its own height (SEAT_RAISE, less SEAT_SINK under a guest).
 	var span := (BENCH_A.y - BENCH_A.x) / (SEATS / 2.0)
 	for i in SEATS:
 		var a1 := BENCH_A.y - span * (i / 2)
@@ -382,7 +385,7 @@ func _build() -> void:
 		bench.append_array(_arc(R + 0.02, a1, a1 - span))
 		if i % 2 == 0:
 			bench = _mx(bench)
-		Kit.add_prism(self, bench, FLOOR_Y - 0.02, seat_height(i), acrylic)
+		Kit.add_prism(self, bench, FLOOR_Y - 0.02, seat_height(i) - float(SEAT_SINK[i]), acrylic)
 	# Stairs.
 	for st: Array in STAIRS:
 		var e: float = st[0]

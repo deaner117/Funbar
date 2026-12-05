@@ -147,30 +147,68 @@ func _reach(upper: String, lower: String, end: String, target: Vector3, pole: Ve
 
 func _pose(delta: float) -> void:
 	_sk.reset_bone_poses()
-	# Sitting up, leaning forward a little, breathing.
-	_turn("Hip", Vector3.RIGHT, -0.1)
-	_turn("Spine02", Vector3.RIGHT, 0.02 + 0.012 * sin(_t * 1.5))
+	# Now and then she fidgets (picked here, posed below): kicks a foot up out of the water,
+	# lifts a hand to tuck her hair behind her ear, or stretches both arms up over her head.
+	_fidget(delta, [["splash", -1.0], ["splash", 1.0], ["hair", -1.0], ["hair", 1.0], ["stretch", 1.0]])
+	var w := _fid_w()
+	var stretch := w if _fid_kind == "stretch" else 0.0
+	# Sitting up, leaning forward a little (upright in a stretch), breathing.
+	_turn("Hip", Vector3.RIGHT, -0.1 + 0.1 * stretch)
+	_turn("Spine02", Vector3.RIGHT, 0.02 + 0.012 * sin(_t * 1.5) + 0.12 * stretch)
 	for s: float in [-1.0, 1.0]:   # her left is -x
 		var side := _side(s)
 		# Thighs out over the edge, knees a little apart; shins hanging into the water, each
 		# swinging slowly in its own time; feet relaxed, toes pointing down a little.
 		_aim(side + "Thigh", side + "Calf", Vector3(s * 0.13, -0.1, -1.0))
 		var swing := 0.16 + 0.13 * sin(_t * 0.7 + s * 1.9) + 0.04 * sin(_t * 1.9 + s)
+		var kick := w if _fid_kind == "splash" and s == _fid_s else 0.0
+		swing += (1.0 + 0.15 * sin(_t * 9.0)) * kick
 		_aim(side + "Calf", side + "Foot", Vector3(s * 0.06, -cos(swing), -sin(swing)))
-		_turn(side + "Foot", Vector3.RIGHT, -0.4 + 0.08 * sin(_t * 0.7 + s * 1.9 - 0.6))
+		_turn(side + "Foot", Vector3.RIGHT, -0.4 + 0.08 * sin(_t * 0.7 + s * 1.9 - 0.6) - 0.3 * kick)
 	for s: float in [-1.0, 1.0]:
 		# Elbows out a little, hands resting on her thighs (the right one nearer the knee).
-		_hand_on_thigh(s)
+		var up := stretch if stretch > 0.0 else (w if _fid_kind == "hair" and s == _fid_s else 0.0)
+		_hand_on_thigh(s, up, stretch > 0.0)
 	_look_around(delta)
 
 
 ## Puts her hand on side s on her thigh (_thigh_spot): elbow out, palm down, fingers along it.
-func _hand_on_thigh(s: float) -> void:
+## up (0 to 1) lifts it off, on an arc out in front of her, to beside her ear (tucking her hair
+## back) or, in a stretch, up over her head; the hand comes out of its lie on the thigh as it
+## goes.
+func _hand_on_thigh(s: float, up := 0.0, stretch := false) -> void:
 	var side := _side(s)
-	_reach(side + "Upperarm", side + "Forearm", side + "Hand", _thigh_spot(s),
-		global_basis * Vector3(s * 1.0, -0.2, 0.6), Vector3.FORWARD)
+	_reach_up(s, up, stretch)
 	var fingers := (_wpos(side + "Calf") - _wpos(side + "Thigh")).normalized()
 	_lay_hand(side, (fingers + global_basis.x * -s * 0.15).normalized())
+	_hand_free(side, up)
+
+
+## Reaches the arm on side s for its hand's spot on the thigh, or lifted off it by up (see
+## _hand_on_thigh).
+func _reach_up(s: float, up: float, stretch: bool) -> void:
+	var side := _side(s)
+	var goal := _thigh_spot(s)
+	var pole := global_basis * Vector3(s * 1.0, -0.2, 0.6)
+	if up > 0.0:
+		var head := _wpos("Head")
+		var to := head + global_basis * (Vector3(s * 0.07, 0.36, 0.02) if stretch else Vector3(s * 0.1, 0.05, 0.03))
+		var arc := global_basis * Vector3(s * 0.08, 0.0, -0.12) * 4.0 * up * (1.0 - up)
+		goal = goal.lerp(to, up) + arc
+		pole = pole.lerp(global_basis * (Vector3(s, 0.1, 0.25) if stretch else Vector3(s, -0.6, -0.3)), up)
+	_reach(side + "Upperarm", side + "Forearm", side + "Hand", goal, pole.normalized(), Vector3.FORWARD)
+
+
+## Takes the hand on side out of its lie on the thigh by up: back toward the hand's rest, in line
+## with the forearm.
+func _hand_free(side: String, up: float) -> void:
+	if up <= 0.0:
+		return
+	for bone: String in ["Hand", "ForearmTwist01", "ForearmTwist02"]:
+		if _b.has(side + bone):
+			var b: int = _b[side + bone]
+			_sk.set_bone_pose_rotation(b, _sk.get_bone_pose_rotation(b).slerp(
+				_sk.get_bone_rest(b).basis.get_rotation_quaternion(), up))
 
 
 ## Lays the hand on side flat, palm down, fingers along fingers (world). The palm is turned to
