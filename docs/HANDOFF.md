@@ -93,6 +93,8 @@ menu.gd            Wrist/face menu: Home (room code keypad, join/leave), Travel,
 button3d.gd        Laser-pressable 3D button
 sky.gd             The sky (prefix "sky"): nine choices on a lectern on the patio, each setting the
                    background, the sun or moon and the ambient light; panoramas load on a thread
+models/strip_import.gd  Import script for the three guest models: drops the parts they never
+                   show, so they aren't in the APK (history item 28)
 models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thumbs.jpg;
                    source/ (not in git) keeps the downloaded GLBs they came from
 room_cull.gd       Hides what's in rooms you can't see into (only through lined-up doorways)
@@ -104,8 +106,7 @@ hot_tub_guest.gd   A realistic guest sitting in the hot tub (models/hottub1, a C
                    for the tub and posed in code like the bartender; looks at the nearest person; her face plays
                    the model's own clip, blinks and smiles at you; local only
 hot_tub_bather.gd  A guest on a bench (models/hottub4, a Mixamo rig): bikini painted on, one arm on the lip;
-                   extends hot_tub_sitter.gd; local only. (hot_tub_npc.gd, the first, code-dressed guest
-                   from models/hottub2, is no longer used.)
+                   extends hot_tub_sitter.gd; local only
 hot_tub_sitter.gd  A third guest (models/hottub3) sitting on the tub's lip with her feet in the water;
                    extends hot_tub_guest.gd; local only
 gaze.gd            Where an NPC looks: newcomers first, then people, other guests and spots in turn
@@ -749,7 +750,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      ribcage's depth), the crotch, and the hips' width. The cups take smoothed normals and the
      skin under the tips is pushed in 1 cm so it reads as a moulded cup.
    - She sits on the left bench (`GUEST_SEAT`, where `hot_tub_npc.gd` sat; that script and
-     models/hottub2 are no longer used), her left arm up along the lip and her right hand on her
+     models/hottub2 have since been deleted, item 28), her left arm up along the lip and her right hand on her
      thigh under the water. The test (75 checks) checks one copy, the bikini, her look, her
      elbow on the lip, her hand on her thigh and her toes. Screenshot views `tub_guest`,
      `tub_guest_face`, `tub_guest_wide`.
@@ -1310,6 +1311,18 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      50.0 against 49.7–50.2 fps, facing the steps 62.7 against 63.2, on the lawn by the
      steps 60.1 against 60.8–61.2. The tub spots are well under 90 fps either way: that's
      the three guests, as before (item 10), and the first round of each run varies more.
+28. **A smaller APK (2026-12-04)**. The export preset ships every imported file, used or not,
+    so unused files went: `hot_tub_npc.gd` and `models/hottub2` (the first guest) and
+    `models/hands/low-poly_hand_with_animation.glb` (never loaded). `models/strip_import.gd`, an
+    import script named in the three guest models' .import files, drops at import what their
+    scripts used to free after loading: the teal guest's T-shirt, shorts, heels and tongue, the lip
+    guest's skirt, lace and sandals, and the bather's 14 spare copies (only `Armature_133` stays).
+    The lip guest's and the bather's animations aren't imported (both are posed in code; the
+    teal guest's clip is kept for her face). Godot still extracts those parts' 18 textures next
+    to the models, so the exclude filter in export_presets.cfg lists them. If a guest should
+    wear one of those again, take it out of `strip_import.gd` and its textures out of the
+    filter. The APK went from 232.8 to 212.7 MB. Most of what's left of the teal guest (53 MB)
+    is her blend shapes.
 
 ---
 
