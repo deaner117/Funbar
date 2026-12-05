@@ -4,8 +4,8 @@ extends Node3D
 ## lashes, brows, teeth and four layers of hair cards.
 ##
 ## Dressed for the tub here: the crop tee, denim shorts and heels are left off. The underwear
-## becomes bikini bottoms (one plain colour, SUIT), and a matching bikini top is painted onto
-## the torso's skin by TOP_SHADER, from each vertex's rest position (copied into CUSTOM0).
+## becomes bikini bottoms (one plain colour, SUIT), with a matching tube top: its own skinned
+## mesh fitted round her torso (_tube_top), over her own skin.
 ## Her see-through parts (hair, brows, lashes) are switched from blended to alpha-tested with
 ## alpha-to-coverage, which is far cheaper on the Quest and still soft-edged with MSAA.
 ##
@@ -98,7 +98,7 @@ func _dress() -> void:
 		if src == null:
 			continue
 		if mname == "Std_Skin_Body":
-			_bikini_top(mi, src)
+			_fit_tube_top(mi)   # her skin keeps its own material
 			continue
 		var m := src.duplicate() as BaseMaterial3D
 		if _matches(mname, CUTOUT):
@@ -129,38 +129,6 @@ static func _matches(mname: String, keys: Array) -> bool:
 	return false
 
 
-## Under the tube top the skin is painted the suit's colour too, so wherever skin pokes
-## through the fabric as she moves it doesn't show.
-const TOP_SHADER := """
-shader_type spatial;
-render_mode cull_back;
-
-uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform float normal_scale = 1.0;
-uniform float rough = 0.9;
-uniform float spec = 0.5;
-uniform vec3 suit : source_color;
-uniform float lo;    // the tube top's hems (rest-pose heights, metres)
-uniform float hi;
-
-varying vec4 rp;     // rest-pose position (y up, her front -z); w 0 on her arms
-
-void vertex() {
-	rp = CUSTOM0;
-}
-
-void fragment() {
-	float f = max(length(fwidth(rp.xyz)) * 0.7, 0.0008);
-	float top = smoothstep(lo + 0.008 - f, lo + 0.008 + f, rp.y) * (1.0 - smoothstep(hi - 0.008 - f, hi - 0.008 + f, rp.y)) * rp.w;
-	ALBEDO = mix(texture(albedo_tex, UV).rgb, suit * 0.8, top);
-	NORMAL_MAP = mix(texture(normal_tex, UV).rgb, vec3(0.5, 0.5, 1.0), top);
-	NORMAL_MAP_DEPTH = normal_scale;
-	ROUGHNESS = mix(rough, 0.6, top);
-	SPECULAR = mix(spec, 0.3, top);
-}
-"""
-
 ## The tube top's fabric: plain, a little darker at the hems.
 const TUBE_SHADER := """
 shader_type spatial;
@@ -187,10 +155,10 @@ const TUBE_TOP_DOWN := 0.02  # the top hem, this far below where it first was (6
 const TUBE_SIDES := 56
 
 
-## The torso keeps its skin texture under a separate tube top (_tube_top). A copy of the mesh
-## carries every vertex's rest position (in the model's frame, metres) in CUSTOM0, with w 0 on
-## the arms. Its blend shapes (unused facial morphs) are dropped.
-func _bikini_top(mi: MeshInstance3D, src: BaseMaterial3D) -> void:
+## Fits a separate tube top (_tube_top) round the torso, which keeps its own skin (it used to be
+## painted the suit's colour under the top, which showed as blue skin wherever you could see
+## under the fabric). The body mesh is rebuilt without its blend shapes.
+func _fit_tube_top(mi: MeshInstance3D) -> void:
 	var arr := mi.mesh.surface_get_arrays(0)
 	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var bones: PackedInt32Array = arr[Mesh.ARRAY_BONES]
@@ -208,8 +176,6 @@ func _bikini_top(mi: MeshInstance3D, src: BaseMaterial3D) -> void:
 			arm = b == _b["L_Upperarm"] or b == _b["R_Upperarm"]
 			b = _sk.get_bone_parent(b)
 		arm_bind.append(arm)
-	var rest := PackedFloat32Array()
-	rest.resize(v.size() * 4)
 	var pts := PackedVector3Array()
 	pts.resize(v.size())
 	var torso := PackedByteArray()
@@ -226,10 +192,6 @@ func _bikini_top(mi: MeshInstance3D, src: BaseMaterial3D) -> void:
 		var on_arm := arm_bind[bones[i * per + best]]
 		pts[i] = r
 		torso[i] = 0 if on_arm else 1
-		rest[i * 4] = r.x
-		rest[i * 4 + 1] = r.y
-		rest[i * 4 + 2] = r.z
-		rest[i * 4 + 3] = 0.0 if on_arm else 1.0
 		if on_arm:
 			if absf(r.x) < 0.24 and r.y > 1.1:
 				armpit = minf(armpit, r.y)
@@ -251,26 +213,13 @@ func _bikini_top(mi: MeshInstance3D, src: BaseMaterial3D) -> void:
 	# A narrower band (the owner's request): the bottom hem up, the top down.
 	lo += TUBE_HEM_UP
 	hi -= TUBE_TOP_DOWN
-	arr[Mesh.ARRAY_CUSTOM0] = rest
-	var flags := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
-	if per == 8:
-		flags |= Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
+	# The body's blend shapes (unused facial morphs) cost GPU time every frame: drop them.
+	var mat := mi.mesh.surface_get_material(0)
+	var flags := Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if per == 8 else 0
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
+	m.surface_set_material(0, mat)
 	mi.mesh = m
-	var sh := Shader.new()
-	sh.code = TOP_SHADER
-	var mat := ShaderMaterial.new()
-	mat.shader = sh
-	mat.set_shader_parameter("albedo_tex", src.albedo_texture)
-	mat.set_shader_parameter("normal_tex", src.normal_texture)
-	mat.set_shader_parameter("normal_scale", src.normal_scale)
-	mat.set_shader_parameter("rough", src.roughness)
-	mat.set_shader_parameter("spec", src.metallic_specular)
-	mat.set_shader_parameter("suit", SUIT)
-	mat.set_shader_parameter("lo", lo)
-	mat.set_shader_parameter("hi", hi)
-	mi.set_surface_override_material(0, mat)
 	_tube_top(mi, pts, torso, bones, weights, per, lo, hi, to_model)
 	if OS.is_debug_build():
 		print("guest tube top: apex %s, %.3f to %.3f (armpit %.3f)" % [apex, lo, hi, armpit])

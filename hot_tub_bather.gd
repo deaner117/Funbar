@@ -141,16 +141,16 @@ varying vec4 rp;        // rest-pose position (y up, front -z); w 0 where never 
 const float STRING = 0.0045;   // half the width of every string and strap
 // The nipples sit a little outside the bust's front-most point, so the cups are centred this far
 // further out (metres).
-const float CUP_OUT = 0.03;
-const float CUP_SCALE = 1.2;   // cup width against the first, smaller cut
-const float CUP_BULGE = 0.02;  // how far the outer side of each cup bows out (metres)
+const float CUP_OUT = 0.01;
+const float CUP_SCALE = 0.85;   // cup width against the first, smaller cut
+const float CUP_BULGE = 0.01;  // how far the outer side of each cup bows out (metres)
 
 void vertex() {
 	rp = CUSTOM0;
 	// Under the fabric the nipples flatten: push the skin in a few millimetres right round the
 	// bust's front-most points.
 	float d = length(vec2(abs(CUSTOM0.x) - CUP_OUT, CUSTOM0.y) - apex.xy);
-	VERTEX -= NORMAL * 0.01 * smoothstep(0.03, 0.0, d) * CUSTOM0.w * step(CUSTOM0.z, mid_z);
+	VERTEX -= NORMAL * 0.001 * smoothstep(0.03, 0.0, d) * CUSTOM0.w * step(CUSTOM0.z, mid_z);
 }
 
 float seg(vec2 p, vec2 a, vec2 b) {
@@ -286,7 +286,7 @@ func _paint_bikini(mi: MeshInstance3D, src: BaseMaterial3D) -> void:
 	for i in pts.size():
 		if absf(pts[i].x) < 0.012 and pts[i].y > _rest_y("UpLeg") - 0.2 and paint[i] == 1:
 			crotch_y = minf(crotch_y, pts[i].y)
-	var hip_y := crotch_y + 0.1   # the bottoms reach this high in front, higher at the back
+	var hip_y := crotch_y + 0.15   # the bottoms reach this high in front, higher at the back
 	var hip_w := 0.0
 	for i in pts.size():
 		if paint[i] == 1 and absf(pts[i].y - hip_y) < 0.01:
