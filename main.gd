@@ -499,11 +499,16 @@ func _physics_process(delta: float) -> void:
 		_send_pose()
 
 
+## Hands drive the inputs: in the headset, or a bare hand tracked (tests feed one in).
+func hand_input() -> bool:
+	return xr or hands[0].hand_tracked or hands[1].hand_tracked
+
+
 ## Read the thumbsticks (x right, y up), or arrow keys / WASD on the laptop: for arcade
 ## machines that take over the sticks while you play them.
 func stick(i: int) -> Vector2:
-	if xr:
-		return hands[i].get_vector2("primary")
+	if hand_input():
+		return hands[i].stick_value()
 	if test_mode:
 		return Vector2.ZERO
 	return Vector2(float(Input.is_physical_key_pressed(KEY_RIGHT) or Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_LEFT) or Input.is_physical_key_pressed(KEY_A)),
@@ -512,8 +517,8 @@ func stick(i: int) -> Vector2:
 
 ## The trigger (0..1) of hand i, or space / shift on the laptop.
 func trigger(i: int) -> float:
-	if xr:
-		return hands[i].get_float("trigger")
+	if hand_input():
+		return hands[i].trigger_value()
 	if test_mode:
 		return 0.0
 	return float(Input.is_physical_key_pressed(KEY_SHIFT if i == 0 else KEY_SPACE))
@@ -525,9 +530,9 @@ func _locomotion(delta: float) -> void:
 	if controls_captured != null and is_instance_valid(controls_captured):
 		_body_snap = true
 		return
-	if xr:
-		stick = hands[0].get_vector2("primary")
-		turn = hands[1].get_vector2("primary").x
+	if hand_input():
+		stick = hands[0].stick_value()
+		turn = hands[1].stick_value().x
 	elif not test_mode:
 		stick = Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 			float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S)))
@@ -900,11 +905,15 @@ func _send_hello() -> void:
 
 func _send_pose() -> void:
 	var msg := {"t": "p", "h": Kit.pack_tf(camera.global_transform)}
-	if xr:
+	if hand_input():
 		var keys := ["l", "r"]
 		for i in 2:
-			if hands[i].get_has_tracking_data():
+			if hands[i].is_tracked():
 				msg[keys[i]] = Kit.pack_tf(hands[i].glove_transform())
+			# A bare hand's fingers, bone by bone.
+			var code: String = hands[i].finger_code()
+			if code != "":
+				msg["f" + keys[i]] = code
 		msg["g"] = hands[0].curl_values() + hands[1].curl_values()
 	send(msg)
 

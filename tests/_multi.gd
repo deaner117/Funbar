@@ -10,6 +10,7 @@ const Main := preload("res://main.gd")
 const Voice := preload("res://voice.gd")
 const Kit := preload("res://kit.gd")
 const Upstairs := preload("res://upstairs.gd")
+const HandModel := preload("res://hand_model.gd")
 
 var server := "ws://127.0.0.1:8787"
 var passed := 0
@@ -73,6 +74,166 @@ func _walk(m: Main, to: Vector2) -> PackedFloat32Array:
 		await physics_frame
 		floors.append(m.floor_level)
 	return floors
+
+
+## Hand tracking with the controllers down, fed from fake trackers: friends see the fingers,
+## a pinch is the trigger, a fist the grip, a pinch-drag walks and turns, the left palm to the
+## face and a pinch opens the menu, and losing the hand goes back to the controller pose.
+func _test_bare_hands(a: Main, b: Main) -> void:
+	var cam := a.camera.transform   # in the origin's space, where trackers give joints
+	var fwd := -cam.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var right := Vector3(-fwd.z, 0, fwd.x)
+	var trackers: Array[XRHandTracker] = []
+	var shapes: Array = []   # per hand, its open joints
+	var palms: Array = []    # per hand, which way its palm faces
+	for i in 2:
+		# A hand model posed open in front of Alice, palm down: its bones are the joints.
+		var tmpl: Node3D = HandModel.new(i == 1)
+		a.origin.add_child(tmpl)
+		tmpl.set_curl(0.0, 0.0)
+		var at := cam.origin + fwd * 0.35 + Vector3(0, -0.3, 0) + right * (0.15 if i == 1 else -0.15)
+		_place_wrist(tmpl, a.origin.global_transform * Transform3D(Basis.looking_at(fwd, Vector3.UP), at))
+		shapes.append(_joints_of(tmpl, a.origin))
+		palms.append(tmpl.palm_normal())
+		tmpl.free()
+		var t := XRHandTracker.new()
+		t.hand = XRPositionalTracker.TRACKER_HAND_RIGHT if i == 1 else XRPositionalTracker.TRACKER_HAND_LEFT
+		t.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+		_feed(t, shapes[i])
+		t.has_tracking_data = true
+		a.hands[i].fake_tracker = t
+		trackers.append(t)
+	await _wait(0.5)
+	var ah: Node = a.hands[1]
+	check(ah.hand_tracked and a.hands[0].hand_tracked and ah.model.tracked, "bare hands: both of Alice's hands are tracked")
+	var tip: Vector3 = ah.model.skeleton.global_transform * ah.model.skeleton.get_bone_global_pose(9).origin
+	var want: Vector3 = a.origin.global_transform * (shapes[1][10] as Transform3D).origin
+	check(tip.distance_to(want) < 0.01, "bare hands: Alice's model follows her tracked index tip (%.3f m off)" % tip.distance_to(want))
+	var pn: Vector3 = ah.model.palm_normal()
+	check(pn.dot(palms[1]) > 0.98, "bare hands: her palm faces the way her real one does (%.2f)" % pn.dot(palms[1]))
+	var friend: Node = b.avatars[a.my_slot].hands[1]
+	var worst := 0.0
+	for bone: int in friend.MOVING:
+		var qa: Quaternion = ah.model.skeleton.get_bone_pose_rotation(bone)
+		var qb: Quaternion = friend.skeleton.get_bone_pose_rotation(bone)
+		worst = maxf(worst, qa.angle_to(qb))
+	var fr: Vector3 = friend.root.global_position
+	var mine: Vector3 = ah.model.root.global_position
+	check(worst < 0.05 and fr.distance_to(mine) < 0.03, "bare hands: Bob sees Alice's fingers (worst bone %.3f rad) and hand (%.3f m off)" % [worst, fr.distance_to(mine)])
+
+	# A pinch is the trigger; a fist is the grip and no pinch.
+	var pinch: Array = shapes[1].duplicate()
+	pinch[5] = Transform3D((pinch[5] as Transform3D).basis, (pinch[10] as Transform3D).origin + Vector3(0, 0.005, 0))
+	_feed(trackers[1], pinch)
+	await _wait(0.1)
+	check(ah.trigger_value() > 0.9 and ah.grip_value() < 0.3, "bare hands: a pinch is the trigger (%.2f, grip %.2f)" % [ah.trigger_value(), ah.grip_value()])
+	_feed(trackers[1], shapes[1])
+	await _wait(0.1)
+	var fist: Array = shapes[1].duplicate()
+	for j: int in [15, 20, 25]:
+		fist[j] = Transform3D((fist[j] as Transform3D).basis, (fist[0] as Transform3D).origin + Vector3(0, -0.02, 0))
+	fist[5] = Transform3D((fist[5] as Transform3D).basis, (fist[10] as Transform3D).origin)
+	_feed(trackers[1], fist)
+	await _wait(0.1)
+	check(ah.grip_value() > 0.9 and ah.trigger_value() == 0.0, "bare hands: a closed hand is the grip, not a pinch (%.2f, %.2f)" % [ah.grip_value(), ah.trigger_value()])
+	var p: Transform3D = a.origin.global_transform * (shapes[1][0] as Transform3D)
+	check(ah.grab_point().distance_to(p.origin) < 0.05, "bare hands: grabbing happens at the palm")
+	_feed(trackers[1], shapes[1])
+	await _wait(0.1)
+
+	# Pinch and drag forward with the left hand: Alice walks.
+	var lh: Node = a.hands[0]
+	var lp: Array = shapes[0].duplicate()
+	lp[5] = Transform3D((lp[5] as Transform3D).basis, (lp[10] as Transform3D).origin)
+	_feed(trackers[0], lp)
+	await _wait(0.1)
+	check(lh._drag and lh._anchor.visible, "bare hands: a pinch at nothing starts a drag (hovering %s)" % lh._hover)
+	var start := a.camera.global_position
+	var moved: Array = []
+	for tf: Transform3D in lp:
+		moved.append(tf.translated(fwd * 0.1))
+	_feed(trackers[0], moved)
+	await _wait(0.6)
+	var walked := a.camera.global_position - start
+	var ahead: Vector3 = a.origin.global_transform.basis * fwd
+	check(lh.stick_value().y > 0.99 and walked.dot(ahead) > 0.5, "bare hands: pinch-dragging forward walks (stick %s, %.2f m)" % [lh.stick_value(), walked.dot(ahead)])
+	_feed(trackers[0], shapes[0])
+	await _wait(0.1)
+	check(not lh._drag and lh.stick_value() == Vector2.ZERO, "bare hands: letting go of the pinch stops")
+
+	# Pinch and drag right with the right hand: Alice turns right.
+	var f0 := -a.camera.global_transform.basis.z
+	var rp: Array = shapes[1].duplicate()
+	rp[5] = Transform3D((rp[5] as Transform3D).basis, (rp[10] as Transform3D).origin)
+	_feed(trackers[1], rp)
+	await _wait(0.1)
+	moved = []
+	for tf: Transform3D in rp:
+		moved.append(tf.translated(right * 0.1))
+	_feed(trackers[1], moved)
+	await _wait(0.3)
+	_feed(trackers[1], shapes[1])
+	var f1 := -a.camera.global_transform.basis.z
+	check(f0.cross(f1).y < -0.2, "bare hands: pinch-dragging right turns right (%.2f)" % f0.cross(f1).y)
+	await _wait(0.1)
+
+	# The left palm to the face and a pinch: the menu.
+	cam = a.camera.transform
+	fwd = -cam.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var tmpl2: Node3D = HandModel.new(false)
+	a.origin.add_child(tmpl2)
+	tmpl2.set_curl(0.0, 0.0)
+	_place_wrist(tmpl2, a.origin.global_transform * Transform3D(Basis.looking_at(Vector3.UP, fwd), cam.origin + fwd * 0.3 + Vector3(0, -0.2, 0)))
+	var palm_up := _joints_of(tmpl2, a.origin)
+	tmpl2.free()
+	_feed(trackers[0], palm_up)
+	await _wait(0.1)
+	var was: bool = a.menu.visible
+	palm_up[5] = Transform3D((palm_up[5] as Transform3D).basis, (palm_up[10] as Transform3D).origin)
+	_feed(trackers[0], palm_up)
+	await _wait(0.1)
+	check(not was and a.menu.visible and not lh._drag, "bare hands: left palm to the face and a pinch opens the menu")
+	a.menu.close()
+
+	# Hands lost (controllers picked up): back to the controller pose.
+	for t: XRHandTracker in trackers:
+		t.has_tracking_data = false
+	await _wait(0.1)
+	check(not ah.hand_tracked and not ah.model.tracked and not ah.model.root.top_level, "bare hands: losing the hands goes back to the controller pose")
+	for i in 2:
+		a.hands[i].fake_tracker = null
+
+
+## Puts a hand model's wrist joint (the OpenXR way) at `wrist`.
+func _place_wrist(h: Node3D, wrist: Transform3D) -> void:
+	h.root.top_level = true
+	h.root.global_transform = wrist * h._wrist_frame.affine_inverse()
+
+
+## A hand model's bones as the 26 OpenXR joints (palm first) in `o`'s space. Their orientations
+## are deliberately meaningless (turned half a turn from the hand): the hands must go by the
+## joints' positions alone (trusting the Quest's wrist axes once put the hand upside down).
+func _joints_of(h: Node3D, o: Node3D) -> Array:
+	var inv := o.global_transform.affine_inverse()
+	var sk: Skeleton3D = h.skeleton
+	var wb: Basis = Basis(Vector3.FORWARD, PI) * h.root.global_basis.orthonormalized() * h._wrist_frame.basis
+	var out := []
+	for j in 26:
+		var bone := 25 if j == 0 else j - 1
+		out.append(inv * Transform3D(wb, sk.global_transform * sk.get_bone_global_pose(bone).origin))
+	return out
+
+
+func _feed(t: XRHandTracker, joints: Array) -> void:
+	var f := XRHandTracker.HAND_JOINT_FLAG_POSITION_VALID | XRHandTracker.HAND_JOINT_FLAG_ORIENTATION_VALID \
+		| XRHandTracker.HAND_JOINT_FLAG_POSITION_TRACKED | XRHandTracker.HAND_JOINT_FLAG_ORIENTATION_TRACKED
+	for j in joints.size():
+		t.set_hand_joint_transform(j, joints[j])
+		t.set_hand_joint_flags(j, f)
 
 
 ## [visuals under root, how many of them are drawn (layers not 0)].
@@ -194,6 +355,10 @@ func _run() -> void:
 	var seen: Vector3 = b.avatars[a.my_slot].head_position()
 	check(seen.distance_to(a.camera.global_position) < 0.05, "Bob sees Alice's head where it is (%s vs %s)" % [seen, a.camera.global_position])
 	check(b.friends_whereabouts().contains("Grand Hall"), "whereabouts: " + b.friends_whereabouts())
+
+	await _test_bare_hands(a, b)
+	a.place_at(Vector3(2.0, 0, 3.0), 0.0)
+	await _wait(0.3)
 
 	# Connect Four: host moves, guest moves through the host, guest can't move twice.
 	var hc: Node = host.modules["c4"]

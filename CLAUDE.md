@@ -4,7 +4,8 @@ Read `docs/HANDOFF.md` first. It covers the architecture, networking, every syst
 history, the gotchas and what's next. This file is the short version.
 
 - **What**: a multiplayer social VR mansion for Meta Quest 3. Friends join with a room code and
-  get voice chat, avatars with realistic hands, games (air hockey, Connect Four, basketball,
+  get voice chat, avatars with skinned hands (controllers or bare-hand tracking: pinch,
+  fist, pinch-drag to move, left palm up to pinch for the menu), games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
   racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool, a walk-in hot tub with a tiki bar,
   a jukebox, speakers, a throwable cake), a bartender who serves drinks, a secret room behind a
@@ -13,8 +14,8 @@ history, the gotchas and what's next. This file is the short version.
   and nine skies to
   pick from on the patio (or from a panel in the upstairs hallway).
 - **Stack**: Godot 4.7.2 (GDScript), OpenXR plus the Meta vendors plugin, mobile renderer, Jolt.
-  Everything is generated in code except the bartender, the hot tub guests and the sky
-  panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
+  Everything is generated in code except the bartender, the hot tub guests, the hands and the
+  sky panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
 - **Names**: the app is "Sam and Dean Worldwide", but the folder, scripts and Android package
   are still `hangout-mansion` / `com.homebrew.hangoutmansion` on purpose.
 
@@ -26,7 +27,7 @@ history, the gotchas and what's next. This file is the short version.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `158 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `171 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
