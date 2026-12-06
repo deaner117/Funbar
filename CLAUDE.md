@@ -34,6 +34,8 @@ history, the gotchas and what's next. This file is the short version.
   `tests/_imgdiff.gd` included: without it Godot tries to start OpenXR and Windows pops up an
   "OpenXR was requested but failed to start" alert on the owner's screen.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.
+- Detect Test (a separate APK that tests spotting a can/phone/cup in your hand with the Quest's
+  cameras): `.\build_detect.ps1 -Deploy -Log`. See docs/DETECT_TEST.md.
 
 ## Rules of thumb
 - Verify visual changes with `--shots` screenshots, and on the headset with `screenshot.ps1`

@@ -10,3 +10,9 @@ quest-ip.txt
 
 # The downloaded skybox models (100+ MB); the game uses the panoramas taken out of them.
 models/skies/source/
+
+# Detect Test (build_detect.ps1)
+detect_test/android_plugin/build/
+detect_test/android_plugin/.gradle/
+detect_test/android_plugin/src/main/assets/*.tflite
+addons/cam_detect/bin/

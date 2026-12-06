@@ -1,0 +1,39 @@
+// Versions match the Godot 4.7 Android build template (android/build/config.gradle).
+plugins {
+    id 'com.android.library' version '8.6.1'
+    id 'org.jetbrains.kotlin.android' version '2.1.21'
+}
+
+android {
+    namespace 'com.homebrew.camdetect'
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 24
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+// Godot's own library, from the build template Godot installs in android/build.
+def godotLib = project.findProperty('godotLib') ?: '../../android/build/libs/release/godot-lib.template_release.aar'
+
+dependencies {
+    compileOnly files(godotLib)
+    // Supplied to the app at export time by addons/cam_detect (keep the versions the same).
+    compileOnly 'com.google.mediapipe:tasks-vision:0.10.14'
+}
