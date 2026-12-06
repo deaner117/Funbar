@@ -148,11 +148,11 @@ void fragment() {
 }
 """
 
-const TUBE_GAP := 0.004      # fabric this far off the skin where it touches
+const TUBE_GAP := 0.006      # fabric this far off the skin where it touches
 const TUBE_RING := 0.008     # height between the tube's rings
 const TUBE_HEM_UP := 0.05    # the bottom hem, this far above the crease under the bust
-const TUBE_TOP_DOWN := 0.02  # the top hem, this far below where it first was (6.5 cm over the bust)
-const TUBE_SIDES := 56
+const TUBE_TOP_DOWN := 0.03  # the top hem, this far below where it first was (6.5 cm over the bust)
+const TUBE_SIDES := 66
 
 
 ## Fits a separate tube top (_tube_top) round the torso, which keeps its own skin (it used to be
