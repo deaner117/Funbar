@@ -47,6 +47,9 @@ const Skies := preload("res://sky.gd")
 
 const DEFAULT_SERVER := "wss://hangout-mansion.usa-vs-vietnam-relay.workers.dev"
 const SETTINGS_FILE := "user://settings.cfg"
+## Debug settings for this PC's builds, not in git (see local.env.example). The mansion's export
+## preset packs it into the APK when it exists, so a change needs a rebuild.
+const LOCAL_ENV := "res://local.env"
 const POSE_HZ := 15.0
 const SPEEDS := [1.3, 2.2, 3.4]
 const SNAP_ANGLE := PI / 6
@@ -57,6 +60,8 @@ var colors: Array = [Color("4f8cff"), Color("ff5d5d"), Color("3fcf7a"), Color("f
 ## Set by tests before adding to the tree: no XR, no settings file, no mouse capture.
 var test_mode := false
 var args := {}
+## KEY -> value from local.env (empty in tests and in --shots and --bench runs).
+var local_env := {}
 var xr := false
 var xr_interface: OpenXRInterface
 var origin: XROrigin3D
@@ -106,6 +111,10 @@ func _ready() -> void:
 	if not get_tree().node_added.is_connected(Kit.on_node_added):
 		get_tree().node_added.connect(Kit.on_node_added)
 	_parse_args()
+	if not test_mode and not args.has("shots") and not args.has("bench") and not FileAccess.file_exists("user://bench"):
+		local_env = read_env(LOCAL_ENV)
+		if not local_env.is_empty():
+			print("local.env: ", local_env)
 	if not test_mode:
 		load_settings()
 	if args.has("name"):
@@ -134,6 +143,11 @@ func _ready() -> void:
 	voice.muted = _muted_on_load
 	add_child(voice)
 	_build_games()
+	# local.env HOT_TUB_GUESTS: the guests out or away from the start (before joining a room, whose
+	# own state then wins).
+	var guests := str(local_env.get("HOT_TUB_GUESTS", "")).to_lower()
+	if guests != "" and modules.has("ht"):
+		modules["ht"].set_guests(guests in ["on", "1", "true", "yes"])
 	if Kit.zfight:
 		Kit.collect_faces(self)
 		Kit.report_coplanar()
@@ -480,7 +494,8 @@ func _request_mic() -> void:
 # ---------------------------------------------------------------- moving around
 
 func _physics_process(delta: float) -> void:
-	# Start in the Grand Hall once the headset is tracking (or after a few seconds regardless).
+	# Start in the Grand Hall (or local.env's SPAWN) once the headset is tracking (or after a few
+	# seconds regardless).
 	var tracking := not xr or camera.transform != Transform3D.IDENTITY
 	if xr and tracking and not _height_checked:
 		_height_checked = true
@@ -489,7 +504,7 @@ func _physics_process(delta: float) -> void:
 		_spawn_in -= 1
 		if _spawn_in <= 0 and (tracking or Time.get_ticks_msec() > 8000):
 			_spawned = true
-			travel("Grand Hall")
+			_first_spawn()
 	_locomotion(delta)
 	var bp := body.global_position
 	_set_floor(Upstairs.floor_at(Vector2(bp.x, bp.z), floor_level))
@@ -626,6 +641,68 @@ func travel(room: String) -> void:
 		sp = modules["ht"].travel_spot()
 	place_at(sp[0], sp[1])
 	menu.close()
+
+
+## Where you first appear: local.env's SPAWN if it names a spot (_spawn_spot), else the Grand Hall.
+func _first_spawn() -> void:
+	var want := str(local_env.get("SPAWN", "")).strip_edges()
+	var sp := _spawn_spot(want) if want != "" else []
+	if sp.is_empty():
+		if want != "":
+			push_warning("local.env: SPAWN=%s isn't a room, a --shots view or x,z[,yaw] / x,y,z,yaw: the Grand Hall instead" % want)
+		travel("Grand Hall")
+		return
+	print("local.env: spawning at %s (%s, yaw %.2f)" % [want, sp[0], sp[1]])
+	place_at(sp[0], sp[1])
+
+
+## [spot, yaw] for a name or coordinates, or [] if it's neither. Takes, case and spaces aside
+## ("hot tub" = "Hot_Tub"): a travel room (Grand Hall, Game Room, Gym, Lounge, Patio, Hot Tub),
+## then a --shots view (shot_views: hot_tub_in, secret_room, upper_hall, balcony...), or
+## numbers: "x, z", "x, z, yaw" or "x, y, z, yaw", yaw in degrees (0 faces north / -z, 90 west)
+## and y the floor's height (6.2 upstairs).
+func _spawn_spot(want: String) -> Array:
+	var key := want.to_lower().replace(" ", "_").replace("-", "_")
+	for room: String in mansion.spawns.keys() + ["Hot Tub"]:
+		if room.to_lower().replace(" ", "_") == key:
+			if room == "Hot Tub":
+				return modules["ht"].travel_spot() if modules.has("ht") else []
+			return mansion.spawns[room]
+	for v: Array in shot_views():
+		if v[0] == key:
+			return [v[1], v[2]]
+	var nums: Array[float] = []
+	for part in want.split(","):
+		if not part.strip_edges().is_valid_float():
+			return []
+		nums.append(part.strip_edges().to_float())
+	match nums.size():
+		2:
+			return [Vector3(nums[0], 0, nums[1]), 0.0]
+		3:
+			return [Vector3(nums[0], 0, nums[1]), deg_to_rad(nums[2])]
+		4:
+			return [Vector3(nums[0], nums[1], nums[2]), deg_to_rad(nums[3])]
+	return []
+
+
+## KEY=value lines (# comments, blank lines, optional quotes) from a file; {} if there's none.
+static func read_env(path: String) -> Dictionary:
+	var out := {}
+	if not FileAccess.file_exists(path):
+		return out
+	for line in FileAccess.get_file_as_string(path).split("\n"):
+		line = line.strip_edges()
+		if line == "" or line.begins_with("#") or not line.contains("="):
+			continue
+		var k := line.get_slice("=", 0).strip_edges().to_upper()
+		var v := line.substr(line.find("=") + 1).strip_edges()
+		if v.length() >= 2 and v[0] == v[-1] and v[0] in ["\"", "'"]:
+			v = v.substr(1, v.length() - 2)
+		elif v.contains(" #"):
+			v = v.get_slice(" #", 0).strip_edges()
+		out[k] = v
+	return out
 
 
 func travel_to_friend() -> void:
@@ -949,11 +1026,10 @@ func _on_bytes(data: PackedByteArray) -> void:
 
 # ---------------------------------------------------------------- screenshots (desktop mode)
 
-func _take_shots(dir: String) -> void:
-	DirAccess.make_dir_recursive_absolute(dir)
-	for i in 12:
-		await get_tree().process_frame
-	var views := [
+## The --shots views: [name, standing spot, yaw, pitch(, eye height)]. local.env's SPAWN can
+## name one too (_spawn_spot).
+static func shot_views() -> Array:
+	return [
 		["hall", Vector3(0, 0, 5.5), 0.0, -0.05],
 		["hall_from_patio", Vector3(0, 0, 7.6), 0.0, -0.05],
 		["hall_back", Vector3(0, 0, -4.5), PI, -0.05],
@@ -1100,6 +1176,13 @@ func _take_shots(dir: String) -> void:
 		["balcony_from_lawn", Vector3(0, 0, 24.0), 0.0, 0.12],
 		["upper_sky_panel", Vector3(-0.6, 6.2, 5.79), -PI / 2, -0.12],
 	]
+
+
+func _take_shots(dir: String) -> void:
+	DirAccess.make_dir_recursive_absolute(dir)
+	for i in 12:
+		await get_tree().process_frame
+	var views := shot_views()
 	# Every sky from the top of the patio steps, looking up over the yard, and (skysun_) looking
 	# straight at its light, which should be its painted sun or moon.
 	for i in Skies.SKIES.size():

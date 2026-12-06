@@ -33,6 +33,8 @@ history, the gotchas and what's next. This file is the short version.
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
   `tests/_imgdiff.gd` included: without it Godot tries to start OpenXR and Windows pops up an
   "OpenXR was requested but failed to start" alert on the owner's screen.
+- Debug start spot and hot tub guests: `local.env` (git ignores it; copy `local.env.example`).
+  The APK packs it, so rebuild after changing it. See docs/HANDOFF.md section 4.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.
 
 ## Rules of thumb
