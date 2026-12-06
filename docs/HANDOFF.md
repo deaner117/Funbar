@@ -127,7 +127,8 @@ openxr_action_map.tres, export_presets.cfg, project.godot
 
 Ignored and not in git: `.godot/`, `android/` (the Gradle build template is reinstalled by
 build.ps1), `build/`, `tools/` (the Godot executables), `screenshots/`,
-`server/node_modules`, `server/.wrangler`, `quest-ip.txt` (the headset's LAN IP) and
+`server/node_modules`, `server/.wrangler`, `quest-ip.txt` (the headset's LAN IP), `local.env`
+(local debug settings, see section 4) and
 `models/skies/source/` (the downloaded skybox GLBs, 100+ MB).
 
 ---
@@ -202,6 +203,17 @@ app never renders and no "Bench:" lines come. To measure without the hot tub gue
 In play the guests start away (history item 16), but the benchmark brings them out.
 Numbers at the tub vary a few fps from run to run with where the idle headset happens to
 point, so compare runs taken back to back.
+
+**Local debug settings (`local.env`)**: copy `local.env.example` to `local.env` (git ignores
+it). `SPAWN` picks where you first appear: a travel room, a `--shots` view name from
+`main.shot_views()` (`balcony`, `secret_room`, `hot_tub_in`...) or coordinates `x, z[, yaw]` /
+`x, y, z, yaw` (degrees). `HOT_TUB_GUESTS=on|off` brings the guests out or sends them away from
+the start; a room you join with people in it already has its own setting, and that wins.
+The mansion preset's `include_filter` packs `local.env` into the APK when it exists, so rebuild after changing it
+(`.\deploy.ps1 -Build`). Desktop runs read it directly. Tests, `--shots` and `--bench` ignore
+it. The startup log prints what it read (`local.env: ...`). A clean checkout has no
+`local.env`, so it can't leak into someone else's build, but a build from this PC carries
+whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
 `175 passed, 0 failed`):
