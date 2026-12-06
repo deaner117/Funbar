@@ -9,8 +9,10 @@ extends Node3D
 ##   runs MediaPipe's EfficientDet-Lite0 (80 COCO classes) a few times a second. It sends boxes
 ##   (normalized image coordinates) and a small preview image.
 ## - Here each tracked hand's palm is projected into that camera image (the camera's pose on the
-##   headset and its lens intrinsics come from Camera2). A box over your hand, with the hand
-##   closed, votes for a shape; two votes in the last five results attach it. It stays attached
+##   headset and its lens intrinsics come from Camera2). A phone or drink box over your hand,
+##   with the hand closed, votes for a shape; which drink comes from comparing the crop around
+##   your hand with the things you taught it in the headset (Teach buttons, kept on the Quest
+##   between launches). Two votes in the last five results attach it. It stays attached
 ##   (sticky) until the hand opens for a moment, so it survives the can leaving the cameras'
 ##   view while you drink.
 ## - Three views test whether the camera works without visible passthrough: VR (opaque blend),
@@ -28,16 +30,38 @@ const J_INDEX_PROX := 7
 const J_INDEX_TIP := 10
 const J_MIDDLE_PROX := 12
 const J_LITTLE_PROX := 22
-const J_OTHER_TIPS := [15, 20, 25]   # middle, ring, little
+## Middle, ring and little fingers: knuckle (proximal), intermediate, distal, tip.
+const J_CURL_FINGERS := [[12, 13, 14, 15], [17, 18, 19, 20], [22, 23, 24, 25]]
 
-## Detector label -> test shape. (COCO has no "can": a can usually comes back as bottle or cup.)
-const LABEL_SHAPE := {"bottle": "can", "cup": "cup", "wine glass": "cup", "cell phone": "phone", "remote": "phone"}
+## Detector label -> what it tells us. COCO has no "can", and calls cans, cups and glasses
+## bottle, cup, wine glass or vase more or less at random, so those only mean "a drink"; which
+## drink comes from what you taught it (the Teach buttons), else DRINK_FALLBACK.
+const LABEL_GROUP := {"bottle": "drink", "cup": "drink", "wine glass": "drink", "vase": "drink",
+	"cell phone": "phone", "remote": "phone"}
+const DRINK_FALLBACK := {"bottle": "can", "cup": "cup", "wine glass": "glass", "vase": "glass"}
+## Taught labels that are shapes (the "none" label is an empty hand, taught so a bare fist
+## doesn't look like a can).
+const TAUGHT_SHAPES := ["can", "cup", "glass"]
+## A taught label counts when its similarity (0..1) is at least EMB_MIN and beats the runner-up
+## by EMB_MARGIN. Without a detector box near the hand it needs EMB_SOLO (the detector often
+## loses a can your hand covers).
+const EMB_MIN := 0.55
+const EMB_MARGIN := 0.03
+const EMB_SOLO := 0.75
+const TEACH_SAMPLES := 40        # crops saved per Teach press (one per result: 4 s at 100 ms, 8 s at 200)
 
-## Hand closed enough to be holding something (0 open .. 1 fist), and open enough to let go.
-const GRIP_HOLD := 0.35
-const GRIP_RELEASE := 0.2
+## Grip (0 open .. 1 fist) comes from how straight the middle, ring and little fingers are: each
+## finger's knuckle-to-tip distance over its length (STRAIGHT_OPEN about 1 for a flat finger,
+## about 0.75 wrapped round a can, 0.3-0.5 in a fist), mapped so STRAIGHT_OPEN is 0 and
+## STRAIGHT_OPEN - STRAIGHT_RANGE is 1. (The old fingertip-to-palm distance read a hand round a
+## can as open.) Readout and log ("DT: grip") show both numbers, for tuning.
+const STRAIGHT_OPEN := 0.95
+const STRAIGHT_RANGE := 0.35
+## Hand closed enough to be holding something, and open enough to let go (a can reads about 0.6).
+const GRIP_HOLD := 0.3
+const GRIP_RELEASE := 0.12
 const OPEN_RELEASE_S := 0.6      # open this long to drop the shape
-const LOST_KEEP_S := 3.0         # hand tracking lost: keep the shape this long
+const LOST_KEEP_S := 5.0         # hand tracking lost (often, with the hand at your mouth): keep the shape this long
 const VOTES := 5                 # results remembered per hand
 const ATTACH_VOTES := 2
 const SWITCH_VOTES := 3
@@ -48,7 +72,8 @@ const ROI_SIZE_M := 0.26         # crop size around the hand, metres at the hand
 const INTERVALS := [200, 100, 333]
 const VIEW_NAMES := ["VR (opaque)", "Hidden (pt on, covered)", "MR (pt visible)"]
 const POSE_FIX_NAMES := ["lens", "lens*flip", "lens inverse", "ignore rot"]
-const FORCE := ["", "can", "phone", "cup"]
+const FORCE := ["", "can", "phone", "cup", "glass"]
+const TEACH_BUTTONS := {"t_can": "can", "t_cup": "cup", "t_glass": "glass", "t_none": "none"}
 
 enum View { VR, HIDDEN, MR }
 
@@ -59,6 +84,7 @@ class HandState:
 	var tracked := false
 	var joints: Array = []        # 26 Transform3D, world space
 	var grip := 0.0
+	var straight := 1.0           # finger straightness that grip comes from (see STRAIGHT_OPEN)
 	var obj_point := Vector3.ZERO # where a held thing would be (world)
 	var uv := Vector2(-1, -1)     # obj_point in the camera image (normalized), x < 0 = not in view
 	var depth := 0.0
@@ -66,6 +92,8 @@ class HandState:
 	var votes: Array = []
 	var seen_label := ""
 	var seen_score := 0.0
+	var emb := {}                 # nearest taught labels for this hand's crop: {l, s, l2, s2}
+	var why := ""                 # what the last vote was based on
 	var shape := ""               # attached shape
 	var open_time := 0.0
 	var lost_time := 0.0
@@ -92,9 +120,10 @@ var want_camera := true
 var running := false
 var view := View.HIDDEN
 var crop := false
-var pose_fix := 0
+var pose_fix := 2                # "lens inverse": what lined up on the Quest 3 (2026-12-05)
 var force_idx := 0
 var interval_idx := 0
+var gpu := false
 
 var img_size := Vector2(1280, 960)
 var fx := 0.0
@@ -110,6 +139,7 @@ var results := 0
 var _perm_timer := 0.0
 var _roi_timer := 0.0
 var _info_timer := 0.0
+var _grip_log_timer := 1.0
 var _placed := false
 var _place_timer := 1.0
 
@@ -136,7 +166,7 @@ func _ready() -> void:
 func _start_xr() -> bool:
 	xr_interface = XRServer.find_interface("OpenXR") as OpenXRInterface
 	if xr_interface == null or not xr_interface.is_initialized():
-		print("DT: OpenXR is not running: desktop mode (keys 1-8 press the buttons).")
+		print("DT: OpenXR is not running: desktop mode (keys 1-9 and 0 press the first ten buttons).")
 		return false
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	get_viewport().use_xr = true
@@ -232,7 +262,7 @@ func _build_shelf() -> void:
 	room.add_child(table)
 	Shapes._box(table, Vector3(0.7, 0.04, 0.4), Vector3(0, 0.72, 0), Shapes._mat(Color(0.35, 0.25, 0.18)))
 	Shapes._box(table, Vector3(0.06, 0.7, 0.06), Vector3(0, 0.35, 0), Shapes._mat(Color(0.25, 0.18, 0.12)))
-	var x := -0.22
+	var x := -0.255
 	for kind: String in Shapes.KINDS:
 		var s := Shapes.make(kind)
 		table.add_child(s)
@@ -240,6 +270,7 @@ func _build_shelf() -> void:
 		match kind:
 			"can": half_h = Shapes.CAN_H / 2.0
 			"cup": half_h = Shapes.CUP_H / 2.0
+			"glass": half_h = Shapes.GLASS_H / 2.0
 			"phone": half_h = Shapes.PHONE.z / 2.0
 		s.position = Vector3(x, 0.742 + half_h, 0.0)
 		if kind == "phone":
@@ -248,7 +279,7 @@ func _build_shelf() -> void:
 		l.position = Vector3(x, 0.75, 0.205)
 		l.rotation = Vector3(-0.6, 0, 0)
 		table.add_child(l)
-		x += 0.22
+		x += 0.17
 
 
 ## VR: opaque blend. Hidden: passthrough on (alpha blend) but the closed room covers it. MR: the
@@ -330,7 +361,7 @@ func _start_camera() -> void:
 	var cfg := {
 		"camera_id": str(cam_info.get("id", "")), "position": cam_position, "width": w, "height": h,
 		"interval_ms": INTERVALS[interval_idx], "score": 0.3, "max_results": 8,
-		"preview_every": 1, "preview_w": 400,
+		"preview_every": 1, "preview_w": 400, "delegate": "gpu" if gpu else "cpu",
 	}
 	running = cam.start(JSON.stringify(cfg))
 	print("DT: start camera %s -> %s" % [JSON.stringify(cfg), running])
@@ -406,6 +437,10 @@ func _on_detections(json: String) -> void:
 	results += 1
 	var dets: Array = d.get("dets", [])
 	for h in hands:
+		h.emb = {}
+		for e: Variant in d.get("emb", []):
+			if e is Dictionary and str(e.get("roi", "")) == h.id:
+				h.emb = e
 		_vote(h, dets)
 	if not dets.is_empty():
 		var parts := []
@@ -435,7 +470,7 @@ func _draw_overlay(img: Image) -> void:
 	for e: Variant in last_det.get("dets", []):
 		if not e is Dictionary:
 			continue
-		var col := Color(0.2, 1.0, 0.3) if LABEL_SHAPE.has(e.get("l", "")) else Color(0.6, 0.6, 0.6)
+		var col := Color(0.2, 1.0, 0.3) if LABEL_GROUP.has(e.get("l", "")) else Color(0.6, 0.6, 0.6)
 		_rect(img, Rect2(float(e.x) * w, float(e.y) * h, float(e.w) * w, float(e.h) * h), col)
 	for hs in hands:
 		var col := Color(0.2, 0.9, 1.0) if hs.right else Color(1.0, 0.9, 0.2)
@@ -443,7 +478,7 @@ func _draw_overlay(img: Image) -> void:
 			var p := Vector2i(int(hs.uv.x * w), int(hs.uv.y * h))
 			img.fill_rect(Rect2i(p.x - 6, p.y - 1, 13, 3), col)
 			img.fill_rect(Rect2i(p.x - 1, p.y - 6, 3, 13), col)
-			if crop and hs.roi.size.x > 0.0:
+			if hs.roi.size.x > 0.0:   # the crop: detected in (crop mode) and compared to what you taught
 				_rect(img, Rect2(hs.roi.position.x * w, hs.roi.position.y * h, hs.roi.size.x * w, hs.roi.size.y * h), col.darkened(0.3))
 
 
@@ -472,13 +507,15 @@ func _process(delta: float) -> void:
 			_perm_timer = 1.0
 			if cam.hasCameraPermission():
 				_start_camera()
-	var pokers: Array = []
+	var pokers: Array = []   # one per hand (left, right), null where there's nothing to poke with
 	for h in hands:
 		_update_hand(h, delta)
 		if h.tracked:
 			pokers.append(h.joints[J_INDEX_TIP].origin)
 		elif h.controller.get_has_tracking_data():
 			pokers.append(h.controller.global_transform * Vector3(0, 0, -0.06))
+		else:
+			pokers.append(null)
 	panel.poke(pokers, delta)
 	_roi_timer -= delta
 	if cam and running and _roi_timer <= 0.0:
@@ -488,6 +525,13 @@ func _process(delta: float) -> void:
 	if _info_timer <= 0.0:
 		_info_timer = 0.2
 		_update_info()
+	# Once a second, each tracked hand's grip, for tuning GRIP_* and STRAIGHT_* from the log.
+	_grip_log_timer -= delta
+	if _grip_log_timer <= 0.0:
+		_grip_log_timer = 1.0
+		for h in hands:
+			if h.tracked:
+				print("DT: grip %s %.2f (straight %.2f)%s" % [h.id, h.grip, h.straight, " HOLD " + h.shape if h.shape != "" else ""])
 
 
 func _update_hand(h: HandState, delta: float) -> void:
@@ -503,10 +547,8 @@ func _update_hand(h: HandState, delta: float) -> void:
 		h.model.pose_from_joints(h.joints)
 		h.model.visible = true
 		var palm: Vector3 = h.joints[J_PALM].origin
-		var curl := 0.0
-		for j: int in J_OTHER_TIPS:
-			curl += (h.joints[j] as Transform3D).origin.distance_to(palm)
-		h.grip = clampf((0.085 - curl / 3.0) / 0.04, 0.0, 1.0)
+		h.straight = _straightness(h)
+		h.grip = clampf((STRAIGHT_OPEN - h.straight) / STRAIGHT_RANGE, 0.0, 1.0)
 		var f := _hand_frame(h)
 		h.obj_point = palm - f.basis.y * OBJECT_OFFSET
 		var p := project(h.obj_point)
@@ -539,6 +581,19 @@ func _update_hand(h: HandState, delta: float) -> void:
 	_show_shape(h)
 
 
+## How straight the middle, ring and little fingers are on average: knuckle-to-tip distance over
+## the finger's length along its joints (1 flat, smaller as they curl).
+func _straightness(h: HandState) -> float:
+	var sum := 0.0
+	for f: Array in J_CURL_FINGERS:
+		var length := 0.0
+		for k in 3:
+			length += (h.joints[f[k]] as Transform3D).origin.distance_to((h.joints[f[k + 1]] as Transform3D).origin)
+		var chord := (h.joints[f[0]] as Transform3D).origin.distance_to((h.joints[f[3]] as Transform3D).origin)
+		sum += chord / maxf(length, 0.001)
+	return sum / J_CURL_FINGERS.size()
+
+
 ## The hand's frame from its joints' positions (the Quest's joint orientations aren't used, see
 ## HANDOFF "Hands"): -Z toward the fingers, +Y the back of the hand, origin at the palm joint.
 func _hand_frame(h: HandState) -> Transform3D:
@@ -562,7 +617,7 @@ func _held_transform(h: HandState, kind: String) -> Transform3D:
 			var z := -up                     # screen faces the way the palm does
 			var y := fwd
 			return Transform3D(Basis(y.cross(z), y, z), palm - up * 0.018 + fwd * 0.02)
-		"cup":
+		"cup", "glass":
 			var y2 := across
 			var z2 := up
 			return Transform3D(Basis(y2.cross(z2), y2, z2), palm - up * (0.040 + 0.02) + across * 0.01)
@@ -592,25 +647,41 @@ func _show_shape(h: HandState) -> void:
 		h.node.visible = h.tracked or h.lost_time < LOST_KEEP_S
 
 
+## One result's vote for a hand: the best phone or drink box over the hand (detector), then for a
+## drink which one, from what was taught (the embedder) or else the box's label. With no box, a
+## very close match to something taught still votes (EMB_SOLO).
 func _vote(h: HandState, dets: Array) -> void:
-	var best := ""
+	var group := ""
 	var best_label := ""
 	var best_score := 0.0
 	if h.tracked and h.uv.x >= 0.0:
 		for e: Variant in dets:
 			if not e is Dictionary:
 				continue
-			var shape: String = LABEL_SHAPE.get(e.get("l", ""), "")
-			if shape == "":
+			var g: String = LABEL_GROUP.get(e.get("l", ""), "")
+			if g == "":
 				continue
 			var roi_id := str(e.get("roi", ""))
 			if roi_id != "" and roi_id != h.id:
 				continue
 			var r := Rect2(float(e.x), float(e.y), float(e.w), float(e.h))
 			if r.grow(maxf(r.size.x, r.size.y) * 0.5 + 0.03).has_point(h.uv) and float(e.s) > best_score:
-				best = shape
+				group = g
 				best_label = str(e.l)
 				best_score = float(e.s)
+	var taught := _taught_shape(h, EMB_MIN)
+	var best := ""
+	h.why = ""
+	if group == "phone":
+		best = "phone"
+		h.why = "box %s" % best_label
+	elif group == "drink":
+		best = taught if taught != "" else str(DRINK_FALLBACK.get(best_label, "can"))
+		h.why = "box %s + taught %s" % [best_label, taught] if taught != "" else "box %s" % best_label
+	elif h.tracked and h.uv.x >= 0.0:
+		best = _taught_shape(h, EMB_SOLO)
+		if best != "":
+			h.why = "taught only"
 	h.votes.push_back(best if h.grip >= GRIP_HOLD else "")
 	while h.votes.size() > VOTES:
 		h.votes.pop_front()
@@ -632,14 +703,34 @@ func _vote(h: HandState, dets: Array) -> void:
 		_attach(h, top, best_label)
 
 
+## The taught shape this hand's crop is nearest to, if it's at least `min_sim` similar and beats
+## the runner-up by EMB_MARGIN; "" otherwise (or when the nearest is the empty hand).
+func _taught_shape(h: HandState, min_sim: float) -> String:
+	var l := str(h.emb.get("l", ""))
+	var s := float(h.emb.get("s", 0.0))
+	var s2 := float(h.emb.get("s2", 0.0))
+	if l in TAUGHT_SHAPES and s >= min_sim and s - s2 >= EMB_MARGIN:
+		return l
+	return ""
+
+
 func _attach(h: HandState, kind: String, label: String) -> void:
 	h.shape = kind
 	h.open_time = 0.0
-	print("DT: HOLD %s hand -> %s (seen as \"%s\")" % [h.id, kind, label])
+	print("DT: HOLD %s hand -> %s (box \"%s\", %s, taught nearest %s)" % [h.id, kind, label, h.why, _emb_text(h)])
+
+
+func _emb_text(h: HandState) -> String:
+	if h.emb.is_empty():
+		return "-"
+	var s := "%s %.2f" % [h.emb.get("l", "?"), float(h.emb.get("s", 0))]
+	if h.emb.has("l2"):
+		s += " / %s %.2f" % [h.emb.get("l2", "?"), float(h.emb.get("s2", 0))]
+	return s
 
 
 func _detach(h: HandState, why: String) -> void:
-	print("DT: DROP %s hand %s (%s)" % [h.id, h.shape, why])
+	print("DT: DROP %s hand %s (%s, grip %.2f, straight %.2f)" % [h.id, h.shape, why, h.grip, h.straight])
 	h.shape = ""
 	h.votes.clear()
 	h.open_time = 0.0
@@ -647,17 +738,19 @@ func _detach(h: HandState, why: String) -> void:
 
 
 func _send_rois() -> void:
-	var list := []
-	if crop:
-		for h in hands:
-			if h.tracked and h.uv.x >= 0.0 and h.roi.size.x > 0.0:
-				list.append({"id": h.id, "x": h.roi.position.x, "y": h.roi.position.y, "w": h.roi.size.x, "h": h.roi.size.y})
+	var list := []   # always sent: the plugin compares them to what was taught
+	for h in hands:
+		if h.tracked and h.uv.x >= 0.0 and h.roi.size.x > 0.0:
+			list.append({"id": h.id, "x": h.roi.position.x, "y": h.roi.position.y, "w": h.roi.size.x, "h": h.roi.size.y})
 	cam.setRois(JSON.stringify({"crop": crop, "rois": list}))
 
 
 # ---------------------------------------------------------------- panel
 
-func _on_button(id: String) -> void:
+## pointer: the hand that pressed (0 left, 1 right; -1 a desktop key, taken as the left).
+func _on_button(id: String, pointer := -1) -> void:
+	if TEACH_BUTTONS.has(id):
+		_teach(TEACH_BUTTONS[id], hands[0 if pointer == 1 else 1])
 	match id:
 		"cam":
 			want_camera = not want_camera
@@ -683,7 +776,14 @@ func _on_button(id: String) -> void:
 				cam.setOptions(JSON.stringify({"interval_ms": INTERVALS[interval_idx]}))
 		"center":
 			_place_panel()
-	print("DT: button ", id)
+		"gpu":
+			gpu = not gpu
+			if cam:
+				cam.setOptions(JSON.stringify({"delegate": "gpu" if gpu else "cpu"}))
+		"forget":
+			if cam:
+				cam.forget()
+	print("DT: button %s (pointer %d)" % [id, pointer])
 	_refresh_labels()
 	_update_info()
 
@@ -698,30 +798,55 @@ func _refresh_labels() -> void:
 	panel.set_label("force", "Force R: " + (f if f != "" else "off"))
 	panel.set_label("rate", "Every %d ms" % INTERVALS[interval_idx])
 	panel.set_label("center", "Recenter")
+	panel.set_label("gpu", "Detect: " + ("GPU" if gpu else "CPU"))
+	panel.set_label("forget", "Forget taught")
+	panel.set_label("t_can", "Teach: can")
+	panel.set_label("t_cup", "Teach: cup")
+	panel.set_label("t_glass", "Teach: glass")
+	panel.set_label("t_none", "Teach: empty")
+
+
+## Teach button: save the next few crops of hand `h` (the one that didn't press) as `label`.
+func _teach(label: String, h: HandState) -> void:
+	if cam == null or not running:
+		last_status = "teach: the camera isn't running"
+	elif not h.tracked or h.uv.x < 0.0:
+		last_status = "teach %s: hold it in your %s hand, in the camera's view (see the cross)" % [label, "right" if h.right else "left"]
+	else:
+		cam.teach(JSON.stringify({"label": label, "roi": h.id, "samples": TEACH_SAMPLES}))
+		print("DT: teach %s from the %s hand" % [label, "right" if h.right else "left"])
+		return
+	print("DT: ", last_status)
 
 
 func _update_info() -> void:
 	var d := last_det
 	var lines := []
 	lines.append("Camera: %s  %.1f fps" % ["running" if running else "off", float(d.get("fps", 0.0)) if running else 0.0])
-	lines.append("Detect: %d ms (+%d convert)  #%d" % [int(d.get("ms", 0)), int(d.get("cvt", 0)), results])
-	lines.append("Model: %s  %s" % ["ready" if d.get("model", false) else "-", "hand crop" if d.get("crop", false) else "full frame"])
-	lines.append("View: " + VIEW_NAMES[view])
-	lines.append("Pose fix: %s" % POSE_FIX_NAMES[pose_fix])
+	lines.append("Detect: %d ms (+%d convert, +%d taught)  #%d" % [int(d.get("ms", 0)), int(d.get("cvt", 0)), int(d.get("emb_ms", 0)), results])
+	lines.append("Model: %s on %s, %s" % ["ready" if d.get("model", false) else "-", d.get("delegate", "-"), "hand crop" if d.get("crop", false) else "full frame"])
+	var taught: Dictionary = d.get("taught", {})
+	var tparts := []
+	for k: String in taught:
+		tparts.append("%s %d" % [k, int(taught[k])])
+	lines.append("Taught: " + (", ".join(tparts) if not tparts.is_empty() else "nothing"))
+	lines.append("View: %s   Pose: %s" % [VIEW_NAMES[view], POSE_FIX_NAMES[pose_fix]])
 	lines.append("")
 	for h in hands:
 		var s := "%s: " % ("Right" if h.right else "Left")
 		if not h.tracked:
 			s += "not tracked"
 		else:
-			s += "grip %.2f" % h.grip
+			s += "grip %.2f (str %.2f)" % [h.grip, h.straight]
 			if h.uv.x < 0.0:
 				s += ", out of view"
 			if h.seen_label != "":
-				s += ", sees %s %.2f" % [h.seen_label, h.seen_score]
+				s += ", box %s %.2f" % [h.seen_label, h.seen_score]
 		if h.shape != "":
 			s += "  HOLD " + h.shape
 		lines.append(s)
+		if h.tracked and not h.emb.is_empty():
+			lines.append("   like: " + _emb_text(h))
 	lines.append("")
 	var parts := []
 	for e: Variant in d.get("dets", []):
@@ -748,6 +873,6 @@ static func _wrap(s: String, width: int) -> String:
 func _unhandled_input(event: InputEvent) -> void:
 	var k := event as InputEventKey
 	if k and k.pressed and not k.echo:
-		var i: int = k.keycode - KEY_1
-		if i >= 0 and i < DtPanel.BUTTONS.size():
+		var i: int = 9 if k.keycode == KEY_0 else k.keycode - KEY_1   # keys 1-9, 0
+		if i >= 0 and i < mini(DtPanel.BUTTONS.size(), 10):
 			_on_button(DtPanel.BUTTONS[i])

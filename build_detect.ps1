@@ -41,25 +41,33 @@ $adb = (Get-Command adb -ErrorAction SilentlyContinue).Source
 if (-not $adb) { $adb = Join-Path $sdk "platform-tools\adb.exe" }
 
 if (-not $DeployOnly) {
-    # 1. The detection model (MediaPipe EfficientDet-Lite0, int8, about 4 MB), downloaded once.
-    if (-not (Test-Path $model)) {
-        New-Item -ItemType Directory -Force $assets | Out-Null
-        $urls = @(
+    # 1. The models, downloaded once: the detector (MediaPipe EfficientDet-Lite0, int8, about
+    #    4 MB, for the CPU; float16, about 7 MB, for the GPU) and the image embedder for taught
+    #    objects (MobileNetV3 small, about 4 MB).
+    $models = @(
+        @{ File = $model; Urls = @(
             "https://huggingface.co/litert-community/MediaPipe-ObjectDetector-EfficientDet-Lite0/resolve/main/efficientdet_lite0_int8.tflite",
-            "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/latest/efficientdet_lite0.tflite"
-        )
-        foreach ($u in $urls) {
+            "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/latest/efficientdet_lite0.tflite") },
+        @{ File = (Join-Path $assets "efficientdet_lite0_f16.tflite"); Urls = @(
+            "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/latest/efficientdet_lite0.tflite") },
+        @{ File = (Join-Path $assets "mobilenet_v3_small.tflite"); Urls = @(
+            "https://storage.googleapis.com/mediapipe-models/image_embedder/mobilenet_v3_small/float32/latest/mobilenet_v3_small.tflite") }
+    )
+    New-Item -ItemType Directory -Force $assets | Out-Null
+    foreach ($m in $models) {
+        if (Test-Path $m.File) { continue }
+        foreach ($u in $m.Urls) {
             try {
-                Write-Host "Downloading the model from $u ..."
-                Invoke-WebRequest -Uri $u -OutFile $model -UseBasicParsing
-                if ((Get-Item $model).Length -gt 1000000) { break }
-                Remove-Item $model
+                Write-Host "Downloading $(Split-Path $m.File -Leaf) from $u ..."
+                Invoke-WebRequest -Uri $u -OutFile $m.File -UseBasicParsing
+                if ((Get-Item $m.File).Length -gt 1000000) { break }
+                Remove-Item $m.File
             } catch {
                 Write-Host "  failed: $($_.Exception.Message)" -ForegroundColor Yellow
-                if (Test-Path $model) { Remove-Item $model }
+                if (Test-Path $m.File) { Remove-Item $m.File }
             }
         }
-        if (-not (Test-Path $model)) { throw "Couldn't download the model. Put efficientdet_lite0.tflite in $assets by hand." }
+        if (-not (Test-Path $m.File)) { throw "Couldn't download $(Split-Path $m.File -Leaf). Put it in $assets by hand." }
     }
 
     # 2. The Android plugin (CamDetect.aar), built with the Godot build template's Gradle wrapper.

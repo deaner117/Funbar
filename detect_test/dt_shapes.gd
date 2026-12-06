@@ -1,11 +1,11 @@
 extends RefCounted
-## The Detect Test's stand-in models for real things held in the hand: a beer can, a phone and
-## a cup. Simple shapes at real sizes, each centred on its middle:
-## - can and cup: their axis is +Y (top up);
+## The Detect Test's stand-in models for real things held in the hand: a beer can, a phone, a
+## cup and a glass. Simple shapes at real sizes, each centred on its middle:
+## - can, cup and glass: their axis is +Y (top up);
 ## - phone: long side +Y, screen facing +Z.
 ## Faces are kept 2+ mm apart (no z-fighting, see CLAUDE.md).
 
-const KINDS := ["can", "phone", "cup"]
+const KINDS := ["can", "phone", "cup", "glass"]
 
 const CAN_R := 0.033      # 355 ml can: 66 mm across, 123 mm tall
 const CAN_H := 0.123
@@ -13,6 +13,9 @@ const PHONE := Vector3(0.072, 0.150, 0.008)
 const CUP_TOP_R := 0.045
 const CUP_BOTTOM_R := 0.032
 const CUP_H := 0.11
+const GLASS_TOP_R := 0.041   # a pint glass: 82 mm across the top, 150 mm tall
+const GLASS_BOTTOM_R := 0.031
+const GLASS_H := 0.15
 
 
 static func make(kind: String) -> Node3D:
@@ -23,6 +26,8 @@ static func make(kind: String) -> Node3D:
 			return _phone()
 		"cup":
 			return _cup()
+		"glass":
+			return _glass()
 	return null
 
 
@@ -95,4 +100,23 @@ static func _cup() -> Node3D:
 	n.name = "Cup"
 	_cyl(n, CUP_BOTTOM_R, CUP_TOP_R, CUP_H, 0.0, _mat(Color(0.82, 0.1, 0.1)))
 	_cyl(n, 0.041, 0.041, 0.004, CUP_H / 2.0 + 0.0005, _mat(Color(0.25, 0.04, 0.04)))
+	return n
+
+
+## A clear pint glass, two-thirds full of beer: the glass a see-through shell, the beer an
+## opaque cylinder inside it (4 mm in from the walls) with a foam top.
+static func _glass() -> Node3D:
+	var n := Node3D.new()
+	n.name = "Glass"
+	var beer_h := GLASS_H * 0.66
+	var beer_y := -GLASS_H / 2.0 + 0.006 + beer_h / 2.0
+	var r_at := func(y: float) -> float:   # the glass's inner radius at height y (from its middle)
+		return lerpf(GLASS_BOTTOM_R, GLASS_TOP_R, (y + GLASS_H / 2.0) / GLASS_H) - 0.004
+	_cyl(n, r_at.call(beer_y - beer_h / 2.0), r_at.call(beer_y + beer_h / 2.0), beer_h, beer_y, _mat(Color(0.85, 0.55, 0.12), 0.3))
+	_cyl(n, r_at.call(beer_y + beer_h / 2.0), r_at.call(beer_y + beer_h / 2.0 + 0.012), 0.012, beer_y + beer_h / 2.0 + 0.006, _mat(Color(0.95, 0.92, 0.85), 0.8))
+	var gm := _mat(Color(0.8, 0.9, 1.0, 0.25), 0.1)
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var shell := _cyl(n, GLASS_BOTTOM_R, GLASS_TOP_R, GLASS_H, 0.0, gm)
+	(shell.mesh as CylinderMesh).cap_top = false
 	return n
