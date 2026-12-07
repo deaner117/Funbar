@@ -126,6 +126,8 @@ func _ready() -> void:
 	_burst.top_level = true
 	if smoke:
 		_smoke = _emitter(int(9 * FLAME_ROOM), 3.8, Kit.soft_texture(), false, Vector2(0.45, 0.45) * size)
+		_smoke.remove_from_group("dbg_fire")
+		_smoke.add_to_group("dbg_smoke")
 		var spm: ParticleProcessMaterial = _smoke.process_material
 		_smoke_pm = spm
 		spm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
@@ -170,8 +172,10 @@ func _ready() -> void:
 	# Warm light (it flickers), and a glow on the ground round the fire.
 	_light_range = 7.5 * size
 	_light = Kit.omni(self, Vector3(0, 0.45 * size, 0), Color(1.0, 0.58, 0.28), light_energy, _light_range)
+	_light.add_to_group("dbg_fire")
 	var glow := MeshInstance3D.new()
 	_glow = glow
+	glow.add_to_group("dbg_fire")
 	var q := QuadMesh.new()
 	q.size = Vector2(1.1, 1.1) * size
 	glow.mesh = q
@@ -334,6 +338,8 @@ func _emitter(amount: int, lifetime: float, tex: Texture2D, additive: bool, quad
 	q.material = m
 	p.layers = Kit.VIS_ALL
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# The Debug page's "Fires" switch (debug.gd); the smoke moves to "dbg_smoke".
+	p.add_to_group("dbg_fire")
 	add_child(p)
 	return p
 
@@ -457,6 +463,7 @@ static func small_flame(parent: Node3D, s := 0.25) -> GPUParticles3D:
 	q.material = m
 	p.draw_pass_1 = q
 	p.layers = Kit.VIS_ALL
+	p.add_to_group("dbg_fire")   # the Debug page's "Fires" switch (debug.gd)
 	parent.add_child(p)
 	return p
 

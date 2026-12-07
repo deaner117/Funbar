@@ -142,6 +142,16 @@ var structure: Array[Node3D] = []
 ## Movable chairs for furniture.gd: [position, yaw, wood Material, seat Material].
 var chairs: Array = []
 var _floats: Array[Node3D] = []
+## For the Debug page's switches (debug.gd): the string lights' bulbs, sockets, glows and two
+## lights; the pool's water, floats and underwater light.
+var string_lights: Array = []
+var pool_nodes: Array = []
+## The facade's carving, which "Facade detail" off hides: its merged marble and accent meshes
+## (columns, pilasters, mouldings, cornices, the pediment, the fan over the door) and the
+## balusters (roof, balcony, niches), leaving the flat stone skin with its arches and the doorway.
+var facade_detail: Array = []
+## The Debug page's "Live art" off: every artwork shows its baked still, even in its room.
+var art_still := false
 var _t := 0.0
 ## The optical-illusion canvases: [MeshInstance3D, live ShaderMaterial, still material (once
 ## baked), rooms (Rect2) where the live one is drawn].
@@ -176,6 +186,12 @@ func build() -> void:
 		var r := room_at(p)
 		return r + " East" if r == "Upper Hall" and Upstairs.EAST_RECT.has_point(Vector2(p.x, p.z)) else r, structure)
 	print("Mansion: merged %d meshes" % merged)
+	# The facade's marble and accent (the secret room's little temple front shares them, so only
+	# what's outside the back wall, z > 7).
+	for n: Node in find_children("*", "GeometryInstance3D", true, false):
+		var gi := n as GeometryInstance3D
+		if gi.material_override in [Facade.marble, Facade.accent] and (gi.transform * gi.get_aabb()).position.z > 7.0:
+			facade_detail.append(gi)
 	_bake_art.call_deferred()
 
 
@@ -228,7 +244,7 @@ func _update_art() -> void:
 		if a[2] == null:
 			continue
 		var live := art_live
-		if not live:
+		if not live and not art_still:
 			for r: Rect2 in a[3]:
 				live = live or r.has_point(at)
 		var want: Material = a[1] if live else a[2]
@@ -1444,6 +1460,7 @@ func _pool() -> void:
 		_s(Kit.add_cylinder(self, 0.1, 0.02, lp, Kit.mat(Color(0.7, 0.95, 1.0), 0.3, 0.0, 3.0), 0, -1.0, 16, Vector3(0, 0, PI / 2)))
 	var under := Kit.omni(self, c + Vector3(0, -0.7, 0), Color(0.5, 0.9, 1.0), 1.2, 4.2)
 	under.omni_attenuation = 2.0
+	pool_nodes.append(under)
 	# Water.
 	var water := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
@@ -1460,6 +1477,7 @@ func _pool() -> void:
 	water.layers = Kit.vis_layers
 	add_child(water)
 	_s(water)
+	pool_nodes.append(water)
 	# Coping round the edge (balls and props land on it).
 	var coping := Kit.tmat(Color("eee8de"), "pavers", 1.5, 0.7)
 	for side: Array in [[Vector3(w + 0.7, 0.07, 0.35), Vector3(0, 0.035, -l / 2.0 - 0.175)], [Vector3(w + 0.7, 0.07, 0.35), Vector3(0, 0.035, l / 2.0 + 0.175)],
@@ -1516,6 +1534,7 @@ func _pool() -> void:
 		bm.layers = Kit.vis_layers
 		ball.add_child(bm)
 	_floats.append(ball)
+	pool_nodes.append_array(_floats)
 
 
 ## Strings of warm bulbs on real wires: round the patio's edges between posts, and across it
@@ -1572,18 +1591,18 @@ func _string_lights() -> void:
 	wm.material_override = Kit.mat(Color(0.06, 0.06, 0.06), 0.6)
 	wm.layers = Kit.vis_layers
 	add_child(wm)
-	Kit.add_multimesh(self, Kit.cylinder_mesh(0.017, 0.045, 0.014, 8), sockets, Kit.mat(Color(0.08, 0.08, 0.08), 0.5))
+	string_lights.append(Kit.add_multimesh(self, Kit.cylinder_mesh(0.017, 0.045, 0.014, 8), sockets, Kit.mat(Color(0.08, 0.08, 0.08), 0.5)))
 	var bulb_mat := StandardMaterial3D.new()
 	bulb_mat.vertex_color_use_as_albedo = true
 	bulb_mat.emission_enabled = true
 	bulb_mat.emission = Color(1.0, 0.75, 0.45)
 	bulb_mat.emission_energy_multiplier = 3.5
 	bulb_mat.roughness = 0.3
-	Kit.add_multimesh(self, Kit.sphere_mesh(0.032, 10), bulbs, bulb_mat, tint)
-	Kit.add_multimesh(self, Kit.sphere_mesh(0.2, 12), halos, Kit.halo_mat(Color(1.0, 0.68, 0.32), 0.55))
+	string_lights.append(Kit.add_multimesh(self, Kit.sphere_mesh(0.032, 10), bulbs, bulb_mat, tint))
+	string_lights.append(Kit.add_multimesh(self, Kit.sphere_mesh(0.2, 12), halos, Kit.halo_mat(Color(1.0, 0.68, 0.32), 0.55)))
 	# A couple of soft lights so the bulbs actually light the patio.
-	Kit.omni(self, Vector3(-5.0, 2.8, 11.0), Color(1.0, 0.75, 0.45), 0.6, 8.0)
-	Kit.omni(self, Vector3(5.0, 2.8, 17.0), Color(1.0, 0.75, 0.45), 0.6, 8.0)
+	string_lights.append(Kit.omni(self, Vector3(-5.0, 2.8, 11.0), Color(1.0, 0.75, 0.45), 0.6, 8.0))
+	string_lights.append(Kit.omni(self, Vector3(5.0, 2.8, 17.0), Color(1.0, 0.75, 0.45), 0.6, 8.0))
 
 
 func _grounds() -> void:

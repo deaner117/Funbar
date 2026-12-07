@@ -17,7 +17,7 @@ called **hangout-mansion** / `com.homebrew.hangoutmansion` (renaming the package
 as a separate app).
 
 - Engine: **Godot 4.7.2** (GDScript only, no C#), **OpenXR**, mobile renderer, Jolt physics,
-  90 Hz on Quest 3.
+  90 Hz on Quest 3 (main._on_session_begun asks for it; the Debug page can switch to 72 or 120).
 - No scenes or imported art: `main.tscn` is a single node with `main.gd`; **every mesh,
   material, texture and sound is generated in code** (boxes, rounded boxes, cylinders, tubes,
   MultiMeshes, procedural noise/pattern textures, synthesized audio). That keeps the repo
@@ -89,7 +89,12 @@ zone_control.gd    One row of zone controls (name, Vol -, level bar, Vol +, Mute
                    speakers, the jukebox, the games room's wall plate and the menu's Music page
 menu.gd            Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
                    colour), Music (songs, Prev/Play/Next, every zone's volume), Settings
-                   (turning, speed, mute, passthrough, eye height)
+                   (turning, speed, mute, passthrough, eye height), Debug (performance monitor,
+                   render scale, switches that turn costly things off)
+debug.gd           The Debug page's switches (fires, smoke, lights, guests, MSAA...): local to
+                   this headset, saved, hide things without touching layers or visible
+perf_overlay.gd    The performance monitor: a head-locked readout of fps, draw calls, CPU/GPU
+                   ms and render resolution, with a 10 s graph
 button3d.gd        Laser-pressable 3D button
 sky.gd             The sky (prefix "sky"): nine choices on a lectern on the patio, each setting the
                    background, the sun or moon and the ambient light; panoramas load on a thread
@@ -115,12 +120,15 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 175 checks across every system
+                   local relay; 199 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
 deploy.ps1         Installs and launches on the Quest over USB or Wi-Fi adb (-Build, -Log, -Wifi)
 screenshot.ps1     Takes a screenshot inside the headset (Oculus metacam) and pulls it
+vrstats.ps1        Streams the Quest runtime's own numbers (VrApi log) each second: fps,
+                   stale frames, GPU busy and ms, CPU and GPU clock levels, foveation, and
+                   SF, dynamic resolution's scale (-Csv to save a run)
 addons/godotopenxrvendors/   Godot OpenXR Vendors plugin 5.1.0 (Meta loader); committed
 openxr_action_map.tres, export_presets.cfg, project.godot
 ```
@@ -159,6 +167,7 @@ build.ps1), `build/`, `tools/` (the Godot executables), `screenshots/`,
 .\deploy.ps1 -Build -Log          # rebuild, install, launch, stream the godot log
 .\screenshot.ps1                  # grab what the headset shows -> screenshots\*.jpg
 adb logcat -d -s godot            # the app prints "Stats: fps, draw calls, ..." every 2 s
+.\vrstats.ps1 [-Csv run.csv]      # the runtime's fps, stale frames, GPU, dynamic resolution scale
 ```
 
 **Desktop (laptop) mode** has no XR. Use WASD and the mouse (click to capture), Q/E to turn and
@@ -204,11 +213,36 @@ In play the guests start away (history item 16), but the benchmark brings them o
 Numbers at the tub vary a few fps from run to run with where the idle headset happens to
 point, so compare runs taken back to back.
 
+**Finding what costs frames in the headset**: menu > Debug. Turn on the Performance Monitor
+(lower left of your view: fps, frame time, draw calls, CPU and GPU ms, render target size x
+render scale, and a 10 s graph: green the fps, cyan the resolution as a share of the start,
+dotted lines at 90 and 60 fps), walk to a slow spot, and turn the switches off one at a time
+(see "Debug page" in section 5). The `Stats:` log line also carries the render size now.
+
+**Meta's dynamic resolution** is on: the Meta plugin's project setting
+`xr/openxr/extensions/meta/dynamic_resolution` defaults to true and project.godot doesn't set
+it. The runtime recommends a smaller eye size when the GPU is saturated and frames drop, and a
+bigger one (up to about 1.2x, per Meta's docs) when there's room; the plugin draws into that
+part of the fixed render target each frame (`set_render_region`). Godot gives scripts no way to
+read that region, so the performance monitor's resolution line and cyan graph don't move with
+it; they show "dynres on/off" (this build's setting) instead, and the GPU ms still shows the
+effect. To see the scale, run `.\vrstats.ps1` on the PC while playing: it reads the runtime's
+`VrApi` log line once a second (`SF=` is the scale against the default size, yellow when it's
+under 1; `Fov=` the foveation level; `Stale=` the frames it had to repeat; `App=` our GPU ms)
+and multiplies SF by the render size from the game's `Stats:` line. To compare without it, put
+`DYNAMIC_RESOLUTION=off` in `local.env` and rebuild: `build.ps1` adds the setting as false to
+project.godot for that export only and puts the file back byte for byte afterwards. The app
+reads it at startup, so there's no in-game switch, and the startup log says which it is
+("Meta dynamic resolution: on/off"). Meta's advice is to profile with it off, since it moves
+the numbers. Not yet watched on the headset: whether it engages with this app (MSAA, our
+foveation off) and whether the runtime raises `Fov` first.
+
 **Local debug settings (`local.env`)**: copy `local.env.example` to `local.env` (git ignores
 it). `SPAWN` picks where you first appear: a travel room, a `--shots` view name from
 `main.shot_views()` (`balcony`, `secret_room`, `hot_tub_in`...) or coordinates `x, z[, yaw]` /
 `x, y, z, yaw` (degrees). `HOT_TUB_GUESTS=on|off` brings the guests out or sends them away from
 the start; a room you join with people in it already has its own setting, and that wins.
+`DYNAMIC_RESOLUTION=off` builds without Meta's dynamic resolution (read by `build.ps1`, above).
 The mansion preset's `include_filter` packs `local.env` into the APK when it exists, so rebuild after changing it
 (`.\deploy.ps1 -Build`). Desktop runs read it directly. Tests, `--shots` and `--bench` ignore
 it. The startup log prints what it read (`local.env: ...`). A clean checkout has no
@@ -216,7 +250,7 @@ it. The startup log prints what it read (`local.env: ...`). A clean checkout has
 whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`175 passed, 0 failed`):
+`199 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -505,6 +539,72 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   the current sky and the hovered one.
 - The ambient light is global, so the night skies (ambient 0.3 instead of 0.45) make the
   indoors a little darker too.
+
+### Debug page and performance monitor (debug.gd, perf_overlay.gd, history item 29)
+- **Local only**: nothing on the page is sent to friends. The switches and the monitor are saved
+  in `settings.cfg` (section `[debug]`), all on (monitor off) at first; the refresh rate and
+  render scale aren't saved, so one that misbehaves is gone after a restart. `--shots` ignores
+  the saved switches; `--bench` keeps them (the startup log lists any that are off).
+- **The page**, top down: Refresh rate (72, 90, 120 Hz), Render scale (100, 85, 70%), then a
+  grid of 4 cm toggles: Perf monitor first, then the switches (lit = on). The info line at the
+  bottom says what's off and how many visuals and lights that hides.
+- **Refresh rate**: `debug.set_refresh_rate(hz)` sets `OpenXRInterface.display_refresh_rate`
+  and `Engine.physics_ticks_per_second` to match (as `main._on_session_begun` does with 90 at
+  the start), if the headset offers it (`available_rates()`; a button it doesn't offer is
+  greyed out, all of them on the desktop). The Quest 3 offers 72, 80, 90 and 120. 120 Hz is
+  8.3 ms a frame against 90's 11.1; 72 is 13.9. `vrstats.ps1`'s FPS column shows the target.
+  `reset()` goes back to 90. Not yet tried on the headset.
+- **The switches** (`Debug.SWITCHES`), each with what it hides:
+  - Fires: every fire's flames, core, embers, spark bursts, rising sparks, ground glow and
+    flickering light (the pit, the fireplace), the tiki torches' flames, burning marshmallows.
+    The logs and coals stay. Group `dbg_fire`.
+  - Smoke, steam: the fires' smoke, the hot tub's steam, the hookah's wisp and every puff
+    breathed out, the secret door's smoke. Group `dbg_smoke`.
+  - Lamps, lights: every OmniLight3D (lamps, chandelier, fires, pool, tub, bar, jukebox,
+    gallery...), not the sun.
+  - String lights: the patio's bulbs, sockets and glows (MultiMeshes) and their two lights
+    (`mansion.string_lights`); the wires stay.
+  - Glow halos: every additive glow sphere (`Kit.halo_mat`, marked with meta `halo`): the
+    string lights', the chandelier's, the door lamps', the torches'.
+  - Multiplayer (key `guests`): the three hot tub guests, hidden and not posed, on this headset only
+    (`hot_tub.set_debug_hidden`; `guests_on` stays shared).
+  - Bartenders: both bartenders' models (`Bartender.visual()`); they still serve.
+  - Tub refraction: the see-through water even on the deck (`hot_tub.no_refract`), so no
+    screen read.
+  - Pool water: the water plane, the floats and the underwater light (`mansion.pool_nodes`).
+  - Live art: every optical-illusion painting shows its baked still (`mansion.art_still`).
+  - Facade detail: the facade's carving (`mansion.facade_detail`: the merged meshes in
+    `Facade.marble` and `Facade.accent` outside the back wall, and the balusters' MultiMesh),
+    about 82k triangles and 5 draw calls, the most of anything outside. The flat stone skin with
+    its arches, the doorway and the lettering stay. The balcony's floor and railing are part of
+    the marble, so they go too (the chairs float; the floor still holds you).
+  - MSAA: not on/off but a level the button steps through, OFF, 2x, 4x, 8x
+    (`Debug.MSAA_LEVELS`, the viewport's `msaa_3d`; `debug.set_msaa`, `cycle_msaa`). Saved as
+    `msaa_level`; on (`set_switch("msaa", true)`) and `reset()` mean the project's 4x. Godot
+    drops a level the GPU can't do to the highest it can. In the owner's testing (dynamic
+    resolution off) MSAA, the lamps and the hot tub guests were the three things that cost
+    frames; everything else was minor.
+  - Room culling: `room_cull.enabled`.
+- **How things are hidden**: not with `layers` (room_cull.gd owns them) nor `visible` (the game
+  shows and hides things itself, e.g. the tub light). A hidden visual gets
+  `visibility_range_begin = 1e9`, so the renderer culls it before drawing (and culled GPU
+  particles aren't simulated); a hidden light gets a distance fade that ends at 1 mm, so it's
+  culled and lights nothing. Each node remembers which switches hide it (meta `dbg_off`) and
+  its own values (`dbg_vrb`, `dbg_fade`), so overlapping switches (String lights and Glow halos)
+  undo cleanly. Particles and lights made later (a puff, a marshmallow flame) are caught on
+  `node_added`. A new costly thing: put it in a group or a list the switch reads.
+- **The monitor**: a child of the camera, 0.8 m out, lower left, tilted to the eyes. One quad
+  (its texture is the panel and the graph, drawn into an `Image` 4 times a second) and one
+  label: 2 draw calls, no screen reads, a small alpha-blended area. It counts frames itself over
+  each 0.25 s, so the fps is current (Engine.get_frames_per_second() only updates once a
+  second). CPU and GPU ms come from `viewport_set_measure_render_time`, on only while the
+  monitor is. The resolution line is `XRServer.primary_interface.get_render_target_size()`
+  (per eye: OpenXR's recommended size times its render target multiplier) x the viewport's
+  `scaling_3d_scale` = what the 3D is drawn at. Neither changes by itself: the target is fixed
+  for the session and the scale only moves with the Debug page's Render scale (100, 85, 70%).
+  Meta's dynamic resolution (on; section 4) draws into a varying part of that target, which
+  scripts can't read: the label says "dynres on/off" and `vrstats.ps1` shows its scale. Not
+  yet checked on the headset which values the Quest reports.
 
 ---
 
@@ -1335,6 +1435,49 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     wear one of those again, take it out of `strip_import.gd` and its textures out of the
     filter. The APK went from 232.8 to 212.7 MB. Most of what's left of the teal guest (53 MB)
     is her blend shapes.
+29. **Performance tools: a monitor and a Debug page (2026-12-07, branch
+    `performance-optimization`)**. The owner wanted to watch the frame rate and resolution while
+    walking round, and to turn costly things off one at a time from the menu to find what's
+    expensive (the tub area runs at 50–60 fps with the guests out, items 10 and 27). See "Debug
+    page and performance monitor" in section 5.
+   - **Menu**: a sixth tab, Debug (the tabs are narrower, 13 cm). The Settings rows crowded the
+     tab buttons (about 7 mm between them); all Settings and Debug rows now come from
+     `menu._row_y()`, the first starting 2.5 cm under the tabs, 5.2 cm buttons 6.8 cm apart, so
+     everything fits with the hint at the bottom. Nothing had to move off the Settings page.
+   - **Debug page**: Perf monitor On/Off, Render scale 100/85/70%, and thirteen switches in a
+     grid of 4 cm buttons (lit = on), with a line saying what's off and how many visuals and
+     lights that hides (or, with everything on, what the page is for). Later added: Facade
+     detail, MSAA's levels (OFF, 2x, 4x, 8x) in place of on/off, and a Refresh rate row (72,
+     90, 120 Hz; the game had always asked for 90), with the Perf monitor's On/Off row folded
+     into one toggle at the head of the grid to make room.
+   - **What the desktop shows** (draw calls, everything but MSAA and culling off, against the
+     same view with everything on): patio 333 → 275, hot tub deck 172 → 128, lounge fireplace
+     73 → 69. The draw calls aren't the whole story (the flames and glows are overdraw, the
+     guests are posing and skinning, MSAA and the refraction are fill), so the headset's
+     numbers are what count. **Not yet measured on the headset.**
+   - New screenshot views: `menu_settings`, `menu_debug`, `perf` (the monitor after 3 s), and
+     `dbg_patio_off`, `dbg_tub_off`, `dbg_fireplace_off` (every switch but MSAA and culling
+     off, from the `patio`, `hot_tub` and `fireplace` spots: compare them), and
+     `facade_lawn` / `dbg_facade_off` (the house from the lawn, with and without Facade detail).
+   - The test has 194 checks; new: Fires off from the menu hides all of Alice's fire parts and
+     none of Bob's, and on brings them back; Lamps off fades every light but the sun; the fire
+     lights stay off while Fires is off after Lamps is back on; String lights and Glow halos
+     overlapping; Smoke off hides a hookah puff made afterwards; live art; the guests hidden for
+     Alice while still out for Bob; bartenders, pool, refraction and MSAA off and back; the
+     culling unchanged by it all; Bob's switches untouched; the monitor measuring and turning
+     off.
+   - **Meta's dynamic resolution** turned out to be on already (the Meta plugin's setting
+     defaults to true), which the monitor can't see (section 4). Added `vrstats.ps1` (the
+     runtime's `SF=` scale and stale frames from the VrApi log), "dynres on/off" on the monitor
+     and the `Stats:` line, and `local.env` `DYNAMIC_RESOLUTION=off` for a build without it.
+   - The owner's first headset results (dynamic resolution off): the lamps and lights, MSAA and
+     the hot tub guests are what cost frames; the rest is minor. The guests stay (their switch
+     is the way to drop them). MSAA became a level (OFF, 2x, 4x, 8x) and a Facade detail switch
+     was added (the facade's carving, about 82k of the ~510k triangles drawn from the lawn).
+   - With dynamic resolution on, the runtime had the GPU at its top level (5) while lowering
+     the scale to 0.6-0.7: the clocks were already maxed. Godot can ask for faster clocks
+     (`OpenXRInterface.set_cpu_level` / `set_gpu_level`, XR_EXT_performance_settings), but
+     with the GPU at 5 there's no more to give; it might matter with dynamic resolution off.
 
 ---
 
@@ -1365,7 +1508,8 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   - Use MultiMesh for anything repeated, avoid shadows (all lights have them off), and keep
     transparent overdraw low.
   - Check the Stats log line after big additions (it includes how many visuals the room culling
-    hides).
+    hides). In the headset, menu > Debug has a live monitor and switches that turn costly things
+    off one at a time (history item 29).
   - **Room culling** (`room_cull.gd`, history item 7) sorts visuals into rooms once, at startup,
     by where they are then. A visual that later moves to another room must be a grabbable or be
     created after startup, or it may be hidden while in view. A visual that doesn't fit inside

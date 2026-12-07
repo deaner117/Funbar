@@ -364,6 +364,7 @@ func puff(at: Vector3, dir: Vector3, k: float) -> void:
 	p.process_material = pm
 	p.draw_pass_1 = _smoke_quad(0.12 + 0.14 * k)
 	p.layers = Kit.VIS_ALL | Kit.VIS_UPPER
+	p.add_to_group("dbg_smoke")   # the Debug page's "Smoke, steam" switch (debug.gd)
 	main.add_child(p)
 	p.global_position = at
 	p.emitting = true
@@ -403,6 +404,7 @@ func _wisp() -> GPUParticles3D:
 	p.process_material = pm
 	p.draw_pass_1 = _smoke_quad(0.09)
 	p.layers = Kit.VIS_ALL
+	p.add_to_group("dbg_smoke")
 	return p
 
 

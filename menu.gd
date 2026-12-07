@@ -1,12 +1,14 @@
 extends Node3D
 ## The floating menu (Y or the menu button opens/closes it; it appears in front of you).
 ## Pages: Home (room code + join/leave + who's here), Travel, Me (name + colour), Music (the
-## jukebox's song and each speaker zone's volume, from anywhere), Settings.
+## jukebox's song and each speaker zone's volume, from anywhere), Settings, Debug (the
+## performance monitor and switches that turn costly things off on this headset: debug.gd).
 
 const Kit := preload("res://kit.gd")
 const Button3D := preload("res://button3d.gd")
 const ZoneControl := preload("res://zone_control.gd")
 const Jukebox := preload("res://jukebox.gd")
+const Debug := preload("res://debug.gd")
 
 const W := 0.84
 const H := 0.62
@@ -14,6 +16,11 @@ const TAB := Color(0.18, 0.22, 0.3)
 const KEY := Color(0.24, 0.28, 0.36)
 const GO := Color(0.16, 0.55, 0.32)
 const STOP := Color(0.62, 0.22, 0.22)
+## The tab buttons' row (its bottom edge is 2.5 cm higher than TOP) and their width.
+const TAB_Y := H / 2 - 0.1
+const TAB_W := 0.13
+## Where a page's content may start: just under the tabs.
+const TOP := TAB_Y - 0.05
 
 var main: Node
 var _pages := {}
@@ -40,6 +47,11 @@ var _where: Label3D
 var _now_playing: Label3D
 var _song_buttons: Array = []
 var _music_play: Button3D
+var _perf_buttons: Array = []
+var _scale_buttons: Array = []
+var _rate_buttons: Array = []   # the Debug page's refresh rates (Debug.REFRESH_RATES)
+var _switch_buttons := {}   # debug switch key -> Button3D
+var _debug_info: Label3D
 
 
 func _ready() -> void:
@@ -53,10 +65,10 @@ func _ready() -> void:
 	add_child(bg)
 	Kit.add_label(self, "SAM & DEAN WORLDWIDE", 0.032, Vector3(-W / 2 + 0.17, H / 2 - 0.035, 0), 0.0, Color(0.95, 0.8, 0.45))
 	_button(self, "X", Vector2(0.06, 0.05), Vector3(W / 2 - 0.045, H / 2 - 0.04, 0), STOP, close)
-	var names := ["Home", "Travel", "Me", "Music", "Settings"]
+	var names := ["Home", "Travel", "Me", "Music", "Settings", "Debug"]
 	for i in names.size():
 		var n: String = names[i]
-		_tabs[n] = _button(self, n, Vector2(0.15, 0.055), Vector3(-0.32 + i * 0.16, H / 2 - 0.105, 0), TAB, show_page.bind(n))
+		_tabs[n] = _button(self, n, Vector2(TAB_W, 0.05), Vector3((i - (names.size() - 1) / 2.0) * (TAB_W + 0.006), TAB_Y, 0), TAB, show_page.bind(n))
 		var page := Node3D.new()
 		add_child(page)
 		_pages[n] = page
@@ -65,6 +77,7 @@ func _ready() -> void:
 	_build_me(_pages["Me"])
 	_build_music(_pages["Music"])
 	_build_settings(_pages["Settings"])
+	_build_debug(_pages["Debug"])
 	show_page("Home")
 
 
@@ -202,26 +215,70 @@ func _build_settings(p: Node3D) -> void:
 		["Surroundings", ["Mansion", "My room"], _view_buttons, _on_view],
 		["Voice chat", ["Mic on", "Muted"], _voice_buttons, _on_voice],
 	]
+	# Rows of ROW_H buttons ROW_STEP apart, the first one starting a few cm under the tabs.
 	for r in rows.size():
-		var y := 0.14 - r * 0.08
+		var y := _row_y(r)
 		_text(p, rows[r][0], 0.026, Vector3(-0.29, y, 0), Color(0.8, 0.8, 0.85))
 		var opts: Array = rows[r][1]
 		for i in opts.size():
-			var b := _button(p, opts[i], Vector2(0.16, 0.06), Vector3(-0.06 + i * 0.17, y, 0), KEY, (rows[r][3] as Callable).bind(i))
+			var b := _button(p, opts[i], Vector2(0.16, ROW_H), Vector3(-0.06 + i * 0.17, y, 0), KEY, (rows[r][3] as Callable).bind(i))
 			(rows[r][2] as Array).append(b)
-	var hy := 0.14 - rows.size() * 0.08
+	var hy := _row_y(rows.size())
 	_text(p, "Eye height", 0.026, Vector3(-0.29, hy, 0), Color(0.8, 0.8, 0.85))
-	_button(p, "Lower", Vector2(0.16, 0.06), Vector3(-0.06, hy, 0), KEY, func() -> void: main.nudge_view_height(-0.1))
-	_button(p, "Standing", Vector2(0.16, 0.06), Vector3(0.11, hy, 0), KEY, func() -> void: main.reset_view_height())
-	_button(p, "Higher", Vector2(0.16, 0.06), Vector3(0.28, hy, 0), KEY, func() -> void: main.nudge_view_height(0.1))
-	_mic_label = _text(p, "Mic", 0.022, Vector3(-0.29, -0.245, 0), Color(0.7, 0.7, 0.75))
+	_button(p, "Lower", Vector2(0.16, ROW_H), Vector3(-0.06, hy, 0), KEY, func() -> void: main.nudge_view_height(-0.1))
+	_button(p, "Standing", Vector2(0.16, ROW_H), Vector3(0.11, hy, 0), KEY, func() -> void: main.reset_view_height())
+	_button(p, "Higher", Vector2(0.16, ROW_H), Vector3(0.28, hy, 0), KEY, func() -> void: main.nudge_view_height(0.1))
+	var my := _row_y(rows.size() + 1) + 0.01
+	_mic_label = _text(p, "Mic", 0.022, Vector3(-0.29, my, 0), Color(0.7, 0.7, 0.75))
 	_mic_bar = MeshInstance3D.new()
 	_mic_bar.mesh = Kit.box_mesh(Vector3(0.4, 0.02, 0.005))
 	_mic_bar.material_override = Kit.flat(Color(0.3, 0.9, 0.4))
-	_mic_bar.position = Vector3(0.05, -0.245, 0)
+	_mic_bar.position = Vector3(0.05, my, 0)
 	p.add_child(_mic_bar)
-	var hint := _text(p, "\"My room\" = passthrough, with the furniture and games in your real room.", 0.017, Vector3(0, -0.285, 0), Color(0.6, 0.6, 0.65), W - 0.1)
+	var hint := _text(p, "\"My room\" = passthrough, with the furniture and games in your real room.", 0.017, Vector3(0, -H / 2 + 0.035, 0), Color(0.6, 0.6, 0.65), W - 0.1)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+const ROW_H := 0.052
+const ROW_STEP := 0.068
+
+
+## The middle of a Settings or Debug row: row 0 starts 2.5 cm under the tabs.
+func _row_y(r: int) -> float:
+	return TOP - 0.025 - ROW_H / 2.0 - r * ROW_STEP
+
+
+## The Debug page: the refresh rate, the 3D render scale, the performance monitor and switches
+## that turn costly things off on this headset (debug.gd), to find what costs frames.
+func _build_debug(p: Node3D) -> void:
+	var y := _row_y(0)
+	_text(p, "Refresh rate", 0.026, Vector3(-0.29, y, 0), Color(0.8, 0.8, 0.85))
+	var rates: Array = Debug.REFRESH_RATES
+	for i in rates.size():
+		var hz: float = rates[i]
+		_rate_buttons.append(_button(p, "%d Hz" % roundi(hz), Vector2(0.16, ROW_H), Vector3(-0.06 + i * 0.17, y, 0), KEY,
+			_on_rate.bind(hz)))
+	y = _row_y(1)
+	_text(p, "Render scale", 0.026, Vector3(-0.29, y, 0), Color(0.8, 0.8, 0.85))
+	var scales: Array = Debug.RENDER_SCALES
+	for i in scales.size():
+		var s: float = scales[i]
+		_scale_buttons.append(_button(p, "%d%%" % roundi(s * 100.0), Vector2(0.16, ROW_H), Vector3(-0.06 + i * 0.17, y, 0), KEY,
+			_on_scale.bind(s)))
+	# The grid: the performance monitor first (one toggle), then the switches.
+	var sw: Array = [["perf", "Perf monitor"]] + Debug.SWITCHES
+	var cols := 3
+	var bw := 0.255
+	var bh := 0.04
+	for i in sw.size():
+		var key: String = sw[i][0]
+		var pos := Vector3((i % cols - (cols - 1) / 2.0) * (bw + 0.012), _row_y(2) + 0.006 - (i / cols) * (bh + 0.008), 0)
+		if key == "perf":
+			_perf_buttons.append(_button(p, sw[i][1], Vector2(bw, bh), pos, KEY, func() -> void: _on_perf(not main.perf_monitor)))
+		else:
+			_switch_buttons[key] = _button(p, sw[i][1], Vector2(bw, bh), pos, KEY, _on_switch.bind(key))
+	_debug_info = _text(p, "", 0.017, Vector3(0, -H / 2 + 0.03, 0), Color(0.6, 0.6, 0.65), W - 0.06)
+	_debug_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
 # ---------------------------------------------------------------- refresh
@@ -266,6 +323,7 @@ func refresh() -> void:
 	_friend_button.enabled = friends > 0
 	_where.text = main.friends_whereabouts()
 	refresh_music()
+	_refresh_debug()
 
 
 func _process(_delta: float) -> void:
@@ -347,3 +405,60 @@ func _on_voice(i: int) -> void:
 	main.voice.muted = i == 1
 	main.save_settings()
 	refresh()
+
+
+func _on_perf(on: bool) -> void:
+	main.set_perf_monitor(on)
+	refresh()
+
+
+func _on_rate(hz: float) -> void:
+	if not main.debug.set_refresh_rate(hz):
+		main.notify("The headset doesn't offer %d Hz" % roundi(hz) if main.xr else "Refresh rate: headset only")
+	refresh()
+
+
+func _on_scale(s: float) -> void:
+	main.debug.set_render_scale(s)
+	refresh()
+
+
+func _on_switch(key: String) -> void:
+	main.debug.toggle(key)
+	refresh()
+
+
+func _refresh_debug() -> void:
+	for b: Button3D in _perf_buttons:
+		b.active = main.perf_monitor
+		b.set_text("Perf monitor: %s" % ("on" if main.perf_monitor else "off"))
+	var dbg: Node = main.debug
+	if dbg == null:
+		return
+	var offered: Array = dbg.available_rates()
+	for i in _rate_buttons.size():
+		var hz: float = Debug.REFRESH_RATES[i]
+		var b: Button3D = _rate_buttons[i]
+		b.active = absf(hz - dbg.refresh_rate) < 0.5
+		b.enabled = offered.any(func(r: float) -> bool: return absf(r - hz) < 0.5)
+	for i in _scale_buttons.size():
+		(_scale_buttons[i] as Button3D).active = is_equal_approx(Debug.RENDER_SCALES[i], dbg.render_scale)
+	var off := PackedStringArray()
+	for s: Array in Debug.SWITCHES:
+		var b: Button3D = _switch_buttons[s[0]]
+		var on: bool = dbg.on[s[0]]
+		b.active = on
+		if s[0] == "msaa":   # steps through the levels
+			b.set_text("%s: %s" % [s[1], dbg.msaa_name()])
+		else:
+			b.set_text("%s: %s" % [s[1], "on" if on else "OFF"])
+		if not on:
+			off.append(s[1])
+	var aa := ""
+	if dbg.msaa != dbg.msaa_default and dbg.msaa != Viewport.MSAA_DISABLED:
+		aa = "MSAA %s. " % dbg.msaa_name()
+	if off.is_empty():
+		_debug_info.text = aa + "Turn things off to see what costs frames (this headset only). Lit = on. Saved; the refresh rate and render scale aren't."
+	else:
+		var n: Vector2i = dbg.hidden_counts() if _page == "Debug" else Vector2i.ZERO
+		_debug_info.text = "%sOff: %s (%d visuals, %d lights hidden)" % [aa, ", ".join(off), n.x, n.y]

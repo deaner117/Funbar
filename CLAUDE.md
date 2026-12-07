@@ -23,16 +23,24 @@ history, the gotchas and what's next. This file is the short version.
 - Build the APK: `.\build.ps1`. Install and launch on the Quest: `.\deploy.ps1` (`-Build`,
   `-Log`, `-Wifi`).
 - Headset screenshot: `.\screenshot.ps1`. Performance: `adb logcat -d -s godot` shows a
-  "Stats:" line every 2 s. Headset benchmark (fixed spots, culling on and off, no need to wear
+  "Stats:" line every 2 s; `.\vrstats.ps1` streams the runtime's own fps, stale frames, GPU and
+  dynamic resolution scale (SF). Meta's dynamic resolution is on (the plugin's default);
+  `DYNAMIC_RESOLUTION=off` in `local.env` builds without it. Headset benchmark (fixed spots, culling on and off, no need to wear
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `175 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `199 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
   `tests/_imgdiff.gd` included: without it Godot tries to start OpenXR and Windows pops up an
   "OpenXR was requested but failed to start" alert on the owner's screen.
+- In the headset, menu > Debug has a refresh rate choice (72/90/120 Hz, not saved), a performance monitor (fps, draw calls, CPU/GPU ms, render
+  size, a 10 s graph) and switches that turn costly things off on that headset only (fires,
+  smoke, lights, guests, facade detail, MSAA off/2x/4x/8x...; `debug.gd`, `perf_overlay.gd`,
+  docs/HANDOFF.md section 5).
+  They hide things with `visibility_range_begin` and light distance fade, never `layers` or
+  `visible`; give a new costly feature a switch (a group or list `debug.gd` reads).
 - Debug start spot and hot tub guests: `local.env` (git ignores it; copy `local.env.example`).
   The APK packs it, so rebuild after changing it. See docs/HANDOFF.md section 4.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.

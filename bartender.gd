@@ -144,6 +144,11 @@ func _order(slot: int) -> void:
 		return
 
 
+## Her model (the Debug page's "Bartenders" switch hides it; she still works).
+func visual() -> Node3D:
+	return _model
+
+
 func _build_model() -> void:
 	var ps := load(SCENE) as PackedScene
 	if ps == null:

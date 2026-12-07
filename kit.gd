@@ -785,6 +785,7 @@ void fragment() {
 	m.shader = sh
 	m.set_shader_parameter("glow", color)
 	m.set_shader_parameter("strength", strength)
+	m.set_meta("halo", true)   # the Debug page's "Glow halos" switch finds them by this
 	_mats[key] = m
 	return m
 
