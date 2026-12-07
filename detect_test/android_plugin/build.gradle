@@ -36,4 +36,5 @@ dependencies {
     compileOnly files(godotLib)
     // Supplied to the app at export time by addons/cam_detect (keep the versions the same).
     compileOnly 'com.google.mediapipe:tasks-vision:0.10.14'
+    compileOnly 'com.google.ai.edge.litert:litert:1.4.2'   // TensorFlow Lite: runs the PC-trained hand classifier
 }

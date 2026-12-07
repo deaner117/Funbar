@@ -1,6 +1,7 @@
 extends RefCounted
-## The Detect Test's stand-in models for real things held in the hand: a beer can, a phone, a
-## cup and a glass. Simple shapes at real sizes, each centred on its middle:
+## Stand-in models for real things held in the hand (real_drinks.gd in the mansion, and the
+## Detect Test): a beer can, a phone, a cup and a glass. Simple shapes at real sizes, each centred
+## on its middle:
 ## - can, cup and glass: their axis is +Y (top up);
 ## - phone: long side +Y, screen facing +Z.
 ## Faces are kept 2+ mm apart (no z-fighting, see CLAUDE.md).
@@ -18,7 +19,16 @@ const GLASS_BOTTOM_R := 0.031
 const GLASS_H := 0.15
 
 
-static func make(kind: String) -> Node3D:
+static func make(kind: String, layers := 1) -> Node3D:
+	var n := _make(kind)
+	if n and layers != 1:
+		for c: Node in n.get_children():
+			if c is VisualInstance3D:
+				(c as VisualInstance3D).layers = layers
+	return n
+
+
+static func _make(kind: String) -> Node3D:
 	match kind:
 		"can":
 			return _can()

@@ -16,3 +16,9 @@ detect_test/android_plugin/build/
 detect_test/android_plugin/.gradle/
 detect_test/android_plugin/src/main/assets/*.tflite
 addons/cam_detect/bin/
+# Hand classifier training (pull_detect_images.ps1, train_hand_classifier.ipynb): photos and models
+detect_test/training/images/
+detect_test/training/images.zip
+detect_test/training/hand_classifier.tflite
+detect_test/training/hand_classifier_labels.txt
+detect_test/android_plugin/src/main/assets/hand_classifier_labels.txt

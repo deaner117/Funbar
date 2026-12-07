@@ -21,6 +21,7 @@ import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.imageembedder.ImageEmbedder
+import org.tensorflow.lite.Interpreter
 import com.google.mediapipe.tasks.vision.objectdetector.ObjectDetector
 import org.godotengine.godot.Godot
 import org.godotengine.godot.plugin.GodotPlugin
@@ -56,7 +57,14 @@ import kotlin.math.roundToInt
  * Teaching: teach() saves the next few embeddings (MediaPipe's MobileNetV3 image embedder) of
  * one hand's crop under a label ("can", "cup", "glass", "none"); every result then says which
  * label each hand's crop is nearest to (cosine similarity). Saved to the app's files, so they
- * survive a restart; forget() clears them.
+ * survive a restart; forget() clears them. Each teach snapshot is also written as a 224x224 JPG
+ * to the app's external files (train/<label>/), for pull_detect_images.ps1 to move to the PC.
+ *
+ * A trained model: a hand classifier trained on those photos on the PC
+ * (detect_test/training/train_hand_classifier.ipynb), built into the APK as assets
+ * hand_classifier.tflite + hand_classifier_labels.txt. When it's there (and match is "model")
+ * it labels each hand's crop instead of the taught examples. It runs on TensorFlow Lite's own
+ * Interpreter, so it needs no MediaPipe metadata.
  *
  * Every method takes and returns JSON strings, so Godot's JNI type mapping can't bite.
  */
@@ -70,6 +78,10 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
         // The GPU path needs a float model: with the int8 one every frame failed with
         // "ToTensorConverter: input data size does not match expected size" (2026-12-05).
         private const val GPU_MODEL = "efficientdet_lite0_f16.tflite"
+        // The hand classifier trained on the PC (detect_test/training/), optional.
+        private const val CLASS_MODEL = "hand_classifier.tflite"
+        private const val CLASS_LABELS = "hand_classifier_labels.txt"
+        private const val CROP = 224   // each hand's crop, in pixels, for matching and photos
         private const val TAUGHT_FILE = "taught.bin"
         private const val MAX_PER_LABEL = 200
         private const val TEACH_TIMEOUT_MS = 20000L
@@ -90,6 +102,9 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
         val previewW: Int = 400,
         val model: String = DEFAULT_MODEL,
         val delegate: String = "cpu",
+        /** "model": use the trained hand classifier when the APK has one; "taught": the
+         *  nearest taught examples. */
+        val match: String = "model",
     )
 
     data class Roi(val id: String, val x: Float, val y: Float, val w: Float, val h: Float)
@@ -114,6 +129,13 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
     private var delegateUsed = "-"
     private var embedder: ImageEmbedder? = null
     private var embedFailed = false
+    // The hand classifier trained on the PC (assets hand_classifier.tflite + _labels.txt), if any.
+    private var classifier: Interpreter? = null
+    private var classLabels: List<String> = emptyList()
+    private var classTried = false
+    private var classIn: ByteBuffer? = null
+    private var photosWaiting = 0     // teach photos on the headset not yet pulled to the PC
+    private var photosCounted = 0L
     private val examples = ArrayList<Pair<String, FloatArray>>()
     private var examplesLoaded = false
     private var teachLabel = ""
@@ -310,6 +332,8 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
             detector = null
             try { embedder?.close() } catch (_: Exception) {}
             embedder = null
+            try { classifier?.close() } catch (_: Exception) {}
+            classifier = null
         }
         detThread.quitSafely()
         super.onMainDestroy()
@@ -472,6 +496,11 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
     // ------------------------------------------------------------------ frames (detection thread)
 
     private fun processFrame(w: Int, h: Int, ts: Long, c: Config) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - photosCounted > 5000) {   // pull_detect_images.ps1 may have taken them
+            photosCounted = now
+            photosWaiting = countPhotos()
+        }
         val dets = JSONArray()
         var cvtMs = 0L
         var infMs = 0L
@@ -523,7 +552,7 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
             }
         }
         val t0 = SystemClock.elapsedRealtime()
-        val emb = embedRois(regions, w, h)
+        val emb = matchRois(regions, w, h, c)
         val embMs = SystemClock.elapsedRealtime() - t0
         processed++
         val out = JSONObject()
@@ -541,46 +570,119 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
         out.put("dets", dets)
         out.put("emb", emb)
         out.put("taught", taughtCounts())
+        out.put("model_labels", JSONArray(classLabels))
+        out.put("match", if (classifier != null && c.match != "taught") "model" else "taught")
+        out.put("photos", photosWaiting)
         emit("detections", out.toString())
         if (c.previewEvery > 0 && processed % c.previewEvery == 0L) sendPreview(w, h, c.previewW)
     }
 
-    /** Each hand's crop: its embedding saved when teaching that hand, and the nearest taught
-     *  labels. Skipped while nothing is taught or being taught. */
-    private fun embedRois(regions: List<Roi>, w: Int, h: Int): JSONArray {
+    /** Each hand's crop (stretched to 224x224, the same as the photos and the training): while
+     *  teaching that hand, its embedding is saved and its photo written for training on the PC;
+     *  and the best labels for it, from the trained model (match "model", when there is one) or
+     *  the nearest taught examples. {"l", "s", "l2", "s2", "src": "model"/"taught", "roi"}. */
+    private fun matchRois(regions: List<Roi>, w: Int, h: Int, c: Config): JSONArray {
         val out = JSONArray()
         if (teachLeft > 0 && SystemClock.elapsedRealtime() > teachUntil) {
             status("teach $teachLabel: stopped with $teachGot (keep that hand in the camera's view)")
             teachLeft = 0
             if (teachGot > 0) saveExamples()
         }
-        if (examples.isEmpty() && teachLeft == 0) return out
-        val e = embedder ?: return out
+        val useModel = classifier != null && c.match != "taught"
+        if (!useModel && examples.isEmpty() && teachLeft == 0) return out
         for (r in regions) {
             val src = roiRect(r, w, h)
             if (src.width() < 16 || src.height() < 16) continue
-            val scale = 224f / max(src.width(), src.height())
-            val bmp = toBitmap(src, max(1, (src.width() * scale).roundToInt()), max(1, (src.height() * scale).roundToInt()))
-            val res = e.embed(BitmapImageBuilder(bmp).build())
-            val v = res.embeddingResult().embeddings().firstOrNull()?.floatEmbedding() ?: continue
-            if (teachLeft > 0 && r.id == teachRoi) {
-                examples.add(teachLabel to v.copyOf())
-                trimLabel(teachLabel)
+            val bmp = toBitmap(src, CROP, CROP)
+            val teachingThis = teachLeft > 0 && r.id == teachRoi
+            var v: FloatArray? = null
+            if (teachingThis || !useModel) {
+                val e = embedder
+                if (e != null) {
+                    v = e.embed(BitmapImageBuilder(bmp).build()).embeddingResult().embeddings().firstOrNull()?.floatEmbedding()
+                }
+            }
+            if (teachingThis) {
+                val photo = savePhoto(bmp, teachLabel)
+                if (v != null) {
+                    examples.add(teachLabel to v.copyOf())
+                    trimLabel(teachLabel)
+                }
                 teachLeft--
                 teachGot++
                 if (teachLeft == 0) {
                     saveExamples()
-                    status("taught $teachLabel: ${taughtCounts()}")
+                    status("taught $teachLabel: ${taughtCounts()}; photos on headset: $photosWaiting")
                 } else {
-                    status("teaching $teachLabel: $teachGot")
+                    status("teaching $teachLabel: $teachGot${if (photo) "" else " (photo not saved)"}")
                 }
             }
-            nearest(v)?.let {
+            val m = if (useModel) classify(bmp) else v?.let { nearest(it) }
+            m?.let {
                 it.put("roi", r.id)
                 out.put(it)
             }
         }
         return out
+    }
+
+    /** The trained model's two best labels for a 224x224 crop: {"l", "s", "l2", "s2", "src"}.
+     *  The model takes RGB 0..255 floats (its own first layer scales them) and gives one
+     *  probability per label (train_hand_classifier.ipynb). */
+    private fun classify(bmp: Bitmap): JSONObject? {
+        val m = classifier ?: return null
+        val n = CROP * CROP
+        if (pixels.size < n) pixels = IntArray(n)
+        bmp.getPixels(pixels, 0, CROP, 0, 0, CROP, CROP)
+        val input = classIn ?: ByteBuffer.allocateDirect(n * 3 * 4).order(ByteOrder.nativeOrder()).also { classIn = it }
+        input.rewind()
+        for (i in 0 until n) {
+            val p = pixels[i]
+            input.putFloat(((p shr 16) and 0xff).toFloat())
+            input.putFloat(((p shr 8) and 0xff).toFloat())
+            input.putFloat((p and 0xff).toFloat())
+        }
+        input.rewind()
+        val probs = Array(1) { FloatArray(classLabels.size) }
+        m.run(input, probs)
+        val order = probs[0].indices.sortedByDescending { probs[0][it] }
+        if (order.isEmpty()) return null
+        val o = JSONObject()
+        o.put("l", classLabels[order[0]])
+        o.put("s", probs[0][order[0]].toDouble())
+        if (order.size > 1) {
+            o.put("l2", classLabels[order[1]])
+            o.put("s2", probs[0][order[1]].toDouble())
+        }
+        o.put("src", "model")
+        return o
+    }
+
+    /** Writes a teach crop as a JPG to the app's external files (train/<label>/), for
+     *  pull_detect_images.ps1 to copy to the PC and delete. */
+    private fun savePhoto(bmp: Bitmap, label: String): Boolean {
+        val dir = photoDir(label) ?: return false
+        return try {
+            val f = File(dir, "${label}_${System.currentTimeMillis()}_${teachGot}.jpg")
+            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            photosWaiting++
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "savePhoto: ${e.message}")
+            false
+        }
+    }
+
+    private fun photoDir(label: String): File? {
+        val root = activity?.getExternalFilesDir(null) ?: return null
+        val d = File(root, "train/$label")
+        if (!d.exists() && !d.mkdirs()) return null
+        return d
+    }
+
+    private fun countPhotos(): Int {
+        val root = activity?.getExternalFilesDir(null) ?: return 0
+        return File(root, "train").walkTopDown().count { it.isFile && it.name.endsWith(".jpg") }
     }
 
     /** {"l": best label, "s": its similarity, "l2", "s2": the runner-up}, by each label's best
@@ -603,6 +705,7 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
             o.put("l2", sorted[1].key)
             o.put("s2", sorted[1].value.toDouble())
         }
+        o.put("src", "taught")
         return o
     }
 
@@ -701,7 +804,19 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
                 status("error: embedder: ${e.message}")
             }
         }
-        if (!examplesLoaded) loadExamples()
+        if (!examplesLoaded) {
+            loadExamples()
+            photosWaiting = countPhotos()
+        }
+        if (!classTried) {
+            classTried = true
+            try {
+                loadClassifier()
+            } catch (e: Throwable) {
+                classifier = null
+                status("error: trained model: ${e.message}")
+            }
+        }
     }
 
     private fun modelBuffer(name: String): ByteBuffer {
@@ -761,6 +876,29 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
         status("embedder ready: $EMBED_MODEL")
     }
 
+    /** The PC-trained hand classifier, when the APK has one (build_detect.ps1 copies it from
+     *  detect_test/training/). Its output count must match the labels file. */
+    private fun loadClassifier() {
+        val a = activity ?: return
+        val names = a.assets.list("")?.toSet() ?: emptySet()
+        if (CLASS_MODEL !in names || CLASS_LABELS !in names) return
+        val labels = a.assets.open(CLASS_LABELS).bufferedReader().readLines().map { it.trim() }.filter { it.isNotEmpty() }
+        val m = Interpreter(modelBuffer(CLASS_MODEL), Interpreter.Options().setNumThreads(2))
+        val outShape = m.getOutputTensor(0).shape()
+        val inShape = m.getInputTensor(0).shape()
+        if (outShape.last() != labels.size) {
+            m.close()
+            throw IllegalStateException("$CLASS_MODEL gives ${outShape.last()} scores but $CLASS_LABELS has ${labels.size} labels")
+        }
+        if (!inShape.contentEquals(intArrayOf(1, CROP, CROP, 3))) {
+            m.close()
+            throw IllegalStateException("$CLASS_MODEL takes ${inShape.joinToString("x")}, not 1x${CROP}x${CROP}x3")
+        }
+        classifier = m
+        classLabels = labels
+        status("trained model ready: ${labels.joinToString(", ")}")
+    }
+
     private fun loadExamples() {
         examplesLoaded = true
         val f = File(activity?.filesDir ?: return, TAUGHT_FILE)
@@ -814,6 +952,7 @@ class CamDetectPlugin(godot: Godot) : GodotPlugin(godot) {
             previewW = o.optInt("preview_w", base.previewW),
             model = o.optString("model", base.model),
             delegate = o.optString("delegate", base.delegate),
+            match = o.optString("match", base.match),
         )
     }
 

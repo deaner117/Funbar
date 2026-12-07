@@ -60,6 +60,11 @@ upstairs.gd        The stair tower, the upper hallway and the balcony's chairs a
                    static; floor_at() says how high the floor is under you (the spiral's ramp)
 hookah.gd          The hookah on the balcony (module hk): the hose's mouthpiece is a grabbable,
                    held to your mouth it bubbles, and taken away you breathe out smoke
+real_drinks.gd     Real drinks (module rd, Settings > Real drinks): the can or cup really in your
+                   bare hand, from the headset's camera, drawn in your hand and your avatar's
+drink_tracker.gd   The camera detection shared with the Detect Test (docs/DETECT_TEST.md)
+drink_shapes.gd    The held stand-ins: can, cup, pint glass, phone
+detect_test/       The Detect Test APK (build_detect.ps1) and the camera plugin's Kotlin source
 fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
 kit.gd             Static helpers: layers, cached materials/meshes, add_box/rbox/cylinder/
                    sphere/label/omni, rounded-box mesh, tube mesh, catenary, MultiMesh,
@@ -115,7 +120,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 175 checks across every system
+                   local relay; 188 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -204,7 +209,7 @@ Numbers at the tub vary a few fps from run to run with where the idle headset ha
 point, so compare runs taken back to back.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`175 passed, 0 failed`):
+`188 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -1323,6 +1328,23 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     wear one of those again, take it out of `strip_import.gd` and its textures out of the
     filter. The APK went from 232.8 to 212.7 MB. Most of what's left of the teal guest (53 MB)
     is her blend shapes.
+
+29. **Real drinks (2026-12-07, branch `detect-test`)**. The can, cup or glass you're really
+    holding shows in your bare hand, and in your avatar's hand for friends. Worked out first in
+    the Detect Test APK (docs/DETECT_TEST.md: the camera plugin, teaching, the laptop-trained
+    model, grip and the hold rules), then moved into the mansion: `drink_tracker.gd` is the
+    detection both use, `real_drinks.gd` (module `rd`) the mansion's part. Off until Settings >
+    Real drinks > On, which asks for the camera and turns on Meta's hands-and-controllers mode
+    (a controller in one hand, a drink in the other). The mansion preset has the custom feature
+    `real_drinks` (the export plugin in `addons/cam_detect` adds the plugin's AAR, MediaPipe and
+    LiteRT for it) and the `horizonos.permission.HEADSET_CAMERA` permission; the APK grew from
+    223 to 265 MB. `rd_hold` carries only the kinds held and each shape's pose in the glove's
+    frame. The test has 188 checks; new: a can in Alice's hand where her palm is, the same for
+    Bob, following her hand, switching to a cup, kept (hidden) while tracking is lost, gone when
+    she lets go, the drinking hand not grabbing things (`main.try_grab` skips it), and Bob's
+    glass going when he leaves. `--shots` views `menu_settings` and `real_drinks` (a friend
+    holding a can and a glass). Not yet measured on the headset: the frame-rate cost in the
+    mansion.
 
 ---
 

@@ -33,6 +33,7 @@ var _turn_buttons: Array = []
 var _speed_buttons: Array = []
 var _view_buttons: Array = []
 var _voice_buttons: Array = []
+var _drink_buttons: Array = []
 var _mic_bar: MeshInstance3D
 var _mic_label: Label3D
 var _friend_button: Button3D
@@ -201,26 +202,27 @@ func _build_settings(p: Node3D) -> void:
 		["Walk speed", ["Slow", "Normal", "Fast"], _speed_buttons, _on_speed],
 		["Surroundings", ["Mansion", "My room"], _view_buttons, _on_view],
 		["Voice chat", ["Mic on", "Muted"], _voice_buttons, _on_voice],
+		["Real drinks", ["Off", "On"], _drink_buttons, _on_drinks],
 	]
 	for r in rows.size():
-		var y := 0.14 - r * 0.08
+		var y := 0.15 - r * 0.072
 		_text(p, rows[r][0], 0.026, Vector3(-0.29, y, 0), Color(0.8, 0.8, 0.85))
 		var opts: Array = rows[r][1]
 		for i in opts.size():
 			var b := _button(p, opts[i], Vector2(0.16, 0.06), Vector3(-0.06 + i * 0.17, y, 0), KEY, (rows[r][3] as Callable).bind(i))
 			(rows[r][2] as Array).append(b)
-	var hy := 0.14 - rows.size() * 0.08
+	var hy := 0.15 - rows.size() * 0.072
 	_text(p, "Eye height", 0.026, Vector3(-0.29, hy, 0), Color(0.8, 0.8, 0.85))
 	_button(p, "Lower", Vector2(0.16, 0.06), Vector3(-0.06, hy, 0), KEY, func() -> void: main.nudge_view_height(-0.1))
 	_button(p, "Standing", Vector2(0.16, 0.06), Vector3(0.11, hy, 0), KEY, func() -> void: main.reset_view_height())
 	_button(p, "Higher", Vector2(0.16, 0.06), Vector3(0.28, hy, 0), KEY, func() -> void: main.nudge_view_height(0.1))
-	_mic_label = _text(p, "Mic", 0.022, Vector3(-0.29, -0.245, 0), Color(0.7, 0.7, 0.75))
+	_mic_label = _text(p, "Mic", 0.022, Vector3(-0.29, -0.255, 0), Color(0.7, 0.7, 0.75))
 	_mic_bar = MeshInstance3D.new()
 	_mic_bar.mesh = Kit.box_mesh(Vector3(0.4, 0.02, 0.005))
 	_mic_bar.material_override = Kit.flat(Color(0.3, 0.9, 0.4))
-	_mic_bar.position = Vector3(0.05, -0.245, 0)
+	_mic_bar.position = Vector3(0.05, -0.255, 0)
 	p.add_child(_mic_bar)
-	var hint := _text(p, "\"My room\" = passthrough, with the furniture and games in your real room.", 0.017, Vector3(0, -0.285, 0), Color(0.6, 0.6, 0.65), W - 0.1)
+	var hint := _text(p, "\"My room\" = passthrough, with the furniture and games in your real room.", 0.017, Vector3(0, -0.29, 0), Color(0.6, 0.6, 0.65), W - 0.1)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
@@ -263,6 +265,10 @@ func refresh() -> void:
 		(_view_buttons[i] as Button3D).enabled = i == 0 or main.passthrough_available()
 	for i in _voice_buttons.size():
 		(_voice_buttons[i] as Button3D).active = (i == 1) == main.voice.muted
+	var rd: Node = main.modules.get("rd")
+	for i in _drink_buttons.size():
+		(_drink_buttons[i] as Button3D).active = rd != null and (i == 1) == rd.enabled
+		(_drink_buttons[i] as Button3D).enabled = rd != null and (i == 0 or rd.available() or main.test_mode)
 	_friend_button.enabled = friends > 0
 	_where.text = main.friends_whereabouts()
 	refresh_music()
@@ -346,4 +352,12 @@ func _on_view(i: int) -> void:
 func _on_voice(i: int) -> void:
 	main.voice.muted = i == 1
 	main.save_settings()
+	refresh()
+
+
+func _on_drinks(i: int) -> void:
+	main.modules["rd"].set_enabled(i == 1)
+	main.save_settings()
+	if i == 1:
+		main.notify("Real drinks on: hold a can or cup in a bare hand, in view")
 	refresh()

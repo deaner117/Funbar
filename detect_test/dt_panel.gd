@@ -17,7 +17,7 @@ const BTN := Vector2(0.108, 0.042)
 const COLS := 5
 const BUTTONS := ["cam", "view", "crop", "side", "pose",
 	"force", "rate", "gpu", "center", "forget",
-	"t_can", "t_cup", "t_glass", "t_none"]
+	"t_can", "t_cup", "t_glass", "t_none", "match"]
 const FRONT := 0.03     # a fingertip nearer the face than this touches
 const BACK := -0.04     # ...down to this far behind it
 

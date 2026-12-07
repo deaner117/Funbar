@@ -44,6 +44,7 @@ const Upstairs := preload("res://upstairs.gd")
 const Hookah := preload("res://hookah.gd")
 const RoomCull := preload("res://room_cull.gd")
 const Skies := preload("res://sky.gd")
+const RealDrinks := preload("res://real_drinks.gd")
 
 const DEFAULT_SERVER := "wss://hangout-mansion.usa-vs-vietnam-relay.workers.dev"
 const SETTINGS_FILE := "user://settings.cfg"
@@ -95,6 +96,7 @@ var _notice: Label3D
 var _notice_until := 0.0
 var _pitch := 0.0
 var _muted_on_load := false
+var _real_drinks_on_load := false
 var _spawned := false
 var _height_checked := false
 const STANDING_EYE := 1.65
@@ -465,6 +467,14 @@ func _build_games() -> void:
 	add_child(hk)
 	modules["hk"] = hk
 	hk.setup(mansion.anchors["hookah"])
+	# Real drinks: what you're really holding, seen by the headset's camera (off until turned on
+	# in Settings).
+	var rd := RealDrinks.new()
+	rd.main = self
+	add_child(rd)
+	modules["rd"] = rd
+	if _real_drinks_on_load:
+		rd.set_enabled(true)
 
 
 func _request_mic() -> void:
@@ -707,6 +717,8 @@ var _shot_only := ""
 # ---------------------------------------------------------------- grabbing
 
 func try_grab(hand: Node) -> void:
+	if modules.has("rd") and modules["rd"].hand_busy(hand):
+		return   # it's holding a real drink
 	var p: Vector3 = hand.grab_point()
 	var best: Node = null
 	var best_d := 0.16
@@ -755,6 +767,7 @@ func load_settings() -> void:
 	speed_index = clampi(int(cfg.get_value("comfort", "speed", speed_index)), 0, SPEEDS.size() - 1)
 	passthrough = bool(cfg.get_value("view", "passthrough", passthrough))
 	_muted_on_load = bool(cfg.get_value("voice", "muted", false))
+	_real_drinks_on_load = bool(cfg.get_value("view", "real_drinks", false))
 
 
 func save_settings() -> void:
@@ -770,6 +783,7 @@ func save_settings() -> void:
 	cfg.set_value("comfort", "speed", speed_index)
 	cfg.set_value("view", "passthrough", passthrough)
 	cfg.set_value("voice", "muted", voice.muted if voice else _muted_on_load)
+	cfg.set_value("view", "real_drinks", modules["rd"].enabled if modules.has("rd") else _real_drinks_on_load)
 	cfg.save(SETTINGS_FILE)
 
 
@@ -1062,6 +1076,8 @@ func _take_shots(dir: String) -> void:
 		["menu", Vector3(0, 0, 4.0), 0.0, 0.0],
 		["menu_travel", Vector3(0, 0, 4.0), 0.0, -0.4],
 		["menu_music", Vector3(0, 0, 4.0), 0.0, -0.4],
+		["menu_settings", Vector3(0, 0, 4.0), 0.0, -0.4],
+		["real_drinks", Vector3(0, 0, 4.0), 0.0, -0.2],
 		["speakers_mantel", Vector3(-19.1, 0, 0.0), PI / 2, -0.05],
 		["speaker_mantel_close", Vector3(-19.5, 0, 0.55), PI / 2 - 0.3, -0.3],
 		["speakers_ceiling", Vector3(0, 0, -9.0), 0.0, 0.55],
@@ -1176,6 +1192,27 @@ func _take_shots(dir: String) -> void:
 			modules["jb"].set_zone(2, 8, true)
 			menu.open_at(camera.global_transform)
 			menu.show_page("Music")
+		if shot == "menu_settings":
+			menu.open_at(camera.global_transform)
+			menu.show_page("Settings")
+		if shot == "real_drinks":
+			# A friend a metre ahead, facing you, a can in the right hand and a glass in the left.
+			_add_avatar(7)
+			var av: Node = avatars[7]
+			var cam_xf := camera.global_transform
+			var fwd := -cam_xf.basis.z
+			fwd.y = 0.0
+			fwd = fwd.normalized()
+			var head := Transform3D(Basis.looking_at(-fwd, Vector3.UP), cam_xf.origin + fwd * 1.1 + Vector3(0, 0.05, 0))
+			var hands_pose := {}
+			for k: String in ["l", "r"]:
+				var side := -1.0 if k == "l" else 1.0
+				hands_pose[k] = Kit.pack_tf(Transform3D(head.basis * Basis(Vector3.RIGHT, 0.5), head * Vector3(side * 0.22, -0.42, -0.3)))
+			av.apply_pose({"h": Kit.pack_tf(head), "l": hands_pose["l"], "r": hands_pose["r"], "g": [6, 0, 6, 0]})
+			for f in 4:
+				await get_tree().process_frame
+			modules["rd"].demo_friend(7, 1, "can")
+			modules["rd"].demo_friend(7, 0, "glass")
 		if shot in ["hot_tub_in", "swim_bar", "swim_bar_night", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.2   # sitting on a chair, inside the tub
 		if v.size() > 4:
@@ -1208,6 +1245,9 @@ func _take_shots(dir: String) -> void:
 			modules["sr"].demo("shut")
 		if shot == "hookah_held":
 			modules["hk"].demo(false)
+		if shot == "real_drinks":
+			_remove_avatar(7)
+			modules["rd"].on_peer_left(7)
 		if shot.begins_with("sky") or shot.ends_with("_night"):
 			modules["sky"].set_sky(0, true)
 		if v.size() > 4 or shot in ["hot_tub_in", "swim_bar", "swim_bar_night", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:

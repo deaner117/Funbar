@@ -1,13 +1,16 @@
 # Builds the Detect Test APK (build\DetectTest.apk, package com.homebrew.hangoutmansion.detecttest)
-# and optionally installs and launches it. It installs next to the mansion; nothing of the
-# mansion build changes. See docs/DETECT_TEST.md.
+# and optionally installs and launches it. It installs next to the mansion. The camera plugin it
+# builds (addons\cam_detect\bin\CamDetect.aar) also goes into the mansion's own build, for real
+# drinks: build.ps1 runs this with -PluginOnly. See docs/DETECT_TEST.md.
 #
 # Usage:  .\build_detect.ps1                 download the model (once), build the plugin and the APK
 #         .\build_detect.ps1 -Deploy         ...then install + launch on the Quest (USB or Wi-Fi)
 #         .\build_detect.ps1 -Deploy -Log    ...and stream the test's log (Ctrl+C to stop)
 #         .\build_detect.ps1 -SkipPlugin     reuse addons\cam_detect\bin\CamDetect.aar
 #         .\build_detect.ps1 -DeployOnly -Log  install the last build without rebuilding
-param([switch]$Deploy, [switch]$Log, [switch]$SkipPlugin, [switch]$SkipCheck, [switch]$DeployOnly)
+#         .\build_detect.ps1 -PluginOnly     only the models and the plugin, and only if its
+#                                            sources (or the trained model) changed since
+param([switch]$Deploy, [switch]$Log, [switch]$SkipPlugin, [switch]$SkipCheck, [switch]$DeployOnly, [switch]$PluginOnly)
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -70,7 +73,46 @@ if (-not $DeployOnly) {
         if (-not (Test-Path $m.File)) { throw "Couldn't download $(Split-Path $m.File -Leaf). Put it in $assets by hand." }
     }
 
+    # 1b. The hand classifier trained on the PC (detect_test\training\, from the notebook), if
+    #     any: copied into the plugin's assets, or taken out of them when it's been deleted.
+    #     Either change needs the plugin rebuilt, so it is even with -SkipPlugin.
+    $trainDir = Join-Path $root "detect_test\training"
+    $modelChanged = $false
+    foreach ($name in @("hand_classifier.tflite", "hand_classifier_labels.txt")) {
+        $from = Join-Path $trainDir $name
+        $to = Join-Path $assets $name
+        if (Test-Path $from) {
+            if (-not (Test-Path $to) -or (Get-FileHash $from).Hash -ne (Get-FileHash $to).Hash) {
+                Copy-Item $from $to -Force
+                $modelChanged = $true
+            }
+        } elseif (Test-Path $to) {
+            Remove-Item $to
+            $modelChanged = $true
+        }
+    }
+    $hasModel = Test-Path (Join-Path $assets "hand_classifier.tflite")
+    if ($hasModel -ne (Test-Path (Join-Path $assets "hand_classifier_labels.txt"))) {
+        throw "detect_test\training\ needs both hand_classifier.tflite and hand_classifier_labels.txt (the notebook downloads both)."
+    }
+    if ($modelChanged) {
+        Write-Host ("Trained hand classifier: " + $(if ($hasModel) { "updated in the app" } else { "removed from the app" })) -ForegroundColor Cyan
+        if ($SkipPlugin) { Write-Host "  (rebuilding the plugin for it despite -SkipPlugin)"; $SkipPlugin = $false }
+    }
+
     # 2. The Android plugin (CamDetect.aar), built with the Godot build template's Gradle wrapper.
+    #    With -PluginOnly (from build.ps1) it's skipped when the .aar is newer than every source.
+    if ($PluginOnly -and (Test-Path $aarOut)) {
+        $aarTime = (Get-Item $aarOut).LastWriteTime
+        $newer = Get-ChildItem $pluginDir -Recurse -File | Where-Object {
+            $_.FullName -notmatch '\\(build|\.gradle)\\' -and $_.LastWriteTime -gt $aarTime } | Select-Object -First 1
+        if (-not $newer) {
+            Write-Host "Camera plugin is up to date: $aarOut" -ForegroundColor Green
+            $SkipPlugin = $true
+        } else {
+            Write-Host "Camera plugin: $($newer.Name) changed, rebuilding it"
+        }
+    }
     if (-not $SkipPlugin) {
         $gradlew = Join-Path $root "android\build\gradlew.bat"
         if (-not (Test-Path $gradlew)) { throw "android\build is missing: run .\build.ps1 once first (it installs Godot's Android build template)." }
@@ -88,11 +130,12 @@ if (-not $DeployOnly) {
     } elseif (-not (Test-Path $aarOut)) {
         throw "$aarOut is missing; run without -SkipPlugin."
     }
+    if ($PluginOnly) { exit 0 }
 
     # 3. Parse-check the test's scripts (a broken script would only show up in the headset).
     if (-not $SkipCheck) {
         $ErrorActionPreference = "Continue"
-        foreach ($s in @("res://detect_test/dt_shapes.gd", "res://detect_test/dt_panel.gd", "res://detect_test/detect_test.gd")) {
+        foreach ($s in @("res://drink_shapes.gd", "res://drink_tracker.gd", "res://detect_test/dt_panel.gd", "res://detect_test/detect_test.gd")) {
             $out = cmd /c "`"$godot`" --headless --xr-mode off --path . --check-only -s $s 2>&1" | Out-String
             if ($LASTEXITCODE -ne 0 -or $out -match "Parse Error|SCRIPT ERROR") {
                 Write-Host $out

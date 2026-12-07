@@ -27,7 +27,7 @@ history, the gotchas and what's next. This file is the short version.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `175 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `188 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
@@ -35,7 +35,10 @@ history, the gotchas and what's next. This file is the short version.
   "OpenXR was requested but failed to start" alert on the owner's screen.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.
 - Detect Test (a separate APK that tests spotting a can/phone/cup in your hand with the Quest's
-  cameras): `.\build_detect.ps1 -Deploy -Log`. See docs/DETECT_TEST.md.
+  cameras): `.\build_detect.ps1 -Deploy -Log`. See docs/DETECT_TEST.md. The same detection
+  (`drink_tracker.gd`) runs in the mansion as real drinks (`real_drinks.gd`, module `rd`,
+  Settings > Real drinks): the mansion's build includes the camera plugin (build.ps1 builds it
+  with `build_detect.ps1 -PluginOnly`).
 
 ## Rules of thumb
 - Verify visual changes with `--shots` screenshots, and on the headset with `screenshot.ps1`

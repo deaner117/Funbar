@@ -205,6 +205,18 @@ func _update_hand_tracking() -> void:
 	_grasp = clampf((0.085 - curl / 3.0) / 0.04, 0.0, 1.0)
 
 
+## The 26 tracked joints in world space, where the origin is now; empty while the bare hand
+## isn't tracked. (real_drinks.gd puts a held drink in the hand from them.)
+func world_joints() -> Array:
+	if not hand_tracked:
+		return []
+	var ox := _origin_xf()
+	var out := []
+	for t: Transform3D in _local:
+		out.append(ox * t)
+	return out
+
+
 ## Joint j in world space, where the origin is now (it moves as you walk and turn).
 func _joint(j: int) -> Transform3D:
 	return _origin_xf() * (_local[j] as Transform3D)

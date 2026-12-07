@@ -208,6 +208,101 @@ func _test_bare_hands(a: Main, b: Main) -> void:
 		a.hands[i].fake_tracker = null
 
 
+## Real drinks (real_drinks.gd): Alice's right bare hand holds a can (as the camera tracker would
+## report it); Bob sees it in her avatar's hand, where it is in hers, following her hand. A
+## switch to a cup, tracking lost (still held, hidden after a moment), let go; Bob holds one too.
+func _test_real_drinks(a: Main, b: Main) -> void:
+	var ard: Node = a.modules["rd"]
+	var brd: Node = b.modules["rd"]
+	var cam := a.camera.transform
+	var fwd := -cam.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var right := Vector3(-fwd.z, 0, fwd.x)
+	var tmpl: Node3D = HandModel.new(true)
+	a.origin.add_child(tmpl)
+	tmpl.set_curl(0.6, 0.0)   # round a can
+	_place_wrist(tmpl, a.origin.global_transform * Transform3D(Basis.looking_at(fwd, Vector3.UP), cam.origin + fwd * 0.35 + Vector3(0, -0.3, 0) + right * 0.15))
+	var joints := _joints_of(tmpl, a.origin)
+	tmpl.free()
+	var t := XRHandTracker.new()
+	t.hand = XRPositionalTracker.TRACKER_HAND_RIGHT
+	t.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	_feed(t, joints)
+	t.has_tracking_data = true
+	a.hands[1].fake_tracker = t
+	await _wait(0.3)
+	check(not ard.enabled and not ard.available(), "real drinks: off by default, and not available without the camera plugin")
+	ard.hold(1, "can")
+	await _wait(0.6)
+	var mine: Node3D = ard._nodes[1]
+	var seen: Node3D = brd.friend_shape(a.my_slot, 1)
+	check(mine != null and mine.visible and mine.name == "Can", "real drinks: Alice holds a can, drawn in her hand")
+	var palm: Vector3 = a.origin.global_transform * (joints[0] as Transform3D).origin
+	check(mine != null and mine.global_position.distance_to(palm) < 0.08, "real drinks: the can sits at her palm (%.3f m)" % (mine.global_position.distance_to(palm) if mine else -1.0))
+	check(seen != null and seen.visible and seen.name == "Can" and seen.get_parent() == b.avatars[a.my_slot].hands[1],
+		"real drinks: Bob sees a can in Alice's avatar's right hand")
+	check(seen != null and mine != null and seen.global_position.distance_to(mine.global_position) < 0.03
+		and seen.global_basis.y.dot(mine.global_basis.y) > 0.98,
+		"real drinks: Bob's can is where Alice's is (%.3f m off)" % (seen.global_position.distance_to(mine.global_position) if seen and mine else -1.0))
+	check(ard.hand_busy(a.hands[1]) and not ard.hand_busy(a.hands[0]), "real drinks: the hand with the can doesn't grab things, the other one does")
+	# Her hand moves: the can goes with it, for both.
+	var moved: Array = []
+	for tf: Transform3D in joints:
+		moved.append(tf.translated(Vector3(0.1, 0.25, -0.05)))
+	_feed(t, moved)
+	await _wait(0.8)
+	check(seen != null and mine != null and seen.global_position.distance_to(mine.global_position) < 0.03
+		and mine.global_position.distance_to(a.origin.global_transform * (moved[0] as Transform3D).origin) < 0.08,
+		"real drinks: her hand moves, the can follows it for both (%.3f m apart)" % (seen.global_position.distance_to(mine.global_position) if seen and mine else -1.0))
+	# Now it's a cup.
+	ard.hold(1, "cup")
+	await _wait(0.4)
+	seen = brd.friend_shape(a.my_slot, 1)
+	check(ard._nodes[1] != null and ard._nodes[1].name == "Cup" and seen != null and seen.name == "Cup" and seen.visible,
+		"real drinks: it switches to a cup for both")
+	# Tracking lost (the hand at her mouth): still held, hidden after a moment.
+	t.has_tracking_data = false
+	await _wait(0.3)
+	var shown_early: bool = ard._nodes[1].visible
+	await _wait(1.0)
+	check(shown_early and not ard._nodes[1].visible and ard.held[1] == "cup", "real drinks: hand tracking lost, the cup stays held (hidden after a second)")
+	t.has_tracking_data = true
+	await _wait(0.3)
+	check(ard._nodes[1].visible, "real drinks: the hand back, the cup shows again")
+	# Let go.
+	ard.hold(1, "")
+	await _wait(0.4)
+	check(ard._nodes[1] == null and brd.friend_shape(a.my_slot, 1) == null, "real drinks: Alice lets go, it's gone for both")
+	a.hands[1].fake_tracker = null
+
+
+## Bob holds a glass in his left hand (before he leaves, to check it goes with him).
+func _test_bob_glass(a: Main, b: Main) -> void:
+	var ard: Node = a.modules["rd"]
+	var brd: Node = b.modules["rd"]
+	var bt := XRHandTracker.new()
+	bt.hand = XRPositionalTracker.TRACKER_HAND_LEFT
+	bt.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	var mirrored: Array = []
+	var bcam := b.camera.transform
+	var btmpl: Node3D = HandModel.new(false)
+	b.origin.add_child(btmpl)
+	btmpl.set_curl(0.6, 0.0)
+	_place_wrist(btmpl, b.origin.global_transform * Transform3D(bcam.basis, bcam.origin + bcam.basis * Vector3(-0.15, -0.3, -0.35)))
+	mirrored = _joints_of(btmpl, b.origin)
+	btmpl.free()
+	_feed(bt, mirrored)
+	bt.has_tracking_data = true
+	b.hands[0].fake_tracker = bt
+	await _wait(0.3)
+	brd.hold(0, "glass")
+	await _wait(0.6)
+	var aseen: Node3D = ard.friend_shape(b.my_slot, 0)
+	check(aseen != null and aseen.visible and aseen.name == "Glass", "real drinks: Alice sees the glass in Bob's left hand")
+	b.hands[0].fake_tracker = null   # still held (tracking lost never lets go)
+
+
 ## Puts a hand model's wrist joint (the OpenXR way) at `wrist`.
 func _place_wrist(h: Node3D, wrist: Transform3D) -> void:
 	h.root.top_level = true
@@ -357,6 +452,7 @@ func _run() -> void:
 	check(b.friends_whereabouts().contains("Grand Hall"), "whereabouts: " + b.friends_whereabouts())
 
 	await _test_bare_hands(a, b)
+	await _test_real_drinks(a, b)
 	a.place_at(Vector3(2.0, 0, 3.0), 0.0)
 	await _wait(0.3)
 
@@ -1423,6 +1519,7 @@ func _run() -> void:
 	a.place_at(Vector3(0, 0, 2.0), 0.0)
 	await _wait(0.3)
 
+	await _test_bob_glass(a, b)
 	# Bob leaves.
 	var bob_slot := b.my_slot
 	b.leave_room()
@@ -1430,5 +1527,6 @@ func _run() -> void:
 	check(a.avatars.is_empty() and not a.has_friends(), "Alice sees Bob leave")
 	check(a.is_host(), "Alice is host when alone")
 	check(not abb.scores.has(bob_slot), "Bob's basketball score dropped")
+	check(a.modules["rd"].friend_shape(bob_slot, 0) == null and not a.modules["rd"]._theirs.has(bob_slot), "real drinks: Bob's glass went with him")
 	print("\n%d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
