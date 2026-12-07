@@ -409,6 +409,7 @@ func _smoke() -> void:
 		q.material = m
 		p.draw_pass_1 = q
 		p.layers = Kit.VIS_ALL
+		p.add_to_group("dbg_smoke")   # the Debug page's "Smoke, steam" switch (debug.gd)
 		shelf.add_child(p)
 		p.position = e[0]
 		p.emitting = true

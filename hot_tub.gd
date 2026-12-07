@@ -182,6 +182,10 @@ var light_mode := 1
 ## out for everyone when someone presses GUESTS behind the bar; while away they're hidden and
 ## not posed, so they cost nothing.
 var guests_on := false
+## The Debug page (debug.gd): the see-through water even on the deck (no screen read), and the
+## guests hidden on this headset.
+var no_refract := false
+var _debug_hidden := false
 
 var _water: MeshInstance3D
 var _water_mats: Array[ShaderMaterial] = []   # see-through, refracting
@@ -507,6 +511,7 @@ func _build() -> void:
 	steam.material_override = sm
 	steam.position = Vector3(0, WATER_Y + 0.05, ZC)
 	steam.layers = Kit.VIS_ALL
+	steam.add_to_group("dbg_smoke")   # the Debug page's "Smoke, steam" switch (debug.gd)
 	add_child(steam)
 
 	_build_bar(cedar, lip_m, steel, xbo, xbf)
@@ -839,12 +844,21 @@ func _apply() -> void:
 	_refresh_buttons()
 
 
-## Shows or hides the guests (guests_on); hidden ones aren't posed either.
+## Shows or hides the guests (guests_on, unless the Debug page hides them here); hidden ones
+## aren't posed either.
 func _show_guests() -> void:
+	var show := guests_on and not _debug_hidden
 	for g: Node3D in [guest, guest2, guest3]:
 		if g:
-			g.visible = guests_on
-			g.process_mode = Node.PROCESS_MODE_INHERIT if guests_on else Node.PROCESS_MODE_DISABLED
+			g.visible = show
+			g.process_mode = Node.PROCESS_MODE_INHERIT if show else Node.PROCESS_MODE_DISABLED
+
+
+## The Debug page's "Multiplayer" switch (debug.gd): hides them on this headset only, whatever
+## guests_on says (which stays shared).
+func set_debug_hidden(hide: bool) -> void:
+	_debug_hidden = hide
+	_show_guests()
 
 
 func _water_param(n: String, v: Variant) -> void:
@@ -887,7 +901,7 @@ func _process(delta: float) -> void:
 	# Refracting water only while this headset's head is over the tub's deck (see WATER_SHADER):
 	# it changes as you step up, not as you get in.
 	if main and main.camera:
-		var wm := _water_mats[1] if head_on_deck(main.camera.global_position) else _water_mats[0]
+		var wm := _water_mats[1] if head_on_deck(main.camera.global_position) and not no_refract else _water_mats[0]
 		if _water.material_override != wm:
 			_water.material_override = wm
 

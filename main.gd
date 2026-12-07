@@ -44,6 +44,8 @@ const Upstairs := preload("res://upstairs.gd")
 const Hookah := preload("res://hookah.gd")
 const RoomCull := preload("res://room_cull.gd")
 const Skies := preload("res://sky.gd")
+const Debug := preload("res://debug.gd")
+const PerfOverlay := preload("res://perf_overlay.gd")
 
 const DEFAULT_SERVER := "wss://hangout-mansion.usa-vs-vietnam-relay.workers.dev"
 const SETTINGS_FILE := "user://settings.cfg"
@@ -79,6 +81,9 @@ var sun: DirectionalLight3D
 var mansion: Mansion
 var modules := {}    # message prefix -> game module
 var room_cull: RoomCull
+## The Debug page's switches (local, saved) and the performance monitor.
+var debug: Debug
+var perf: PerfOverlay
 var avatars := {}    # slot -> Avatar
 
 # Settings (saved to user://settings.cfg).
@@ -90,6 +95,8 @@ var client_id := ""
 var snap_turn := true
 var speed_index := 1
 var passthrough := false
+var perf_monitor := false
+var _debug_saved := {}   # the [debug] switches read before the Debug module exists
 
 var my_slot := -1
 var _pose_in := 0.0
@@ -170,6 +177,29 @@ func _ready() -> void:
 	_notice.render_priority = 10
 	_notice.position = Vector3(0, -0.25, -1.2)
 	camera.add_child(_notice)
+	# Debug switches (after the room culling, which one of them turns off) and the monitor.
+	# Screenshots always show everything (the saved switches are this PC's).
+	if args.has("shots"):
+		_debug_saved = {}
+		perf_monitor = false
+	debug = Debug.new()
+	debug.main = self
+	add_child(debug)
+	debug.setup(_debug_saved)
+	var off := PackedStringArray()
+	for k: String in debug.on:
+		if not debug.on[k] and k != "msaa":
+			off.append(k)
+	if not off.is_empty() or perf_monitor or debug.msaa != debug.msaa_default:
+		print("Debug: switched off: %s; MSAA %s; performance monitor %s" % [
+			", ".join(off), debug.msaa_name(), "on" if perf_monitor else "off"])
+	if xr:
+		print("Meta dynamic resolution: %s (local.env DYNAMIC_RESOLUTION, at build time)" % [
+			"on" if PerfOverlay.dynamic_resolution() else "off"])
+	perf = PerfOverlay.new()
+	perf.main = self
+	perf.visible = perf_monitor
+	camera.add_child(perf)
 	set_profile(player_name, color_index)
 	if passthrough:
 		set_passthrough(true)
@@ -282,6 +312,8 @@ func _on_session_begun() -> void:
 	if hz > 0.0:
 		xr_interface.display_refresh_rate = hz
 		Engine.physics_ticks_per_second = roundi(hz)
+		if debug:
+			debug.refresh_rate = hz
 	print("Refresh rate: %s (available %s)" % [hz, rates])
 
 
@@ -765,11 +797,13 @@ func _process(delta: float) -> void:
 	_stats_in -= delta
 	if _stats_in <= 0.0:
 		_stats_in = 2.0
-		print("Stats: fps %d, draw calls %d, objects %d, culled %d, head (tracking) %s, cam %s, origin %s, room %s, spawned %s" % [
+		var rt: Vector2i = perf.render_target() if perf else Vector2i.ZERO
+		print("Stats: fps %d, draw calls %d, objects %d, culled %d, render %dx%d x%.2f (dynres %s), head (tracking) %s, cam %s, origin %s, room %s, spawned %s" % [
 			Engine.get_frames_per_second(),
 			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
 			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
 			room_cull.hidden_count if room_cull else 0,
+			rt.x, rt.y, get_viewport().scaling_3d_scale, "on" if PerfOverlay.dynamic_resolution() else "off",
 			camera.position.snapped(Vector3.ONE * 0.01),
 			camera.global_position.snapped(Vector3.ONE * 0.01), origin.global_position.snapped(Vector3.ONE * 0.01),
 			mansion.room_at(camera.global_position), _spawned])
@@ -832,6 +866,10 @@ func load_settings() -> void:
 	speed_index = clampi(int(cfg.get_value("comfort", "speed", speed_index)), 0, SPEEDS.size() - 1)
 	passthrough = bool(cfg.get_value("view", "passthrough", passthrough))
 	_muted_on_load = bool(cfg.get_value("voice", "muted", false))
+	perf_monitor = bool(cfg.get_value("debug", "perf_monitor", false))
+	if cfg.has_section("debug"):
+		for k: String in cfg.get_section_keys("debug"):
+			_debug_saved[k] = cfg.get_value("debug", k)
 
 
 func save_settings() -> void:
@@ -847,7 +885,22 @@ func save_settings() -> void:
 	cfg.set_value("comfort", "speed", speed_index)
 	cfg.set_value("view", "passthrough", passthrough)
 	cfg.set_value("voice", "muted", voice.muted if voice else _muted_on_load)
+	cfg.set_value("debug", "perf_monitor", perf_monitor)
+	var sw: Dictionary = debug.on if debug else _debug_saved
+	for k: String in sw:
+		if k != "perf_monitor":
+			cfg.set_value("debug", k, sw[k])
+	if debug:
+		cfg.set_value("debug", "msaa_level", debug.msaa)
 	cfg.save(SETTINGS_FILE)
+
+
+## The Debug page's Performance Monitor switch.
+func set_perf_monitor(on: bool) -> void:
+	perf_monitor = on
+	if perf:
+		perf.set_on(on)
+	save_settings()
 
 
 # ---------------------------------------------------------------- network
@@ -1138,6 +1191,16 @@ static func shot_views() -> Array:
 		["menu", Vector3(0, 0, 4.0), 0.0, 0.0],
 		["menu_travel", Vector3(0, 0, 4.0), 0.0, -0.4],
 		["menu_music", Vector3(0, 0, 4.0), 0.0, -0.4],
+		["menu_settings", Vector3(0, 0, 4.0), 0.0, -0.4],
+		["menu_debug", Vector3(0, 0, 4.0), 0.0, -0.4],
+		# The performance monitor (lower left), and views with every Debug switch off, each from
+		# the spot of a normal view to compare with (patio, hot_tub, fireplace).
+		["perf", Vector3(0, 0, 4.0), 0.0, -0.05],
+		["dbg_patio_off", Vector3(-2.0, 0, 8.8), PI - 0.2, -0.05],
+		["dbg_tub_off", Vector3(3.6, 0, 23.6), -2.07, -0.2],
+		["dbg_fireplace_off", Vector3(-17.5, 0, 0.8), PI / 2 + 0.2, -0.3],
+		["facade_lawn", Vector3(0, 0, 22.0), 0.0, 0.22],
+		["dbg_facade_off", Vector3(0, 0, 22.0), 0.0, 0.22],
 		["speakers_mantel", Vector3(-19.1, 0, 0.0), PI / 2, -0.05],
 		["speaker_mantel_close", Vector3(-19.5, 0, 0.55), PI / 2 - 0.3, -0.3],
 		["speakers_ceiling", Vector3(0, 0, -9.0), 0.0, 0.55],
@@ -1251,9 +1314,24 @@ func _take_shots(dir: String) -> void:
 			await get_tree().create_timer(1.2).timeout
 		if shot == "menu":
 			menu.open_at(camera.global_transform)
-		if shot == "menu_travel":
+		if shot in ["menu_travel", "menu_settings", "menu_debug"]:
+			if shot == "menu_debug":
+				# A few switches off, so the page shows both states.
+				debug.set_switch("fires", false)
+				debug.set_switch("guests", false)
+				set_perf_monitor(true)
 			menu.open_at(camera.global_transform)
-			menu.show_page("Travel")
+			menu.show_page({"menu_travel": "Travel", "menu_settings": "Settings", "menu_debug": "Debug"}[shot])
+		if shot == "perf":
+			set_perf_monitor(true)
+			await get_tree().create_timer(3.0).timeout   # a few seconds of graph
+		if shot == "dbg_facade_off":   # just the facade (compare with facade_lawn)
+			debug.set_switch("facade", false)
+		elif shot.begins_with("dbg_"):
+			for s: Array in Debug.SWITCHES:
+				if not s[0] in ["msaa", "culling"]:
+					debug.set_switch(s[0], false)
+			await get_tree().create_timer(0.5).timeout
 		if shot == "menu_music":
 			modules["jb"].set_zone(1, 3, false)
 			modules["jb"].set_zone(2, 8, true)
@@ -1287,6 +1365,9 @@ func _take_shots(dir: String) -> void:
 		var art: Vector2i = mansion.art_counts()
 		print("shot %s: %d draw calls, %d culled, %d/%d artworks live" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0, art.x, art.y])
 		menu.close()
+		if shot in ["menu_debug", "perf"] or shot.begins_with("dbg_"):
+			debug.reset()
+			set_perf_monitor(false)
 		if shot.begins_with("secret_"):
 			modules["sr"].demo("shut")
 		if shot == "hookah_held":

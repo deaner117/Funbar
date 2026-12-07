@@ -11,6 +11,7 @@ const Voice := preload("res://voice.gd")
 const Kit := preload("res://kit.gd")
 const Upstairs := preload("res://upstairs.gd")
 const HandModel := preload("res://hand_model.gd")
+const Facade := preload("res://facade.gd")
 
 var server := "ws://127.0.0.1:8787"
 var passed := 0
@@ -209,6 +210,187 @@ func _test_bare_hands(a: Main, b: Main) -> void:
 
 
 ## Puts a hand model's wrist joint (the OpenXR way) at `wrist`.
+## The Debug page (debug.gd, perf_overlay.gd): switches hide and restore their things on Alice's
+## headset only, a later puff of smoke is hidden too, and the performance monitor measures.
+func _test_debug(a: Main, b: Main) -> void:
+	var dbg := a.debug
+	var far: float = dbg.FAR
+	var fire_parts := []
+	for f in a.get_tree().get_nodes_in_group("dbg_fire"):
+		if a.is_ancestor_of(f):
+			fire_parts.append(f)
+	var hidden := func(n: Node) -> bool:
+		if n is GeometryInstance3D:
+			return (n as GeometryInstance3D).visibility_range_begin >= far
+		return (n as Light3D).distance_fade_enabled and (n as Light3D).distance_fade_begin == 0.0
+	var all_hidden := func(list: Array) -> bool:
+		for n in list:
+			if not hidden.call(n):
+				return false
+		return not list.is_empty()
+	var none_hidden := func(list: Array) -> bool:
+		for n in list:
+			if hidden.call(n):
+				return false
+		return true
+	var culled := a.room_cull.hidden_count
+	var cull_layers := _drawn(a.mansion)
+	# Fires: from the menu's Debug page, as a player would.
+	a.menu.open_at(a.camera.global_transform)
+	a.menu.show_page("Debug")
+	(a.menu._switch_buttons["fires"] as Node).press()
+	var bob_parts := []
+	for f in b.get_tree().get_nodes_in_group("dbg_fire"):
+		if b.is_ancestor_of(f):
+			bob_parts.append(f)
+	check(not dbg.on["fires"] and fire_parts.size() >= 12 and all_hidden.call(fire_parts) and none_hidden.call(bob_parts),
+		"debug: Fires off hides every flame, spark, glow and fire light (%d) for Alice only" % fire_parts.size())
+	dbg.set_switch("fires", true)
+	check(none_hidden.call(fire_parts) and (fire_parts[0] as GeometryInstance3D).visibility_range_begin == 0.0, "debug: Fires on brings them all back")
+	# Lights: every lamp and fire light, never the sun; overlapping switches undo cleanly.
+	var lights := []
+	for l in a.find_children("*", "Light3D", true, false):
+		if not l is DirectionalLight3D:
+			lights.append(l)
+	dbg.set_switch("lights", false)
+	dbg.set_switch("fires", false)
+	check(all_hidden.call(lights) and not a.sun.distance_fade_enabled, "debug: Lamps off fades out all %d lights but not the sun" % lights.size())
+	dbg.set_switch("lights", true)
+	var fire_lights := lights.filter(func(l: Node) -> bool: return l.is_in_group("dbg_fire"))
+	check(all_hidden.call(fire_lights) and none_hidden.call(lights.filter(func(l: Node) -> bool: return not l.is_in_group("dbg_fire"))),
+		"debug: Lamps back on, the fire lights stay off with Fires")
+	dbg.set_switch("fires", true)
+	check(none_hidden.call(lights), "debug: and come back with Fires")
+	# String lights and glow halos overlap on the string lights' glows.
+	var sl: Array = a.mansion.string_lights
+	dbg.set_switch("string_lights", false)
+	dbg.set_switch("halos", false)
+	dbg.set_switch("halos", true)
+	var still: bool = all_hidden.call(sl)
+	dbg.set_switch("string_lights", true)
+	check(still and none_hidden.call(sl), "debug: String lights hide bulbs, glows and lights; Glow halos back on doesn't show them early")
+	# Smoke: the tub's steam now, and a hookah puff made while it's off.
+	dbg.set_switch("smoke", false)
+	a.modules["hk"].puff(Vector3(0, 7.5, 9.0), Vector3.RIGHT, 0.5)
+	await _wait(0.1)
+	var smoke := []
+	for s in a.get_tree().get_nodes_in_group("dbg_smoke"):
+		if a.is_ancestor_of(s):
+			smoke.append(s)
+	check(smoke.size() >= 4 and all_hidden.call(smoke), "debug: Smoke off hides steam, fire smoke and a later hookah puff (%d)" % smoke.size())
+	dbg.set_switch("smoke", true)
+	check(none_hidden.call(smoke), "debug: Smoke on shows them again")
+	# Guests (out for both), bartenders, pool, live art, tub refraction, MSAA.
+	var aht: Node = a.modules["ht"]
+	var bht: Node = b.modules["ht"]
+	var was_out: bool = aht.guests_on
+	# Live art, in the Grand Hall (where its artworks are live). Headless runs can't bake the
+	# stills, so only artworks with one can switch (the dbg_fireplace_off screenshot shows it).
+	var baked := 0
+	for art: Array in a.mansion._art:
+		baked += 1 if art[2] != null else 0
+	var live: int = a.mansion.art_counts().x
+	dbg.set_switch("art", false)
+	await _wait(0.1)
+	var stills: bool = a.mansion.art_still and a.mansion.art_counts().x == a.mansion._art.size() - baked
+	dbg.set_switch("art", true)
+	await _wait(0.1)
+	check(stills and not a.mansion.art_still and a.mansion.art_counts().x == live,
+		"debug: Live art off shows the stills (%d baked here), on brings back the %d live ones" % [baked, live])
+	aht.set_guests(true)
+	bht.set_guests(true)
+	var bartender_meshes := []
+	for k: String in ["bt", "bt2"]:
+		bartender_meshes.append_array(a.modules[k].visual().find_children("*", "GeometryInstance3D", true, false))
+	var msaa_was: int = a.get_viewport().msaa_3d
+	dbg.set_switch("guests", false)
+	dbg.set_switch("bartenders", false)
+	dbg.set_switch("pool", false)
+	dbg.set_switch("tub_refract", false)
+	dbg.set_switch("msaa", false)
+	a.place_at(Vector3(7.4, 0, 26.0), -PI / 2)   # on the deck: refracting water but for the switch
+	await _wait(0.3)
+	var guests_hidden: bool = not aht.guest.visible and not aht.guest2.visible and not aht.guest3.visible and aht.guest.process_mode == Node.PROCESS_MODE_DISABLED
+	check(guests_hidden and aht.guests_on and bht.guest.visible, "debug: Tub guests off hides them for Alice only (still out for Bob)")
+	check(bartender_meshes.size() >= 2 and all_hidden.call(bartender_meshes), "debug: Bartenders off hides both (%d meshes)" % bartender_meshes.size())
+	check(all_hidden.call(_visuals(a.mansion.pool_nodes)), "debug: Pool water off hides the water, floats and its light")
+	check(aht._water.material_override == aht._water_mats[0], "debug: Tub refraction off keeps the see-through water on the deck")
+	check(a.get_viewport().msaa_3d == Viewport.MSAA_DISABLED, "debug: MSAA off")
+	for k: String in ["guests", "bartenders", "pool", "tub_refract"]:
+		dbg.set_switch(k, true)
+	dbg.set_msaa(dbg.msaa_default)
+	await _wait(0.3)
+	check(aht.guest.visible and aht.guest3.visible and aht.guest.process_mode == Node.PROCESS_MODE_INHERIT and none_hidden.call(bartender_meshes)
+		and none_hidden.call(_visuals(a.mansion.pool_nodes)) and aht._water.material_override == aht._water_mats[1] and a.get_viewport().msaa_3d == msaa_was,
+		"debug: all back on: guests, bartenders, pool, refraction and MSAA return")
+	# The MSAA button steps through the levels: 4x, 8x, off, 2x, 4x.
+	dbg.set_msaa(Viewport.MSAA_4X)   # (the menu is still open on the Debug page)
+	var aa_btn: Node = a.menu._switch_buttons["msaa"]
+	var seen := []
+	var texts := []
+	for i in 4:
+		aa_btn.press()
+		seen.append(a.get_viewport().msaa_3d)
+		texts.append(aa_btn.get_text())
+	check(seen == [Viewport.MSAA_8X, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X] and dbg.on["msaa"]
+		and texts == ["MSAA: 8x", "MSAA: OFF", "MSAA: 2x", "MSAA: 4x"],
+		"debug: the MSAA button steps 4x, 8x, off, 2x, 4x (%s)" % [texts])
+	dbg.set_msaa(Viewport.MSAA_2X)
+	dbg.set_switch("msaa", false)
+	var aa_off: bool = a.get_viewport().msaa_3d == Viewport.MSAA_DISABLED and not dbg.on["msaa"]
+	dbg.set_switch("msaa", true)
+	check(aa_off and a.get_viewport().msaa_3d != Viewport.MSAA_DISABLED and dbg.on["msaa"]
+		and b.debug.msaa == b.debug.msaa_default and b.get_viewport().msaa_3d == b.debug.msaa_default,"debug: MSAA switched off and on, Bob's untouched")
+	dbg.set_msaa(dbg.msaa_default)
+	# Facade detail: the carving goes, the stone skin (and the doorway) stays.
+	var skin_ok: bool = a.mansion.facade_detail.all(func(g: GeometryInstance3D) -> bool: return g.material_override != Facade.stone)
+	dbg.set_switch("facade", false)
+	check(a.mansion.facade_detail.size() >= 4 and skin_ok and all_hidden.call(a.mansion.facade_detail) and none_hidden.call(b.mansion.facade_detail),
+		"debug: Facade detail off hides its carving for Alice only (%d meshes), not the stone" % a.mansion.facade_detail.size())
+	dbg.set_switch("facade", true)
+	check(none_hidden.call(a.mansion.facade_detail), "debug: Facade detail on brings it back")
+	aht.set_guests(was_out)
+	bht.set_guests(was_out)
+	# The switches never touch the culling's layers.
+	a.place_at(Vector3(0, 0, 2.0), 0.0)
+	await _wait(0.3)
+	check(a.room_cull.hidden_count == culled and _drawn(a.mansion) == cull_layers, "debug: the culling is just as it was (%d hidden)" % culled)
+	var bob_all_on := true
+	for k: String in b.debug.on:
+		bob_all_on = bob_all_on and (b.debug.on[k] or k == "msaa")   # msaa: its level is checked above
+	check(bob_all_on and dbg.hidden_counts() == Vector2i.ZERO, "debug: nothing left hidden, and Bob's switches never moved")
+	# The performance monitor.
+	(a.menu._perf_buttons[0] as Node).press()
+	await _wait(0.8)
+	var txt: String = a.perf._label.text
+	check(a.perf_monitor and a.perf.visible and a.perf.fps > 0.0 and txt.contains("fps") and a.perf._fps_hist.size() >= 2,
+		"debug: the performance monitor shows the frame rate and resolution (%s)" % txt.replace("\n", " | "))
+	var perf_btn: Node = a.menu._perf_buttons[0]
+	var on_text: String = perf_btn.get_text()
+	perf_btn.press()
+	check(not a.perf.visible and a.perf.process_mode == Node.PROCESS_MODE_DISABLED and on_text == "Perf monitor: on"
+		and perf_btn.get_text() == "Perf monitor: off", "debug: and the same button turns it off")
+	# Refresh rate: the headset's to choose, so here (no headset) its buttons are off and asking
+	# changes nothing.
+	var ticks := Engine.physics_ticks_per_second
+	var rate_btns: Array = a.menu._rate_buttons
+	var none_enabled := rate_btns.size() == 3 and rate_btns.all(func(btn: Node) -> bool: return not btn.enabled)
+	check(none_enabled and not (rate_btns[2] as Node).press() and not dbg.set_refresh_rate(120.0)
+		and Engine.physics_ticks_per_second == ticks and dbg.refresh_rate == 0.0,
+		"debug: Refresh rate is the headset's: without one its buttons are off and nothing changes")
+	a.menu.close()
+
+
+## The meshes and lights in some nodes and under them.
+func _visuals(nodes: Array) -> Array:
+	var out := []
+	for n: Node in nodes:
+		for x: Node in [n] + n.find_children("*", "", true, false):
+			if x is GeometryInstance3D or x is Light3D:
+				out.append(x)
+	return out
+
+
 func _place_wrist(h: Node3D, wrist: Transform3D) -> void:
 	h.root.top_level = true
 	h.root.global_transform = wrist * h._wrist_frame.affine_inverse()
@@ -1422,6 +1604,8 @@ func _run() -> void:
 	a.room_cull.enabled = true
 	a.place_at(Vector3(0, 0, 2.0), 0.0)
 	await _wait(0.3)
+
+	await _test_debug(a, b)
 
 	# Bob leaves.
 	var bob_slot := b.my_slot
