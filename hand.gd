@@ -15,6 +15,7 @@ extends XRController3D
 ## runtime gives none, a ray from the shoulder through the pinch does.
 
 signal menu_pressed
+signal jump_pressed   # A or X (no bare-hand gesture for it)
 
 const Kit := preload("res://kit.gd")
 const HandModel := preload("res://hand_model.gd")
@@ -159,6 +160,8 @@ func buzz(strength := 0.3, seconds := 0.04) -> void:
 func _on_button_pressed(button_name: String) -> void:
 	if button_name in ["by_button", "menu_button"]:
 		menu_pressed.emit()
+	elif button_name == "ax_button":
+		jump_pressed.emit()
 
 
 func _process(_delta: float) -> void:

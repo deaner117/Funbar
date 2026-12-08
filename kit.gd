@@ -7,6 +7,7 @@ const LAYER_FURNITURE := 2   # tables, sofas, hoop: balls bounce off these
 const LAYER_BALL := 4
 const LAYER_UI := 8          # buttons the hand lasers can press
 const LAYER_BLOCKER := 16    # invisible: stops the player's body only (e.g. walking into the pool)
+const LAYER_STAND := 32      # invisible tops you can land on and stand on (bars, high tables): main's feet ray only
 
 const VIS_INDOOR := 1
 const VIS_OUTDOOR := 2       # the sun only lights this visual layer (it has no shadows)
@@ -119,6 +120,30 @@ static func add_box(parent: Node, size: Vector3, pos: Vector3, m: Material, laye
 		shape = BoxShape3D.new()
 		shape.size = size
 	return _place(parent, box_mesh(size), shape, pos, m, layer, rot)
+
+
+## An invisible top you can jump onto and stand on (LAYER_STAND: only main's feet ray sees it):
+## a box `size` big centred `top` - size.y / 2 under `top` (its upper face's middle, in the
+## parent's space), turned by rot (a sloping board). Pass radius for a disc (size.x unused).
+static func add_stand(parent: Node, size: Vector3, top: Vector3, rot := Vector3.ZERO, radius := 0.0) -> StaticBody3D:
+	var b := StaticBody3D.new()
+	b.collision_layer = LAYER_STAND
+	b.collision_mask = 0
+	b.rotation = rot
+	b.position = top - b.basis * Vector3(0, size.y / 2.0, 0)
+	var cs := CollisionShape3D.new()
+	if radius > 0.0:
+		var c := CylinderShape3D.new()
+		c.radius = radius
+		c.height = size.y
+		cs.shape = c
+	else:
+		var s := BoxShape3D.new()
+		s.size = size
+		cs.shape = s
+	b.add_child(cs)
+	parent.add_child(b)
+	return b
 
 
 static func add_cylinder(parent: Node, radius: float, height: float, pos: Vector3, m: Material, layer := 0, top_radius := -1.0, sides := 24, rot := Vector3.ZERO) -> Node3D:

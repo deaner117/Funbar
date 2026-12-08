@@ -59,6 +59,7 @@ func _ready() -> void:
 	var rail := Kit.mat(Color(0.85, 0.15, 0.2), 0.4)
 	# Body and legs.
 	Kit.add_box(self, Vector3(HALF_W * 2 + 0.2, 0.25, HALF_L * 2 + 0.2), Vector3(0, H - 0.15, 0), dark, Kit.LAYER_FURNITURE)
+	Kit.add_stand(self, Vector3(HALF_W * 2 + 0.2, 0.04, HALF_L * 2 + 0.2), Vector3(0, H, 0))   # jump up and stand on it
 	for sx in [-1.0, 1.0]:
 		for sz in [-1.0, 1.0]:
 			Kit.add_box(self, Vector3(0.1, H - 0.25, 0.1), Vector3(sx * 0.55, (H - 0.25) / 2.0, sz * 1.0), dark)

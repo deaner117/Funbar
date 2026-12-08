@@ -402,6 +402,7 @@ func _build_cornhole(p: Node3D, bag_color: Color) -> Array:
 	board.rotation.x = atan2(0.22, 1.2)
 	p.add_child(board)
 	Kit.add_rbox(board, Vector3(0.6, 0.025, 1.2), Vector3.ZERO, wood, 0.008)
+	Kit.add_stand(board, Vector3(0.6, 0.02, 1.2), Vector3(0, 0.0125, 0))   # jump up and stand on it (it slopes)
 	Kit.add_box(board, Vector3(0.5, 0.002, 0.1), Vector3(0, 0.0135, 0.35), Kit.mat(bag_color, 0.8))
 	Kit.add_cylinder(board, 0.085, 0.003, Vector3(0, 0.0128, -0.37), Kit.mat(Color(0.02, 0.02, 0.02)), 0, -1.0, 24)
 	for sx: float in [-0.29, 0.29]:

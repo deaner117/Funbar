@@ -5,9 +5,11 @@ history, the gotchas and what's next. This file is the short version.
 
 - **What**: a multiplayer social VR mansion for Meta Quest 3. Friends join with a room code and
   get voice chat, avatars with skinned hands (controllers or bare-hand tracking: pinch,
-  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu), games (air hockey, Connect Four, basketball,
+  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu), a jump on A/X (onto the bars,
+  tables, loungers and cornhole boards, over the balcony's railing, into the pool, out by its
+  ladder), games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
-  racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool, a walk-in hot tub with a tiki bar,
+  racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool with a deep end and a diving tower (a 6 ft springboard and a 20 ft platform, up ladders you climb hand over hand), a walk-in hot tub with a tiki bar,
   a jukebox, speakers, a throwable cake), a bartender who serves drinks, a secret room behind a
   lounge bookshelf (code 69420, typed in a hidden book) with a spiral stair tower up to a
   hallway and the balcony over the patio door (Adirondack chairs and a hookah you can smoke),
@@ -29,7 +31,7 @@ history, the gotchas and what's next. This file is the short version.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `206 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `249 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
@@ -37,7 +39,7 @@ history, the gotchas and what's next. This file is the short version.
   "OpenXR was requested but failed to start" alert on the owner's screen.
 - In the headset, menu > Debug has a refresh rate choice (72/90/120 Hz, not saved), a performance monitor (fps, draw calls, CPU/GPU ms, render
   size, a 10 s graph) and switches that turn costly things off on that headset only (fires,
-  smoke, lights, guests, facade detail, MSAA off/2x/4x/8x...; `debug.gd`, `perf_overlay.gd`,
+  smoke, lights, guests, splashes, facade detail, MSAA off/2x/4x/8x...; `debug.gd`, `perf_overlay.gd`,
   docs/HANDOFF.md section 5).
   They hide things with `visibility_range_begin` and light distance fade, never `layers` or
   `visible`; give a new costly feature a switch (a group or list `debug.gd` reads).
@@ -71,9 +73,17 @@ history, the gotchas and what's next. This file is the short version.
   Rooms form a tree (the secret room opens off the lounge) and a doorway can have a gate
   (the bookshelf): shut, nothing is seen through it. Rooms have a level (ground, upper, the
   stair tower on both) and the outdoors is a room culled only from upstairs.
-- Floors above the ground: the body stays level and `main.floor_level` is the floor's height,
-  from `Upstairs.floor_at()` each tick (in the tower a smooth ramp through the treads' middles;
-  else the top floor if you're up there). `place_at` with pos.y > 0.5 puts you on that floor.
+- Floors and jumping: the body stays level and `main.floor_level` is your feet's height, set
+  each tick by `main._vertical()`: on the floor, `Upstairs.floor_at()` (in the tower a smooth
+  ramp through the treads' middles; the top floor over the hallway and the balcony) plus the hot
+  tub's `floor_drop` (main applies it now, not hot_tub.gd) and `Mansion.pool_floor()` (the
+  pool and its ladder's ramp; `main._pool_gate` lets you past the pool's blocker only in the
+  air or in the pool); in the air (A/X, Space on the PC,
+  or walking off an edge) an exact gravity arc onto the highest support below. To make
+  something you can land and stand on, give it an invisible top with `Kit.add_stand` (on
+  `Kit.LAYER_STAND`: the bars, tables, loungers, cornhole boards, the balcony's railing); the
+  feet ray ignores the structure layer.
+  `place_at` stands you on the floor or top nearest pos.y there.
 - Never put two faces in the same plane (a decal flush on a panel, wall ends flush with door
   trim): they flicker. Set them 2+ mm apart. Check with
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -- --solo --zfight`,

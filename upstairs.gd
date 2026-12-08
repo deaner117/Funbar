@@ -61,6 +61,11 @@ const ARCH_SPRING := 7.55
 const HALL_RECT := Rect2(-18.95, -17.65, 20.6, 24.665)
 const EAST_RECT := Rect2(-18.95, 4.35, 20.6, 2.665)
 const TOWER_RECT := Rect2(-20.25, -22.45, 5.5, 5.45)
+## The balcony's floor inside its railing, and the arch from the hallway (x, z).
+const BALCONY_RECT := Rect2(-2.05, 6.9, 4.1, Facade.Z_IN + Facade.BALCONY_D - 0.2 - 6.9)
+## The railing's height (its handrail's top over the floor): its colliders stop that high, so
+## you can jump over it, or onto it.
+const RAIL_H := 0.84
 ## Where the chairs and the hookah stand on the balcony. The chairs face south (the cornhole),
 ## each turned CHAIRS_TURN in toward the other.
 const CHAIRS_X := 0.8
@@ -80,24 +85,34 @@ const SKY_NICHE_BACK := 1.5
 const SKY_PANEL := [Vector3(SKY_NICHE_BACK - 0.052, TOP + 1.3, 5.95), -PI / 2.0]   # an anchor, facing west
 
 
-## How high the floor is at p (x, z) for someone whose floor is at `cur` now.
+## How high the floor is at p (x, z) for someone whose feet are at `cur` now.
 static func floor_at(p: Vector2, cur: float) -> float:
 	var v := p - TOWER
 	if v.length() < R_IN + 0.05:
+		# The turn of the stair you're on: the highest at most a little above your feet (so a
+		# jump, or a fall down the stairwell, never lands you on the turn overhead), else the
+		# lowest.
 		var lo := PHI0 - LAND0
 		var hi := PHI1 + LAND1
 		var u := lo + fposmod(atan2(v.y, v.x) - lo, TAU)
-		var best := cur
-		var gap := INF
+		var best := -INF
+		var lowest := INF
 		while u <= hi:
 			var h := ramp(u)
-			if absf(h - cur) < gap:
-				gap = absf(h - cur)
-				best = h
+			lowest = minf(lowest, h)
+			if h <= cur + 0.3:
+				best = maxf(best, h)
 			u += TAU
-		return best
-	# Up here the walls and rails keep you on the upstairs floor; below, it's the ground.
-	return TOP if cur > TOP * 0.5 else 0.0
+		return best if best > -INF else lowest
+	# Up here the walls and rails keep you on the upstairs floor (but jump the balcony's railing
+	# and there's nothing under you but the patio); below, it's the ground.
+	return TOP if cur > TOP * 0.5 and over_upper(p) else 0.0
+
+
+## Whether a point (x, z) is over the upstairs floor out of the tower: the hallway or the balcony
+## (inside its railing; on top of the railing you stand on the railing's own collider).
+static func over_upper(p: Vector2) -> bool:
+	return in_hall(p) or BALCONY_RECT.has_point(p)
 
 
 ## The floor's height at angle u (unwrapped) round the stair: a smooth slope through the middle
@@ -249,7 +264,7 @@ static func _tower(m) -> void:
 	for k in 48:
 		disc.append(TOWER + _dir(TAU * k / 48.0) * (R_OUT + 0.15))
 	m._s(Kit.add_prism(m, disc, -0.1, -0.003, stone, Kit.LAYER_FURNITURE))
-	m._s(Kit.add_prism(m, disc, CEIL + 0.05, CEIL + 0.15, Kit.mat(Color("e9e2d4"), 0.9)))
+	m._s(Kit.add_prism(m, disc, CEIL + 0.05, CEIL + 0.15, Kit.mat(Color("e9e2d4"), 0.9), Kit.LAYER_STRUCTURE))   # (a collider: a jump stops under it)
 	# The wall: all the way round but the doorways, and the stone over each.
 	var a0 := DOOR_A + DOOR_HALF
 	m._s(Kit.add_prism(m, _sector(R_IN, R_OUT, a0, a0 + TAU - 2.0 * DOOR_HALF, 72), -0.05, CEIL + 0.14, stone, Kit.LAYER_STRUCTURE))
@@ -320,8 +335,8 @@ static func _hall(m) -> void:
 	# Hall's ceiling and goes under the arch. Both stop 5 mm short of the walls' outer faces.
 	m._s(_slab_box(m, -18.895, -16.105, -17.5, 4.55, TOP - 0.097, TOP - 0.002, floor_m, Kit.LAYER_FURNITURE))
 	m._s(_slab_box(m, -18.895, 1.595, 4.405, 7.09, TOP - 0.095, TOP, floor_m, Kit.LAYER_FURNITURE))
-	m._s(_slab_box(m, -18.895, -16.105, -17.5, 4.55, CEIL + 0.002, CEIL + 0.098, ceiling))
-	m._s(_slab_box(m, -18.895, 1.595, 4.405, 7.09, CEIL, CEIL + 0.1, ceiling))
+	m._s(_slab_box(m, -18.895, -16.105, -17.5, 4.55, CEIL + 0.002, CEIL + 0.098, ceiling, Kit.LAYER_STRUCTURE))   # (colliders: a jump stops under them)
+	m._s(_slab_box(m, -18.895, 1.595, 4.405, 7.09, CEIL, CEIL + 0.1, ceiling, Kit.LAYER_STRUCTURE))
 	_slab_box(m, -18.1, -16.9, -17.0, 5.25, TOP - 0.006, TOP + 0.01, runner)
 	_slab_box(m, -18.1, 0.8, 5.2, 6.4, TOP - 0.005, TOP + 0.012, runner)
 	# Walls (overlapping at the corners; ends tucked into the tower's wall and the south wall).
@@ -420,9 +435,13 @@ static func _hall(m) -> void:
 static func build_balcony(m) -> void:
 	var z0 := Facade.Z_IN
 	var d := Facade.BALCONY_D
-	_blocker(m, Vector3(Facade.BALCONY_HW * 2.0, 1.4, 0.16), Vector3(0, TOP + 0.7, z0 + d - 0.12))
+	# The railing's colliders, as high as the handrail: they stop you walking, but a jump clears
+	# them (main's body starts 0.4 m over your feet) and you drop to the patio. Land on top of
+	# the railing and you stand on it (Kit.LAYER_STAND).
+	var rail := Kit.LAYER_STRUCTURE | Kit.LAYER_STAND
+	_blocker(m, Vector3(Facade.BALCONY_HW * 2.0, RAIL_H, 0.16), Vector3(0, TOP + RAIL_H / 2.0, z0 + d - 0.12), 0.0, rail)
 	for s: float in [-1.0, 1.0]:
-		_blocker(m, Vector3(0.16, 1.4, d), Vector3(s * 2.13, TOP + 0.7, z0 + d / 2.0))
+		_blocker(m, Vector3(0.16, RAIL_H, d), Vector3(s * 2.13, TOP + RAIL_H / 2.0, z0 + d / 2.0), 0.0, rail)
 		# The facade either side of the arch, up here.
 		_blocker(m, Vector3(1.4, 3.0, 0.36), Vector3(s * (ARCH_HW + 0.7), TOP + 1.5, (Facade.Z_BACK + Facade.Z_FACE) / 2.0))
 	_blocker(m, Vector3(Facade.BALCONY_HW * 2.0, 0.2, d), Vector3(0, TOP - 0.1, z0 + d / 2.0), 0.0, Kit.LAYER_FURNITURE)

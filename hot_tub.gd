@@ -197,7 +197,6 @@ var _lights_b: Button3D
 var _guests_b: Button3D
 var _guest_panel: Node3D   # the GUESTS button's mount, behind the bar
 var _cover_in := 0.0   # when to look again whether the boxes cover the GUESTS button
-var _applied := 0.0   # how far the local player's view is lowered right now
 var _t := 0.0
 
 
@@ -606,8 +605,15 @@ func _build_bar(cedar: Material, lip_m: Material, steel: Material, xbo: float, x
 	var fill := Kit.omni(self, Vector3(0, COUNTER_TOP - 0.14, COUNTER_Z.x - 0.1), Color(1.0, 0.8, 0.6), 0.5, 1.6)
 	fill.light_cull_mask = Kit.VIS_BAR_FILL
 	# Nobody climbs into the pit: not across the counter from the tub, not in from the deck.
-	# Nor over the sides of the steps down into it: only down them, from the lawn.
-	for b: Array in [[Vector3(-xbf, -1.0, COUNTER_Z.x), Vector3(xbf, 2.5, Z_BACK)], [Vector3(DECK.position.x, -1.0, p0.y - WALL - 0.1), Vector3(p1.x + WALL, 2.5, p0.y)],
+	# Nor over the sides of the steps down into it: only down them, from the lawn. You can jump
+	# up onto the counter from the tub (its top is Kit.LAYER_STAND) and stand on it: the
+	# blocker under the counter stops short of the body of someone up there (main's starts
+	# 0.4 m over the feet), and a thin one along the pit side, as high as a jump, stops them
+	# from walking off it into the pit.
+	_slab(Vector3(-xbf - 0.1, COUNTER_TOP - 0.04, COUNTER_Z.x), Vector3(xbf + 0.1, COUNTER_TOP, COUNTER_Z.y), null, Kit.LAYER_STAND).visible = false
+	for b: Array in [[Vector3(-xbf, -1.0, COUNTER_Z.x), Vector3(xbf, COUNTER_TOP + 0.4, Z_BACK)],
+			[Vector3(-xbf - 0.1, -1.0, COUNTER_Z.x - 0.04), Vector3(xbf + 0.1, 2.5, COUNTER_Z.x)],
+			[Vector3(DECK.position.x, -1.0, p0.y - WALL - 0.1), Vector3(p1.x + WALL, 2.5, p0.y)],
 			[Vector3(DECK.position.x, -1.0, PIT_STEPS_Z.y), Vector3(p0.x, 2.5, COUNTER_Z.x)], [Vector3(p1.x - 0.05, -1.0, p0.y), Vector3(p1.x + WALL + 0.05, 2.5, COUNTER_Z.x)]]:
 		_slab(b[0], b[1], null, Kit.LAYER_BLOCKER).visible = false
 	# The GUESTS switch, on the back of the bottle shelf (facing the lawn behind the bar).
@@ -699,7 +705,8 @@ static func _bubbling() -> AudioStreamWAV:
 
 # ---------------------------------------------------------------- walking in
 
-## How far your floor is moved at world point p (your head): 0 on the deck and lawn; up onto the
+## How far your floor is moved at world point p (your body: main._base_floor adds it to the
+## floor under you each tick, and jumps and falls land on it): 0 on the deck and lawn; up onto the
 ## step and the sill at the front, then down the treads one by one; the tub's floor once you're
 ## in. Stepping over the side drops you straight in. (The benches and stools are for sitting
 ## on, not standing: in a real chair you'd be on the tub floor with the water at your chest.)
@@ -734,15 +741,6 @@ func floor_drop(p: Vector3) -> float:
 		s = lerpf(s, FLOOR_Y, smoothstep(edge - 0.04, edge + 0.04, l.x))
 		h = lerpf(h, s, w)
 	return h - GROUND
-
-
-func _physics_process(_delta: float) -> void:
-	if main == null or main.camera == null:
-		return
-	var drop := floor_drop(main.camera.global_position)
-	if absf(drop - _applied) > 0.0005:
-		main.origin.position.y += drop - _applied
-		_applied = drop
 
 
 ## A spot on a bench for a character to sit (i of SEATS: even on the left, odd on the right,

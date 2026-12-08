@@ -23,6 +23,7 @@ const SWITCHES := [
 	["bartenders", "Bartenders"],
 	["tub_refract", "Tub refraction"],
 	["pool", "Pool water"],
+	["splashes", "Splashes"],   # off: pool.gd makes no spray (the splash is still heard)
 	["art", "Live art"],
 	["facade", "Facade detail"],
 	["msaa", "MSAA"],   # not on/off: steps through MSAA_LEVELS (cycle_msaa)
@@ -187,6 +188,8 @@ func _apply(key: String) -> void:
 				main.modules["ht"].no_refract = not v
 		"art":
 			main.mansion.art_still = not v
+		"splashes":
+			pass   # pool.gd reads on["splashes"] when a splash comes: off, it makes no particles at all
 		_:
 			for n in _targets(key):
 				_mark_tree(n, key, not v)
