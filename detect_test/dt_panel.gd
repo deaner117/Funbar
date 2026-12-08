@@ -10,7 +10,7 @@ extends Node3D
 ## pointer: which entry of poke()'s points pressed (0 left hand, 1 right), -1 from a key.
 signal pressed(id: String, pointer: int)
 
-const Kit := preload("res://kit.gd")
+const Kit := preload("res://src/core/kit.gd")
 const SIZE := Vector2(0.64, 0.49)
 const PREVIEW := Vector2(0.30, 0.225)
 const BTN := Vector2(0.108, 0.042)

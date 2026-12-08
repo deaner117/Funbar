@@ -135,7 +135,7 @@ if (-not $DeployOnly) {
     # 3. Parse-check the test's scripts (a broken script would only show up in the headset).
     if (-not $SkipCheck) {
         $ErrorActionPreference = "Continue"
-        foreach ($s in @("res://drink_shapes.gd", "res://drink_tracker.gd", "res://detect_test/dt_panel.gd", "res://detect_test/detect_test.gd")) {
+        foreach ($s in @("res://src/drinks/drink_shapes.gd", "res://src/drinks/drink_tracker.gd", "res://detect_test/dt_panel.gd", "res://detect_test/detect_test.gd")) {
             $out = cmd /c "`"$godot`" --headless --xr-mode off --path . --check-only -s $s 2>&1" | Out-String
             if ($LASTEXITCODE -ne 0 -or $out -match "Parse Error|SCRIPT ERROR") {
                 Write-Host $out

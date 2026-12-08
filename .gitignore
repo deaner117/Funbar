@@ -6,6 +6,8 @@ screenshots/
 server/node_modules/
 server/.wrangler/
 quest-ip.txt
+# Local debug settings (see local.env.example); packed into this PC's mansion builds only.
+local.env
 *.apk
 
 # The downloaded skybox models (100+ MB); the game uses the panoramas taken out of them.

@@ -5,9 +5,11 @@ history, the gotchas and what's next. This file is the short version.
 
 - **What**: a multiplayer social VR mansion for Meta Quest 3. Friends join with a room code and
   get voice chat, avatars with skinned hands (controllers or bare-hand tracking: pinch,
-  fist, pinch-drag to move, left palm up to pinch for the menu), games (air hockey, Connect Four, basketball,
+  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu), a jump on A/X (onto the bars,
+  tables, loungers and cornhole boards, over the balcony's railing, into the pool, out by its
+  ladder), games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
-  racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool, a walk-in hot tub with a tiki bar,
+  racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool with a deep end and a diving tower (a 6 ft springboard and a 20 ft platform, up ladders you climb hand over hand), a walk-in hot tub with a tiki bar,
   a jukebox, speakers, a throwable cake), a bartender who serves drinks, a secret room behind a
   lounge bookshelf (code 69420, typed in a hidden book) with a spiral stair tower up to a
   hallway and the balcony over the patio door (Adirondack chairs and a hookah you can smoke),
@@ -16,6 +18,12 @@ history, the gotchas and what's next. This file is the short version.
 - **Stack**: Godot 4.7.2 (GDScript), OpenXR plus the Meta vendors plugin, mobile renderer, Jolt.
   Everything is generated in code except the bartender, the hot tub guests, the hands and the
   sky panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
+- **Code layout**: the scripts are in `src/` by part: `core/` (main, kit, net, voice,
+  room_cull), `player/`, `ui/`, `debug/`, `house/`, `hangout/`, `characters/`, `drinks/`
+  (real drinks; the Detect Test app is in `detect_test/`), `games/` and
+  `games/arcade/` (docs/HANDOFF.md section 2 lists every file). Scripts preload each other by
+  path, so when you move or add one, move its `.uid` with it (`git mv`) and fix every
+  `res://src/...` path to it.
 - **Names**: the app is "Sam and Dean Worldwide", but the folder, scripts and Android package
   are still `hangout-mansion` / `com.homebrew.hangoutmansion` on purpose.
 
@@ -23,16 +31,30 @@ history, the gotchas and what's next. This file is the short version.
 - Build the APK: `.\build.ps1`. Install and launch on the Quest: `.\deploy.ps1` (`-Build`,
   `-Log`, `-Wifi`).
 - Headset screenshot: `.\screenshot.ps1`. Performance: `adb logcat -d -s godot` shows a
-  "Stats:" line every 2 s. Headset benchmark (fixed spots, culling on and off, no need to wear
+  "Stats:" line every 2 s; `.\vrstats.ps1` streams the runtime's own fps, stale frames, GPU and
+  dynamic resolution scale (SF). Meta's dynamic resolution is on (the plugin's default);
+  `DYNAMIC_RESOLUTION=off` in `local.env` builds without it. Headset benchmark (fixed spots, culling on and off, no need to wear
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `188 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `262 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
   `tests/_imgdiff.gd` included: without it Godot tries to start OpenXR and Windows pops up an
   "OpenXR was requested but failed to start" alert on the owner's screen.
+- In the headset, menu > Debug has a refresh rate choice (72/90/120 Hz, not saved), a performance monitor (fps, draw calls, CPU/GPU ms, render
+  size, a 10 s graph) and switches that turn costly things off on that headset only (fires,
+  smoke, lights, guests, splashes, facade detail, MSAA off/2x/4x/8x...; `debug.gd`, `perf_overlay.gd`,
+  docs/HANDOFF.md section 5).
+  They hide things with `visibility_range_begin` and light distance fade, never `layers` or
+  `visible`; give a new costly feature a switch (a group or list `debug.gd` reads).
+- menu > Tune: live sliders for numbers a script offers with `main.tune.add(section, label,
+  obj, "PROP", lo, hi, step)` (a float var), to tune on the headset without rebuilding; not
+  saved, the owner reads the values off the page; it scrolls, and its bar underneath moves the
+  menu (`tune.gd`, docs/HANDOFF.md section 5). Once a value is set, make it a const again.
+- Debug start spot and hot tub guests: `local.env` (git ignores it; copy `local.env.example`).
+  The APK packs it, so rebuild after changing it. See docs/HANDOFF.md section 4.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.
 - Detect Test (a separate APK that tests spotting a can/phone/cup in your hand with the Quest's
   cameras): `.\build_detect.ps1 -Deploy -Log`. See docs/DETECT_TEST.md. The same detection
@@ -45,7 +67,7 @@ history, the gotchas and what's next. This file is the short version.
   when you can.
 - Run the multiplayer test after any gameplay or network change, and extend it for new
   features.
-- MSAA 4x is on, and only works with foveation OFF (`openxr/foveation_level=0`, dynamic off):
+- MSAA 2x is on (it was 4x), and only works with foveation OFF (`openxr/foveation_level=0`, dynamic off):
   MSAA with any foveation level made the Quest show a flat grey screen. Don't turn foveation
   back on without turning MSAA off.
 - Keep to 90 fps on the Quest; it is draw-call bound. `Kit.merge_static()` merges the static
@@ -62,9 +84,17 @@ history, the gotchas and what's next. This file is the short version.
   Rooms form a tree (the secret room opens off the lounge) and a doorway can have a gate
   (the bookshelf): shut, nothing is seen through it. Rooms have a level (ground, upper, the
   stair tower on both) and the outdoors is a room culled only from upstairs.
-- Floors above the ground: the body stays level and `main.floor_level` is the floor's height,
-  from `Upstairs.floor_at()` each tick (in the tower a smooth ramp through the treads' middles;
-  else the top floor if you're up there). `place_at` with pos.y > 0.5 puts you on that floor.
+- Floors and jumping: the body stays level and `main.floor_level` is your feet's height, set
+  each tick by `main._vertical()`: on the floor, `Upstairs.floor_at()` (in the tower a smooth
+  ramp through the treads' middles; the top floor over the hallway and the balcony) plus the hot
+  tub's `floor_drop` (main applies it now, not hot_tub.gd) and `Mansion.pool_floor()` (the
+  pool and its ladder's ramp; `main._pool_gate` lets you past the pool's blocker only in the
+  air or in the pool); in the air (A/X, Space on the PC,
+  or walking off an edge) an exact gravity arc onto the highest support below. To make
+  something you can land and stand on, give it an invisible top with `Kit.add_stand` (on
+  `Kit.LAYER_STAND`: the bars, tables, loungers, cornhole boards, the balcony's railing); the
+  feet ray ignores the structure layer.
+  `place_at` stands you on the floor or top nearest pos.y there.
 - Never put two faces in the same plane (a decal flush on a panel, wall ends flush with door
   trim): they flicker. Set them 2+ mm apart. Check with
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -- --solo --zfight`,
@@ -81,6 +111,9 @@ history, the gotchas and what's next. This file is the short version.
   `VIS_INDOOR`. `VIS_BAR_FILL` is the swim-up bartender's own (lit only by her fill light).
   `VIS_SECRET` is the secret room's (lit only by its lamp; `secret_room._isolate_lights` keeps
   every other light off it). `VIS_UPPER` is the stair tower's and the hallway's (lit only by
-  their lamps, the same way).
+  their lamps, the same way). `VIS_HALL`, `VIS_GAMES`, `VIS_GYM`, `VIS_LOUNGE`: at startup
+  `main._room_layers` moves what stands in one ground-floor room from `VIS_INDOOR` to its room's
+  layer, and `main._split_lights` keeps each lamp to its own room (and indoor lamps off the
+  outdoors). Build indoor things on `VIS_INDOOR` as usual.
 - Write files as UTF-8 without a BOM. Use an edit tool, not PowerShell string replace, for
   multi-line edits.

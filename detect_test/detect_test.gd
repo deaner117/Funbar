@@ -11,10 +11,10 @@ extends Node3D
 ## VR (opaque blend), Hidden (passthrough on, but a closed room covers it) and MR (passthrough
 ## visible).
 
-const Kit := preload("res://kit.gd")
-const HandModel := preload("res://hand_model.gd")
-const Shapes := preload("res://drink_shapes.gd")
-const Tracker := preload("res://drink_tracker.gd")
+const Kit := preload("res://src/core/kit.gd")
+const HandModel := preload("res://src/player/hand_model.gd")
+const Shapes := preload("res://src/drinks/drink_shapes.gd")
+const Tracker := preload("res://src/drinks/drink_tracker.gd")
 const DtPanel := preload("res://detect_test/dt_panel.gd")
 
 const VIEW_NAMES := ["VR (opaque)", "Hidden (pt on, covered)", "MR (pt visible)"]

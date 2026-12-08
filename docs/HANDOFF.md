@@ -17,11 +17,12 @@ called **hangout-mansion** / `com.homebrew.hangoutmansion` (renaming the package
 as a separate app).
 
 - Engine: **Godot 4.7.2** (GDScript only, no C#), **OpenXR**, mobile renderer, Jolt physics,
-  90 Hz on Quest 3.
-- No scenes or imported art: `main.tscn` is a single node with `main.gd`; **every mesh,
-  material, texture and sound is generated in code** (boxes, rounded boxes, cylinders, tubes,
-  MultiMeshes, procedural noise/pattern textures, synthesized audio). That keeps the repo
-  small and everything editable as text.
+  90 Hz on Quest 3 (main._on_session_begun asks for it; the Debug page can switch to 72 or 120).
+- No scenes, and almost no imported art: `main.tscn` is a single node with `main.gd`; **every
+  mesh, material, texture and sound is generated in code** (boxes, rounded boxes, cylinders,
+  tubes, MultiMeshes, procedural noise/pattern textures, synthesized audio), except the
+  bartender, the hot tub guests, the hands and the sky panoramas (`models/`, see CREDITS.md).
+  That keeps the repo small and everything editable as text.
 - Multiplayer: a tiny **Cloudflare Worker relay** (`server/`), one Durable Object per room code,
   that forwards messages verbatim. All game logic runs in the headsets.
 
@@ -37,7 +38,7 @@ as a separate app).
 | Stair Tower | round, centre x -17.5, z -19.7, inside radius 2.4 m, behind the secret room | a stone spiral staircase (34 steps, 668 degrees, walked as a smooth ramp) up 6.2 m to the upper hallway (`upstairs.gd`, history item 25) |
 | Upper Hall | floor at y 6.2, over the lounge (x -18.7..-16.3, z -17.5..4.6) and along the Grand Hall's south side (to x 1.6, z 4.6..7) | a long hallway with a red runner, lamps, pictures and plants, ending in the arch onto the balcony and a sky panel set into its end wall |
 | Balcony | over the patio door, x -2.2..2.2, z 7.38..9.58, y 6.2, on stone brackets | two Adirondack chairs looking out at the cornhole, angled toward each other, a **hookah** between them you can smoke (`hookah.gd`) |
-| Patio | south, x -10..10, z 7..21 (outdoors, sunset) | sunken **pool** (water shader, ladder, floats), **fire pit** (stone ring, fire, marshmallow stand, woodpile), **gas BBQ** with meat, **drinks cooler**, umbrella tables, loungers, **string lights on wires**, two **outdoor speakers**, a **glass railing** with a 4.4 m opening (`PATIO_GAP`) to the lawn |
+| Patio | south, x -10..10, z 7..21 (outdoors, under one of nine skies) | sunken **pool** (water shader, ladder, floats), **fire pit** (stone ring, fire, marshmallow stand, woodpile), **gas BBQ** with meat, **drinks cooler**, umbrella tables, loungers, **string lights on wires**, two **outdoor speakers**, a **glass railing** with a 4.4 m opening (`PATIO_GAP`) to the lawn |
 | Lawn | south of the patio, through a gap in the railing | **cornhole** (2 boards, red/blue bags), **hot tub** with steps and a **swim-up bar** (second bartender, `bt2`; tiki torches either side, steps down into its pit) on a deck at x 8, z 26 (`hot_tub.gd`), hedges, flowers, trees |
 
 North is -z and east is +x. The floor is at y = 0 everywhere; the lawn is at y = -0.05.
@@ -46,93 +47,161 @@ North is -z and east is +x. The floor is at y = 0 everywhere; the lawn is at y =
 
 ## 2. Repository layout
 
+The game's code is under `src/`, a folder per part of the game. Each script's `.uid` file sits
+beside it (Godot's ID for it; move them together, with `git mv`). Scripts load each other by
+path (`preload("res://src/...")`), so a script that moves needs every path to it changed.
+
 ```
-main.gd            Orchestrator: XR start, player rig (origin/camera/hands/body), movement,
+project.godot, main.tscn (just a Node3D with src/core/main.gd), export_presets.cfg,
+openxr_action_map.tres
+
+src/core/          The frame of the game
+  main.gd          Orchestrator: XR start, player rig (origin/camera/hands/body), movement,
                    menu, settings, networking, routing messages to modules, desktop screenshots
-main.tscn          Just a Node3D with main.gd
-mansion.gd         Builds every room, the patio, pool, string lights and grounds. Exposes
-                   spawns, anchors (where games/props go), rooms (for "where's my friend"),
-                   structure (nodes hidden in passthrough mode)
-facade.gd          The back of the house: a Greek temple front (columns, arches, pediment) and the
-                   balcony over the patio door (BALCONY_Y, BALCONY_D, its brackets and balustrade)
-secret_room.gd     The secret room's bookshelf door, the two-tone book and its keypad, EXIT (module sr)
-upstairs.gd        The stair tower, the upper hallway and the balcony's chairs and colliders, all
-                   static; floor_at() says how high the floor is under you (the spiral's ramp)
-hookah.gd          The hookah on the balcony (module hk): the hose's mouthpiece is a grabbable,
-                   held to your mouth it bubbles, and taken away you breathe out smoke
-real_drinks.gd     Real drinks (module rd, Settings > Real drinks): the can or cup really in your
-                   bare hand, from the headset's camera, drawn in your hand and your avatar's
-drink_tracker.gd   The camera detection shared with the Detect Test (docs/DETECT_TEST.md)
-drink_shapes.gd    The held stand-ins: can, cup, pint glass, phone
-detect_test/       The Detect Test APK (build_detect.ps1) and the camera plugin's Kotlin source
-fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
-kit.gd             Static helpers: layers, cached materials/meshes, add_box/rbox/cylinder/
+  kit.gd           Static helpers: layers, cached materials/meshes, add_box/rbox/cylinder/
                    sphere/label/omni, rounded-box mesh, tube mesh, catenary, MultiMesh,
-                   procedural textures (tex/tmat), halo glow material, transform packing
-fire.gd            A fire: logs with a glowing-ember shader, coal bed, GPU particle flames
-                   (core and tongues), embers, spark bursts, smoke, flickering light, ground
-                   glow, procedural crackle. heat_at(), contains(), stoke(), set_fuel(); hands
-                   in it get sparks and haptics
-firewood.gd        Firewood made from a seed: rounds, halves, thirds and quarters of many
-                   sizes (mesh, convex shape, how it lies on a rack) and the one shared burn
-                   shader (instance uniforms: burning, charred, ashen)
-props.gd           Throwable props and their fixtures (BBQ, cooler, woodpile, marshmallow
-                   stand, cornhole boards) plus all their interactions (see section 5)
-hand.gd            The local XRController3D: grab/release, trigger presses via laser, throw
+                   procedural textures (tex/tmat), halo glow material, transform packing, the
+                   safe lighting (no black squares on the Quest)
+  net.gd           WebSocket client with reconnect/backoff, JSON + binary messages
+  voice.gd         Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamGenerator on
+                   each avatar's head
+  room_cull.gd     Hides what's in rooms you can't see into (only through lined-up doorways)
+
+src/player/        You and your friends
+  hand.gd          The local XRController3D: grab/release, trigger presses via laser, throw
                    velocity, haptics; shows a HandModel whose fingers follow grip/trigger. With
                    the controller down, the tracked bare hand: gestures stand in for trigger,
                    grip, stick and menu (trigger_value/grip_value/stick_value)
-hand_model.gd      The skinned XR Tools hand (models/hands/xrtools, CC0) on the 26-joint OpenXR
-                   skeleton, one flat skin colour, ending at the wrist in a capped band in the player's
-                   colour. Posed by set_curl (controllers), pose_from_joints (tracking) or
-                   apply_finger_code (a friend's tracking)
-avatar.gd          A remote friend: head + visor, torso, two HandModels (finger curls or bones
+  hand_model.gd    The skinned XR Tools hand (models/hands/xrtools, CC0) on the 26-joint OpenXR
+                   skeleton, one flat skin colour, ending at the wrist in a capped band in the
+                   player's colour. Posed by set_curl (controllers), pose_from_joints (tracking)
+                   or apply_finger_code (a friend's tracking)
+  avatar.gd        A remote friend: head + visor, torso, two HandModels (finger curls or bones
                    from the network), name tag, voice player
-air_hockey.gd, connect_four.gd, basketball.gd, jukebox.gd   The games (jukebox also drives the
-                   speakers round the house, in zones, and syncs each zone's volume and mute)
-zone_control.gd    One row of zone controls (name, Vol -, level bar, Vol +, Mute), used on the
-                   speakers, the jukebox, the games room's wall plate and the menu's Music page
-menu.gd            Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
+
+src/ui/            The menu and the laser widgets
+  menu.gd          Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
                    colour), Music (songs, Prev/Play/Next, every zone's volume), Settings
-                   (turning, speed, mute, passthrough, eye height)
-button3d.gd        Laser-pressable 3D button
-sky.gd             The sky (prefix "sky"): nine choices on a lectern on the patio, each setting the
-                   background, the sun or moon and the ambient light; panoramas load on a thread
+                   (turning, speed, mute, passthrough, eye height, hand moving), Debug
+                   (performance monitor, render scale, switches that turn costly things off),
+                   Tune (sliders)
+  button3d.gd      Laser-pressable 3D button
+  slider3d.gd      Laser-draggable 3D slider (hand.gd drags it while the trigger is held)
+  zone_control.gd  One row of zone controls (name, Vol -, level bar, Vol +, Mute), used on the
+                   speakers, the jukebox, the games room's wall plate and the menu's Music page
+
+src/debug/         Tools for finding what costs frames, and tuning on the headset
+  debug.gd         The Debug page's switches (fires, smoke, lights, guests, MSAA...): local to
+                   this headset, saved, hide things without touching layers or visible
+  perf_overlay.gd  The performance monitor: a head-locked readout of fps, draw calls, CPU/GPU
+                   ms and render resolution, with a 10 s graph
+  tune.gd          Live tuning: scripts offer numbers (main.tune.add) for the Tune page's
+                   sliders, to find values on the headset without rebuilding; not saved
+
+src/house/         The building and its grounds
+  mansion.gd       Builds every room, the patio, pool, string lights and grounds. Exposes
+                   spawns, anchors (where games/props go), rooms (for "where's my friend"),
+                   structure (nodes hidden in passthrough mode)
+  facade.gd        The back of the house: a Greek temple front (columns, arches, pediment) and
+                   the balcony over the patio door (BALCONY_Y, BALCONY_D, its brackets and
+                   balustrade)
+  upstairs.gd      The stair tower, the upper hallway and the balcony's chairs and colliders,
+                   all static; floor_at() says how high the floor is under you (the spiral's
+                   ramp)
+  secret_room.gd   The secret room's bookshelf door, the two-tone book and its keypad, EXIT
+                   (module sr)
+  illusions.gd     The optical-illusion artworks, drawn by one shader, and their plaques
+  sky.gd           The sky (prefix "sky"): nine choices on a lectern on the patio, each setting
+                   the background, the sun or moon and the ambient light; panoramas load on a
+                   thread
+  furniture.gd     The chairs you can grab and move; they stay where you leave them ("fu_")
+
+src/hangout/       Things to do that aren't games
+  props.gd         Throwable props and their fixtures (BBQ, cooler, woodpile, marshmallow
+                   stand, cornhole boards) plus all their interactions (see section 5)
+  firewood.gd      Firewood made from a seed: rounds, halves, thirds and quarters of many
+                   sizes (mesh, convex shape, how it lies on a rack) and the one shared burn
+                   shader (instance uniforms: burning, charred, ashen)
+  fire.gd          A fire: logs with a glowing-ember shader, coal bed, GPU particle flames
+                   (core and tongues), embers, spark bursts, smoke, flickering light, ground
+                   glow, procedural crackle. heat_at(), contains(), stoke(), set_fuel(); hands
+                   in it get sparks and haptics
+  jukebox.gd       The jukebox, and the speakers round the house in zones (each zone's volume
+                   and mute synced)
+  hookah.gd        The hookah on the balcony (module hk): the hose's mouthpiece is a grabbable,
+                   held to your mouth it bubbles, and taken away you breathe out smoke
+  pool.gd          The pool's splashes (module pl): jump in and everyone sees spray and hears
+                   it; the underwater tint over your eyes. The pool's floor (deep end and
+                   ladder ramp) is mansion.gd's pool_floor(); swimming and climbing are main's
+  dive_tower.gd    The diving tower at the pool's deep end: the 6 ft deck and springboard, the
+                   20 ft platform, railings, and the two Ladder grabbables you climb by hand
+  hot_tub.gd       The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop:
+                   main lowers your view by it), water (refracting only while you're in it),
+                   steam, LED strips, bubbling sound, a solid lip, a swim-up bar (bar_anchor/
+                   bar_config feed a second Bartender, prefix "bt2") with a sunken pit you can
+                   walk down into from the lawn, tiki torches, two kegs and cardboard boxes
+                   hiding the GUESTS button; "ht_" messages
+
+src/characters/    The people who live here (all from models/, see CREDITS.md)
+  bartender.gd     The bartender (models/bartender, a Rocketbox rig) at the arcade bar, and a
+                   second one at the swim-up bar: looks at whoever is nearest, greets people by
+                   name and serves drinks
+  hot_tub_guest.gd A realistic guest sitting in the hot tub (models/hottub1, a Character
+                   Creator rig): dressed for the tub and posed in code like the bartender;
+                   looks at the nearest person; her face plays the model's own clip, blinks
+                   and smiles at you; local only
+  hot_tub_sitter.gd  A second guest (models/hottub3) sitting on the tub's lip with her feet in
+                   the water; extends hot_tub_guest.gd; local only
+  hot_tub_bather.gd  A guest on a bench (models/hottub4, a Mixamo rig): bikini painted on, one
+                   arm on the lip; extends hot_tub_sitter.gd; local only
+  gaze.gd          Where an NPC looks: newcomers first, then people, other guests and spots in
+                   turn
+
+src/drinks/        Real drinks (docs/DETECT_TEST.md)
+  real_drinks.gd   Real drinks (module rd, Settings > Real drinks): the can or cup really in
+                   your bare hand, from the headset's camera, drawn in your hand and your
+                   avatar's
+  drink_tracker.gd The camera detection shared with the Detect Test
+  drink_shapes.gd  The held stand-ins: can, cup, pint glass, phone
+
+src/games/         The games
+  air_hockey.gd, connect_four.gd, basketball.gd
+  gym.gd           The gym's LED scoreboard you run from a scorer's table, and its gravity panel
+src/games/arcade/  The arcade machines
+  arcade_kit.gd    Shared pieces: cabinets with lit marquees, CRT-style SubViewport screens,
+                   synthesized sound effects
+  skeeball.gd      Alley-roll lanes        hoops.gd    Hoop Fever (basketball shooter)
+  gallery.gd       Star Ranch Shootout     pinball.gd  Cosmic Carnival (pinball)
+  maze.gd          Neon Nibbler (maze)     racer.gd    Turbo Streak (sit-down racer)
+
+detect_test/       The Detect Test APK (build_detect.ps1) and the camera plugin's Kotlin source
+addons/cam_detect/ The camera plugin's Godot side (its .aar is built, not committed)
+art/               The app icon and make_icon.gd, which draws it
+fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
+music/             The jukebox's songs
+models/            The bartender, the hot tub guests, the hands and the skies (see CREDITS.md)
 models/strip_import.gd  Import script for the three guest models: drops the parts they never
                    show, so they aren't in the APK (history item 28)
 models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thumbs.jpg;
                    source/ (not in git) keeps the downloaded GLBs they came from
-room_cull.gd       Hides what's in rooms you can't see into (only through lined-up doorways)
-hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop lowers your view),
-                   water (refracting only while you're in it), steam, LED strips, bubbling sound, a solid lip, a swim-up bar
-                   (bar_anchor/bar_config feed a second Bartender, prefix "bt2") with a sunken pit you can walk down
-                   into from the lawn, tiki torches, two kegs and cardboard boxes hiding the GUESTS button; "ht_" messages
-hot_tub_guest.gd   A realistic guest sitting in the hot tub (models/hottub1, a Character Creator rig): dressed
-                   for the tub and posed in code like the bartender; looks at the nearest person; her face plays
-                   the model's own clip, blinks and smiles at you; local only
-hot_tub_bather.gd  A guest on a bench (models/hottub4, a Mixamo rig): bikini painted on, one arm on the lip;
-                   extends hot_tub_sitter.gd; local only
-hot_tub_sitter.gd  A third guest (models/hottub3) sitting on the tub's lip with her feet in the water;
-                   extends hot_tub_guest.gd; local only
-gaze.gd            Where an NPC looks: newcomers first, then people, other guests and spots in turn
-net.gd             WebSocket client with reconnect/backoff, JSON + binary messages
-voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamGenerator on
-                   each avatar's head
-server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 188 checks across every system
+                   local relay; 262 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
+server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
+addons/godotopenxrvendors/   Godot OpenXR Vendors plugin 5.1.0 (Meta loader); committed
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
 deploy.ps1         Installs and launches on the Quest over USB or Wi-Fi adb (-Build, -Log, -Wifi)
 screenshot.ps1     Takes a screenshot inside the headset (Oculus metacam) and pulls it
-addons/godotopenxrvendors/   Godot OpenXR Vendors plugin 5.1.0 (Meta loader); committed
-openxr_action_map.tres, export_presets.cfg, project.godot
+vrstats.ps1        Streams the Quest runtime's own numbers (VrApi log) each second: fps,
+                   stale frames, GPU busy and ms, CPU and GPU clock levels, foveation, and
+                   SF, dynamic resolution's scale (-Csv to save a run)
 ```
 
 Ignored and not in git: `.godot/`, `android/` (the Gradle build template is reinstalled by
 build.ps1), `build/`, `tools/` (the Godot executables), `screenshots/`,
-`server/node_modules`, `server/.wrangler`, `quest-ip.txt` (the headset's LAN IP) and
+`server/node_modules`, `server/.wrangler`, `quest-ip.txt` (the headset's LAN IP), `local.env`
+(local debug settings, see section 4) and
 `models/skies/source/` (the downloaded skybox GLBs, 100+ MB).
 
 ---
@@ -163,10 +232,11 @@ build.ps1), `build/`, `tools/` (the Godot executables), `screenshots/`,
 .\deploy.ps1 -Build -Log          # rebuild, install, launch, stream the godot log
 .\screenshot.ps1                  # grab what the headset shows -> screenshots\*.jpg
 adb logcat -d -s godot            # the app prints "Stats: fps, draw calls, ..." every 2 s
+.\vrstats.ps1 [-Csv run.csv]      # the runtime's fps, stale frames, GPU, dynamic resolution scale
 ```
 
-**Desktop (laptop) mode** has no XR. Use WASD and the mouse (click to capture), Q/E to turn and
-M for the menu:
+**Desktop (laptop) mode** has no XR. Use WASD and the mouse (click to capture), Q/E to turn,
+Space to jump and M for the menu:
 ```powershell
 tools\Godot_v4.7.2-stable_win64.exe --xr-mode off --path . -- --solo
 ```
@@ -208,8 +278,44 @@ In play the guests start away (history item 16), but the benchmark brings them o
 Numbers at the tub vary a few fps from run to run with where the idle headset happens to
 point, so compare runs taken back to back.
 
+**Finding what costs frames in the headset**: menu > Debug. Turn on the Performance Monitor
+(lower left of your view: fps, frame time, draw calls, CPU and GPU ms, render target size x
+render scale, and a 10 s graph: green the fps, cyan the resolution as a share of the start,
+dotted lines at 90 and 60 fps), walk to a slow spot, and turn the switches off one at a time
+(see "Debug page" in section 5). The `Stats:` log line also carries the render size now.
+
+**Meta's dynamic resolution** is on: the Meta plugin's project setting
+`xr/openxr/extensions/meta/dynamic_resolution` defaults to true and project.godot doesn't set
+it. The runtime recommends a smaller eye size when the GPU is saturated and frames drop, and a
+bigger one (up to about 1.2x, per Meta's docs) when there's room; the plugin draws into that
+part of the fixed render target each frame (`set_render_region`). Godot gives scripts no way to
+read that region, so the performance monitor's resolution line and cyan graph don't move with
+it; they show "dynres on/off" (this build's setting) instead, and the GPU ms still shows the
+effect. To see the scale, run `.\vrstats.ps1` on the PC while playing: it reads the runtime's
+`VrApi` log line once a second (`SF=` is the scale against the default size, yellow when it's
+under 1; `Fov=` the foveation level; `Stale=` the frames it had to repeat; `App=` our GPU ms)
+and multiplies SF by the render size from the game's `Stats:` line. To compare without it, put
+`DYNAMIC_RESOLUTION=off` in `local.env` and rebuild: `build.ps1` adds the setting as false to
+project.godot for that export only and puts the file back byte for byte afterwards. The app
+reads it at startup, so there's no in-game switch, and the startup log says which it is
+("Meta dynamic resolution: on/off"). Meta's advice is to profile with it off, since it moves
+the numbers. Not yet watched on the headset: whether it engages with this app (MSAA, our
+foveation off) and whether the runtime raises `Fov` first.
+
+**Local debug settings (`local.env`)**: copy `local.env.example` to `local.env` (git ignores
+it). `SPAWN` picks where you first appear: a travel room, a `--shots` view name from
+`main.shot_views()` (`balcony`, `secret_room`, `hot_tub_in`...) or coordinates `x, z[, yaw]` /
+`x, y, z, yaw` (degrees). `HOT_TUB_GUESTS=on|off` brings the guests out or sends them away from
+the start; a room you join with people in it already has its own setting, and that wins.
+`DYNAMIC_RESOLUTION=off` builds without Meta's dynamic resolution (read by `build.ps1`, above).
+The mansion preset's `include_filter` packs `local.env` into the APK when it exists, so rebuild after changing it
+(`.\deploy.ps1 -Build`). Desktop runs read it directly. Tests, `--shots` and `--bench` ignore
+it. The startup log prints what it read (`local.env: ...`). A clean checkout has no
+`local.env`, so it can't leak into someone else's build, but a build from this PC carries
+whatever is in it.
+
 **Two-player test** (run this after any gameplay or network change; it should print
-`188 passed, 0 failed`):
+`262 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -234,26 +340,57 @@ menu (Home page) and press Join.
   fell back to a head-relative space. Settings also has Lower / Standing / Higher eye-height
   buttons.
 - A floating `CharacterBody3D` follows the head. It collides with `LAYER_STRUCTURE` and
-  `LAYER_BLOCKER` (the invisible box that stops you walking into the pool). When it is blocked,
+  `LAYER_BLOCKER` (the invisible box that stops you walking into the pool; `main._pool_gate`
+  turns it off while you're in the air, in the pool or not yet clear of it). When it is blocked,
   the origin shifts back. The left stick walks (relative to where you look); the right stick
   snap- or smooth-turns around the camera.
 - `travel(room)` / `place_at()` teleport. The spawn is the Grand Hall at (0, 0, 4).
 - **Floors above the ground** (the spiral stairs, the upper hallway, the balcony): the body
-  stays level and `main.floor_level` is the height of the floor you're on. Each physics tick
-  `Upstairs.floor_at(body xz, floor_level)` gives it: in the tower, a smooth ramp through the
-  middle of each tread (`ramp`, on whichever turn is nearest your current height);
-  elsewhere the top floor if you're upstairs, else 0. `_set_floor` raises the origin (and the body) by the change, the
-  way the hot tub's `floor_drop` lowers you. `place_at(pos)` with pos.y over 0.5 puts you
-  on the floor nearest that height there (0 otherwise), and `travel_to_friend` lands you on
-  your friend's floor. There's no gravity: the balcony's rails and the hallway's walls stop
-  the body, so the only way up or down is the stairs (or travelling).
+  stays level and `main.floor_level` is the height of your feet. Each physics tick
+  `main._vertical()` works it out from `_base_floor(body xz, floor_level)`, which is
+  `Upstairs.floor_at` plus the hot tub's `floor_drop` and `Mansion.pool_floor` there (the
+  pool's floor, and its ladder's ramp: see Pool in section 5): in the tower, a smooth ramp
+  through the middle of each tread (`ramp`, on the highest turn at most 0.3 m above your feet,
+  so a jump or a fall never lands on the turn overhead); out of the tower the top floor if
+  you're upstairs and over its floor (`over_upper`: the hallway, or the balcony inside its
+  railing), else 0. `_set_floor` raises the origin (and the body) by the change. The body
+  stands at `floor_level - _drop` (the tub's drop lowers only the view, as it always did).
+  `place_at(pos)` stands you on the floor nearest pos.y there, or on a top at about that
+  height (a bar: `jump_*` shots), and `travel_to_friend` lands you on your friend's floor.
+- **Jumping and falling** (history item 30): A or X (`Hand.jump_pressed`, from the
+  `ax_button` action) or Space on the laptop calls `main.jump()`: an upward speed for
+  `JUMP_HEIGHT` 1.35 m under `GRAVITY` 13 m/s² (0.91 s in the air on the flat), unless an arcade
+  machine has the controls. In the air `_vertical` moves your feet along the exact arc for the
+  tick's length (so it's the same at 72, 90 and 120 Hz), falls at most `MAX_FALL` 9 m/s, and
+  stops rising with the eyes `HEAD_ROOM` under a ceiling (a ray up against structure and
+  furniture: the hallway's and the tower's ceilings got colliders for it). You land on the
+  highest support under the body: the floor, or a top on `Kit.LAYER_STAND` found by a ray
+  down from your feet's last height (the Game Room's bar and high tables, the hot tub's
+  counter, the balcony's railing, the air hockey table, the lounge's card table, the patio's
+  umbrella table, the loungers and up their backrests, the cornhole boards; `Kit.add_stand`
+  makes one). On your feet the ray looks 5 cm above them plus however far the body moved that
+  tick (`_stride`), so you stay on a slope up to 45° at any speed. Only LAYER_STAND, not the structure layer: invisible
+  blockers there have tops nothing should land on (the facade's columns' are 4 m up). The
+  body walks through furniture, so you can stand in the bar and jump straight up onto it. On
+  the floor, a floor dropping less than `STEP_DOWN` 0.25 m in a tick is followed (stairs, the
+  tub's steps); more (off the bar, over the railing) and you fall. Landing only stops the
+  fall: no dip or bounce, nothing moves your head that you didn't. You can still jump for
+  `COYOTE` 0.12 s after walking off an edge. Friends see it through the pose sync (the head
+  is the camera's global transform). The body is a capsule from 0.4 to 1.6 m over your feet,
+  so anything a jump lifts its bottom over (the balcony's railing colliders are now as high as
+  its handrail, 0.84 m) can be crossed in the air.
 
 ### Layers (kit.gd)
 - Physics: STRUCTURE 1 (walls and floors; the body collides), FURNITURE 2 (balls and props
-  bounce), BALL 4 (balls and props), UI 8 (laser buttons), BLOCKER 16 (the body only).
+  bounce), BALL 4 (balls and props), UI 8 (laser buttons), BLOCKER 16 (the body only),
+  STAND 32 (invisible tops to land on after a jump: only main's feet ray looks at it).
 - Visual: VIS_INDOOR 1, VIS_OUTDOOR 2, VIS_ALL 3, VIS_BAR_FILL 4 (the swim-up bartender),
   VIS_SECRET 8 (the secret room and its temple front), VIS_UPPER 16 (the tower and hallway,
-  lit only by their own lamps). The **sun only lights VIS_OUTDOOR**,
+  lit only by their own lamps), and the ground floor's rooms: VIS_HALL 32, VIS_GAMES 64,
+  VIS_GYM 128, VIS_LOUNGE 256 (`main._room_layers` gives a visual standing in one room, and
+  touching no other, its room's layer in place of VIS_INDOOR at startup; a lamp in a room lights
+  only its own room's layer plus VIS_INDOOR, see `main._split_lights`). Build indoor things on
+  VIS_INDOOR as before: the swap is automatic. The **sun only lights VIS_OUTDOOR**,
   because it has no shadows and would otherwise shine through roofs. Set `Kit.vis_layers`
   before building outdoor things. Things that move between inside and outside (hands, props,
   fire) use VIS_ALL.
@@ -449,6 +586,40 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   tiled, with a dark waterline band, underwater lights and an omni light. The water plane uses
   `WATER_SHADER` (moving normals, fresnel alpha, sparkles). There is also a ladder and two
   bobbing floats (`_process`).
+- **Getting in and out of the pool** (history item 31): `pool_blocker` stops you walking in,
+  but `main._pool_gate` turns it off while you're in the air, so a jump (off the edge, a
+  lounger, the balcony) takes you in: `Mansion.pool_floor` puts the floor at `POOL_FLOOR`
+  -1.3 m in the shallow end, water drag slows the fall, and
+  `pool.gd` splashes for everyone (`pl_s`, bigger the faster you hit). In the water you can't
+  jump (`main._in_pool`) and the basin's walls keep you in, but between the ladder's rails
+  `pool_floor` is a ramp (eased, from `LADDER_FOOT` 0.9 m into the pool to `LADDER_TOP` 0.5 m
+  out on the coping), so walking at the ladder climbs out, and walking down it from the
+  coping takes you in (no splash). The blocker stays off until you're clear of it, so it never
+  shoves you. The body's capsule starts 0.4 m over your feet and so reaches under the ground
+  as you climb: the west wall's collider has a gap at the ladder, and the paving's and the
+  ground's colliders a notch (`ladder_notch`; props still land there on a furniture-layer
+  collider).
+- **Deep end and swimming** (history item 32): the basin's floor is -1.3 m to z 13.6, slopes
+  down to `DEEP_FLOOR` -3.8 m by z 15.0 (`DEEP_Z`), and stays there to the south wall. In the
+  water `main._vertical` uses `_water_v`: a fall is slowed by quadratic drag (`WATER_DRAG`),
+  and below the float line you rise back up (`BUOYANCY`, at most `RISE` m/s, never slower than
+  0.15 m/s so you do arrive). The float line (`_float_feet`) puts your eyes `FLOAT_EYES` 0.1 m
+  over the water whatever your height, so in the deep end you tread water and in the shallow
+  end you stand where it's shallower than that. You swim by walking (the stick or roomscale).
+  With your eyes under the water, `pool.gd` puts a tinted sphere round the camera (made the
+  first time, after room_cull's startup sort, so it's never culled).
+- **Diving tower** (`dive_tower.gd`, history item 32), south of the deep end: a concrete
+  plinth with a 6 ft (`LOW` 1.83 m) deck and a springboard reaching over the water, and behind
+  it a pier carrying the 20 ft (`HIGH` 6.1 m) platform, which juts out over the deep end.
+  Railings (structure colliders, 1 m) are open only at the ladders and the front. Each ladder
+  is a `DiveTower.Ladder` grabbable (its `grab_distance` is the nearest rail or rung); its
+  rails bend over the top by `OVER` so there's something to hold as you step off.
+  **Climbing** (`main.climb_grab/climb_release/_climb_move`): grip a ladder and your hand
+  stays put; moving the hand moves you the other way (at most `CLIMB_STEP` 0.2 m a tick), with
+  no gravity, stick or turning while you hold on. Swap hands to go on; let go with your feet
+  within `MANTLE` 0.4 m of the top and near its landing and you step onto it, otherwise you
+  fall. Climbing down works the same way. The tops are LAYER_STAND, so jumping off is an
+  ordinary jump; the splash scales with how fast you hit.
 - Pass `--shots` and check the screenshots after layout changes. Coordinates are easy to get
   wrong.
 
@@ -498,6 +669,120 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   the current sky and the hovered one.
 - The ambient light is global, so the night skies (ambient 0.3 instead of 0.45) make the
   indoors a little darker too.
+
+### Debug page and performance monitor (debug.gd, perf_overlay.gd, history item 29)
+- **Local only**: nothing on the page is sent to friends. The switches and the monitor are saved
+  in `settings.cfg` (section `[debug]`), all on (monitor off) at first; the refresh rate and
+  render scale aren't saved, so one that misbehaves is gone after a restart. `--shots` ignores
+  the saved switches; `--bench` keeps them (the startup log lists any that are off).
+- **The page**, top down: Refresh rate (72, 90, 120 Hz), Render scale (100, 85, 70%), then a
+  grid of 4 cm toggles: Perf monitor first, then the switches (lit = on). The info line at the
+  bottom says what's off and how many visuals and lights that hides.
+- **Refresh rate**: `debug.set_refresh_rate(hz)` sets `OpenXRInterface.display_refresh_rate`
+  and `Engine.physics_ticks_per_second` to match (as `main._on_session_begun` does with 90 at
+  the start), if the headset offers it (`available_rates()`; a button it doesn't offer is
+  greyed out, all of them on the desktop). The Quest 3 offers 72, 80, 90 and 120. 120 Hz is
+  8.3 ms a frame against 90's 11.1; 72 is 13.9. `vrstats.ps1`'s FPS column shows the target.
+  `reset()` goes back to 90. Not yet tried on the headset.
+- **The switches** (`Debug.SWITCHES`), each with what it hides:
+  - Fires: every fire's flames, core, embers, spark bursts, rising sparks, ground glow and
+    flickering light (the pit, the fireplace), the tiki torches' flames, burning marshmallows.
+    The logs and coals stay. Group `dbg_fire`.
+  - Smoke, steam: the fires' smoke, the hot tub's steam, the hookah's wisp and every puff
+    breathed out, the secret door's smoke. Group `dbg_smoke`.
+  - Lamps, lights: every OmniLight3D (lamps, chandelier, fires, pool, tub, bar, jukebox,
+    gallery...), not the sun.
+  - String lights: the patio's bulbs, sockets and glows (MultiMeshes) and their two lights
+    (`mansion.string_lights`); the wires stay.
+  - Glow halos: every additive glow sphere (`Kit.halo_mat`, marked with meta `halo`): the
+    string lights', the chandelier's, the door lamps', the torches'.
+  - Multiplayer (key `guests`): the three hot tub guests, hidden and not posed, on this headset only
+    (`hot_tub.set_debug_hidden`; `guests_on` stays shared).
+  - Bartenders: both bartenders' models (`Bartender.visual()`); they still serve.
+  - Tub refraction: the see-through water even on the deck (`hot_tub.no_refract`), so no
+    screen read.
+  - Pool water: the water plane, the floats and the underwater light (`mansion.pool_nodes`).
+  - Splashes: the pool's splash spray (`pool.gd`). Not hidden but never made: with it off a
+    splash makes no particles (it's still heard). Local, like the rest.
+  - Live art: every optical-illusion painting shows its baked still (`mansion.art_still`).
+  - Facade detail: the facade's carving (`mansion.facade_detail`: the merged meshes in
+    `Facade.marble` and `Facade.accent` outside the back wall, and the balusters' MultiMesh),
+    about 82k triangles and 5 draw calls, the most of anything outside. The flat stone skin with
+    its arches, the doorway and the lettering stay. The balcony's floor and railing are part of
+    the marble, so they go too (the chairs float; the floor still holds you).
+  - MSAA: not on/off but a level the button steps through, OFF, 2x, 4x, 8x
+    (`Debug.MSAA_LEVELS`, the viewport's `msaa_3d`; `debug.set_msaa`, `cycle_msaa`). Saved as
+    `msaa_choice`, only when it isn't the project's (the older `msaa_level` was saved every time
+    and is ignored); on (`set_switch("msaa", true)`) and `reset()` mean the project's 2x
+    (4x before history item 34). Godot
+    drops a level the GPU can't do to the highest it can. In the owner's testing (dynamic
+    resolution off) MSAA, the lamps and the hot tub guests were the three things that cost
+    frames; everything else was minor.
+  - Room culling: `room_cull.enabled`.
+- **How things are hidden**: not with `layers` (room_cull.gd owns them) nor `visible` (the game
+  shows and hides things itself, e.g. the tub light). A hidden visual gets
+  `visibility_range_begin = 1e9`, so the renderer culls it before drawing (and culled GPU
+  particles aren't simulated); a hidden light gets a distance fade that ends at 1 mm, so it's
+  culled and lights nothing. Each node remembers which switches hide it (meta `dbg_off`) and
+  its own values (`dbg_vrb`, `dbg_fade`), so overlapping switches (String lights and Glow halos)
+  undo cleanly. Particles and lights made later (a puff, a marshmallow flame) are caught on
+  `node_added`. A new costly thing: put it in a group or a list the switch reads.
+- **The monitor**: a child of the camera, 0.8 m out, lower left, tilted to the eyes. One quad
+  (its texture is the panel and the graph, drawn into an `Image` 4 times a second) and one
+  label: 2 draw calls, no screen reads, a small alpha-blended area. It counts frames itself over
+  each 0.25 s, so the fps is current (Engine.get_frames_per_second() only updates once a
+  second). CPU and GPU ms come from `viewport_set_measure_render_time`, on only while the
+  monitor is. The resolution line is `XRServer.primary_interface.get_render_target_size()`
+  (per eye: OpenXR's recommended size times its render target multiplier) x the viewport's
+  `scaling_3d_scale` = what the 3D is drawn at. Neither changes by itself: the target is fixed
+  for the session and the scale only moves with the Debug page's Render scale (100, 85, 70%).
+  Meta's dynamic resolution (on; section 4) draws into a varying part of that target, which
+  scripts can't read: the label says "dynres on/off" and `vrstats.ps1` shows its scale. Not
+  yet checked on the headset which values the Quest reports.
+
+### Tune page: live sliders for any number (tune.gd, slider3d.gd, history item 30)
+- To tune something on the headset without rebuilding each time, offer it up from its script:
+  `main.tune.add("Section", "Label", obj, "PROP", lo, hi, step)`. `obj.PROP` must be a float
+  `var` (not a const); the code's value at that moment is its default. The menu's Tune tab
+  shows a row per entry, in the order added: its name, - (a step), a slider over lo..hi, +
+  (a step), its value (gold once moved) and Reset (back to the code's value). Six rows show at
+  a time; with more, the column on the right scrolls them (^, a scrollbar to drag: a
+  `Slider3D` stood on its end, v), and rows scrolled out are hidden (so not pressable). The
+  bottom line lists every value that's moved (`PROP value`), and each change is printed
+  (`Tune: Section / Label (PROP) = 0.365 (code: 0.350)`; `adb logcat -s godot`). The Quest's log
+  drops old lines within minutes, so `tune.gd` also keeps every value changed so far in
+  `user://tune.txt`: `adb shell run-as com.homebrew.hangoutmansion cat files/tune.txt` reads it
+  (the APK is a debug export, so `run-as` works).
+- **Moving the menu**: the plain bar under it (`menu.gd`'s `Grip`, a grabbable) takes
+  the menu along with your hand while you hold it (grip, or a fist with a bare hand), kept
+  upright, and leaves it where you let go: say beside a guest, to watch her while you tune.
+  Opening the menu again puts it back in front of you.
+- **Not saved**: a restart goes back to the code's values. The owner reads the values off the
+  page (or the log) and they go into the code; then take the `tune.add` lines out again, or
+  leave them while it's still being tuned.
+- **Sliders** (`Slider3D`, on `LAYER_UI` like `Button3D`): point at one and hold the trigger
+  (or pinch); while it's held `hand.gd` keeps it as `_slider` and moves it to where the laser
+  meets its plane (`drag_to`), even off its ends, until you let go. A press anywhere on the
+  track jumps there.
+- On it now: nothing (the page is empty). An action can pass arguments and name its button
+  (`tune.add_action(..., args, button)`); `hold_fidget` is kept for holding a fidget still while
+  it's tuned. Set with it so far: the hot tub guests' fidget timings (`TEAL_TIMES`,
+  `EDGE_TIMES`, `BATHER_TIMES`) and the swim-up bartender's resting pose (`hot_tub.gd`
+  `bar_config`; history item 30), and before those (history
+  item 30): the teal guest's
+  eyelids, arms, lean, legs, smile (`SMILE_W` 0.25), lips (`MOUTH_OPEN` 0: the head shapes in
+  `MOUTH`, 118/119 upper lip up, 120/121 lower lip down, 123 the upper lip's middle, 127 the
+  jaw, are held at 0, so her lips stay together; found by where each shape moves her face, as
+  the shapes have no names) and suit (`SUIT`, `TUBE_HEM_UP`); the red bather's legs (`LEGS`)
+  and bikini (now yellow: `BIKINI`, and the cut's consts in `BIKINI_SHADER`); the edge guest's
+  legs and arms (set in her `setup`: `SHOULDER_LIFT`, `SHOULDER_FWD`, `ELBOW_OUT`/`ELBOW_BACK`
+  the arm's pole, `LEFT_/RIGHT_HAND_ALONG`, `HAND_OUT`, `HAND_TURN`, `_thigh_top`; the bather,
+  who shares her hand code, keeps the declared defaults) and the shadow over her eyes
+  (`EYE_SHADE` 0.05: her `Eye_Shadows` overlay came near white at 12%, which clouded her irises;
+  it's black now). Every guest's legs read the leg settings declared in `hot_tub_guest.gd`
+  (`LEFT_HIP` and the rest); `_tune_legs(section, ...)` puts all ten on the page again. On a
+  bench (`_legs_on_bench`) the knee is its bend from straight; on the edge it's the shin's
+  swing forward from hanging straight down.
 
 ---
 
@@ -1252,6 +1537,8 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      each mesh (`_blinks`, `_smiles`). Past about 0.6 the smile and several other shapes
      show a dark patch on her cheeks, so keep weights moderate. Her face holds still beyond
      6 m (`FACE_RANGE`).
+   - **Lids down to her irises** (history item 30): her upper lids never sit above the tops
+     of her irises, so she doesn't stare (see that item).
    - **More fidgets**: the guest on the lip now has her own: kicks a foot up out of the
      water (`splash`), tucks her hair behind an ear (`hair`), or stretches both arms up over
      her head (`stretch`, about 3.4 s). The bather's hand on her thigh goes up to her hair
@@ -1328,8 +1615,299 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     wear one of those again, take it out of `strip_import.gd` and its textures out of the
     filter. The APK went from 232.8 to 212.7 MB. Most of what's left of the teal guest (53 MB)
     is her blend shapes.
+29. **Performance tools: a monitor and a Debug page (2026-12-07, branch
+    `performance-optimization`)**. The owner wanted to watch the frame rate and resolution while
+    walking round, and to turn costly things off one at a time from the menu to find what's
+    expensive (the tub area runs at 50–60 fps with the guests out, items 10 and 27). See "Debug
+    page and performance monitor" in section 5.
+   - **Menu**: a sixth tab, Debug (the tabs are narrower, 13 cm). The Settings rows crowded the
+     tab buttons (about 7 mm between them); all Settings and Debug rows now come from
+     `menu._row_y()`, the first starting 2.5 cm under the tabs, 5.2 cm buttons 6.8 cm apart, so
+     everything fits with the hint at the bottom. Nothing had to move off the Settings page.
+   - **Debug page**: Perf monitor On/Off, Render scale 100/85/70%, and thirteen switches in a
+     grid of 4 cm buttons (lit = on), with a line saying what's off and how many visuals and
+     lights that hides (or, with everything on, what the page is for). Later added: Facade
+     detail, MSAA's levels (OFF, 2x, 4x, 8x) in place of on/off, and a Refresh rate row (72,
+     90, 120 Hz; the game had always asked for 90), with the Perf monitor's On/Off row folded
+     into one toggle at the head of the grid to make room.
+   - **What the desktop shows** (draw calls, everything but MSAA and culling off, against the
+     same view with everything on): patio 333 → 275, hot tub deck 172 → 128, lounge fireplace
+     73 → 69. The draw calls aren't the whole story (the flames and glows are overdraw, the
+     guests are posing and skinning, MSAA and the refraction are fill), so the headset's
+     numbers are what count. **Not yet measured on the headset.**
+   - New screenshot views: `menu_settings`, `menu_debug`, `perf` (the monitor after 3 s), and
+     `dbg_patio_off`, `dbg_tub_off`, `dbg_fireplace_off` (every switch but MSAA and culling
+     off, from the `patio`, `hot_tub` and `fireplace` spots: compare them), and
+     `facade_lawn` / `dbg_facade_off` (the house from the lawn, with and without Facade detail).
+   - The test has 194 checks; new: Fires off from the menu hides all of Alice's fire parts and
+     none of Bob's, and on brings them back; Lamps off fades every light but the sun; the fire
+     lights stay off while Fires is off after Lamps is back on; String lights and Glow halos
+     overlapping; Smoke off hides a hookah puff made afterwards; live art; the guests hidden for
+     Alice while still out for Bob; bartenders, pool, refraction and MSAA off and back; the
+     culling unchanged by it all; Bob's switches untouched; the monitor measuring and turning
+     off.
+   - **Meta's dynamic resolution** turned out to be on already (the Meta plugin's setting
+     defaults to true), which the monitor can't see (section 4). Added `vrstats.ps1` (the
+     runtime's `SF=` scale and stale frames from the VrApi log), "dynres on/off" on the monitor
+     and the `Stats:` line, and `local.env` `DYNAMIC_RESOLUTION=off` for a build without it.
+   - The owner's first headset results (dynamic resolution off): the lamps and lights, MSAA and
+     the hot tub guests are what cost frames; the rest is minor. The guests stay (their switch
+     is the way to drop them). MSAA became a level (OFF, 2x, 4x, 8x) and a Facade detail switch
+     was added (the facade's carving, about 82k of the ~510k triangles drawn from the lawn).
+   - With dynamic resolution on, the runtime had the GPU at its top level (5) while lowering
+     the scale to 0.6-0.7: the clocks were already maxed. Godot can ask for faster clocks
+     (`OpenXRInterface.set_cpu_level` / `set_gpu_level`, XR_EXT_performance_settings), but
+     with the GPU at 5 there's no more to give; it might matter with dynamic resolution off.
+30. **Jumping (2026-12-07, branch `jump`)**. The owner wanted A / X to jump, high enough to
+    get up on the Game Room's bar and tables and the hot tub's bar, and over the balcony's
+    railing to drop down to the patio. See "Jumping and falling" in section 5.
+   - **Vertical motion moved into main**: `_vertical()` each tick replaces the plain
+     `_set_floor(Upstairs.floor_at(...))`, and `floor_level` became your feet's height (the hot
+     tub's drop included). The hot tub no longer moves the origin itself (its
+     `_physics_process` and `_applied` are gone): main adds `floor_drop()` to the floor, so a
+     jump into or out of the tub follows one smooth arc instead of the tub's step happening
+     mid-air. The body still stands at the old height in the tub (`floor_level - _drop`), so
+     the tub's blockers work as before.
+   - **What you can stand on**: new `Kit.LAYER_STAND` (32), seen only by main's ray down. Tops
+     on it: the Game Room's bar (1.11 m, `mansion._bar`), its three high tables (1.10 m discs,
+     `_stand_disc`), the swim-up counter (`hot_tub._build_bar`, 0.48 m over the lawn, 1.1 m over
+     the tub's floor) and the balcony's railing (its colliders are on STRUCTURE and STAND).
+     Other furniture (sofas, the arcade cabinets, the air hockey table) is still walked through.
+   - **The balcony**: its railing's colliders were 1.4 m high; now 0.84 m, the handrail's
+     height (`Upstairs.RAIL_H`), so a jump clears them. `Upstairs.floor_at` used to give the
+     top floor anywhere once you were up there; now only over the hallway or the balcony
+     inside its railing (`over_upper`, `BALCONY_RECT`), so past the railing you fall the 6.2 m
+     to the patio (about 1 s, at most 9 m/s; a jump over the railing is 1.6 s in the air, up and down). `travel_to_friend`'s wall check moved from
+     1 m to 0.6 m over the floor so it still sees the lower railing.
+   - **The swim-up counter**: the blocker under it was 2.5 m high, filling the space you'd
+     stand in. Now it stops 0.4 m over the counter (the body of someone standing on it clears
+     it, someone in the water doesn't), and a 4 cm one, 2.5 m high, runs along the pit side so
+     nobody walks off the counter into the bartender's pit (people in the pit reach 4 cm less
+     far over the counter).
+   - **Ceilings**: the hallway's and the tower's ceilings got structure colliders so a jump
+     up there stops with the eyes 15 cm under them (the hallway is 3 m high; the jump would
+     have put your eyes at 2.95 m). Thrown props now bounce off them too.
+   - New screenshot views: `jump_bar`, `jump_table`, `jump_tiki`, `jump_rail` (standing on
+     each). A view's y now also stands you on a top at about that height.
+   - The test has 214 checks (15 new): the jump's height and time the same at 72, 90 and 120 Hz;
+     A jumps, Bob sees Alice go up, no second jump in the air, none while an arcade machine has
+     the controls; a running jump onto the bar, walking along it, Bob seeing her up there,
+     dropping off its front; onto a high table and off; from the water onto the tiki counter,
+     not into the pit, back into the water; stopped by the balcony's railing, then over it and
+     down to the patio in one smooth fall; stopping under the hallway's ceiling.
+   - **Not yet tried on the headset**: how the jump and the 6 m fall feel (comfort), and
+     whether 1.35 m is too floaty or too much. The constants are at the top of main.gd.
+31. **More to jump on, and into the pool (2026-12-07, branch `jump`)**. The owner wanted to
+    jump onto the cornhole boards, the patio table and loungers, the card table and the air
+    hockey table, to jump into the pool and climb out by its ladder; a diving board with its
+    own ladder is next. See "Jumping and falling" and "Getting in and out of the pool" in
+    section 5.
+   - **New tops** (`Kit.add_stand`, which `_stand_disc` now uses): the air hockey table (0.8 m,
+     the whole table), the card table (0.75 m), the patio's umbrella table (0.76 m; standing on
+     it your head is in the umbrella), each lounger's pad (0.42 m) and its 37° backrest, and
+     each cornhole board (on the board node, so it slopes with it). A bare-hand jump gesture
+     isn't wanted.
+   - **Slopes**: the feet ray looked 5 cm up, so a quick step up the backrest (more than 5 cm
+     rise in a tick) dropped you through it. It now also looks up by the tick's stride.
+   - **The pool**: `Mansion.pool_floor`, `pool_blocker` and `main._pool_gate`, the ladder's
+     ramp and the collider gap and notch for it, water slowing the fall, no jumping in the
+     water, and `pool.gd` (module `pl`): a crown of white spray, drops and foam (GPU
+     particles, made per splash and freed) and a synthesized splash. A splash is sent by the
+     one who jumps in.
+   - New screenshot views: `pool_in` (standing in the pool facing the ladder), `pool_splash`,
+     `on_lounger`, `on_air_hockey`, `on_cornhole`.
+   - The test has 231 checks (17 new): onto each new top, up the backrest and off, onto a
+     cornhole board and up its slope; the pool's blocker stops a walk in, a jump takes you in
+     and to its floor with the water slowing you, a splash Bob sees too, Bob seeing you
+     standing in the water, no jumping out, the wall holding you, up the ladder and out in an
+     even climb, the blocker back once you're out, and walking in down the ladder; the Debug
+     page's Splashes off (no spray or particles for Alice, Bob still sees it) and back on.
+   - **Debug switch "Splashes"**: off, `pool.gd` makes no spray at all (`spray_on()` reads
+     `debug.on["splashes"]`; no particles are made, rather than hidden), but the splash is
+     still heard. The Debug page's switches now fill a 5 x 3 grid.
+   - **Not yet tried on the headset**: how the ramp up the ladder feels (it's a walk up a 45°
+     slope, not a climb with your hands), the splash's look and sound, and the view with your
+     eyes 0.3 m over the water.
+32. **Diving tower and a deep end (2026-12-07, branch `diving-board`, made from `jump`)**. The
+    owner asked for two heights, 6 ft and 20 ft, a ladder from the ground to the low one and
+    another from it to the high one, climbed by hand, and a deep end you sink into and float
+    up from. See "Deep end and swimming" and "Diving tower" in section 5.
+   - `dive_tower.gd` (new): the tower, springboard, railings and the `Ladder` grabbables.
+   - main.gd: climbing (`_climb`, `_climb_anchor`, `climb_grab`, `climb_release`,
+     `_climb_move`), swimming (`_water_v`, `_float_feet`; `WATER_SINK` is gone).
+   - mansion.gd: the deep end (`DEEP_FLOOR`, `DEEP_Z`, a sloped floor box, walls 3.8 m deep
+     except the shallow north one), lane lines split, the underwater light moved deeper.
+   - pool.gd: the underwater tint.
+   - New screenshot views: `dive_tower`, `dive_ladder`, `dive_top`, `dive_board`, `pool_under`.
+   - The test has 242 checks (11 new): letting go halfway down a ladder drops you, up the low
+     ladder and onto its deck (Bob sees her there), back down, up both ladders to the
+     platform, off it into the deep end (under, then floating with eyes 0.1 m over the water,
+     Bob sees the splash), no jumping out of the water, swimming to the shallow end, and off the
+     springboard.
+   - **Not yet tried on the headset**: the climb (hand speed, `CLIMB_STEP`, the mantle at the
+     top), comfort of the 6 m drop, the sink and float timing (about 4 s from the platform),
+     and the underwater tint.
+33. **The teal guest's lids (2026-12-07, branch `QOL-improvements-dec-7`)**. The owner found
+    the hot tub guest in teal (`hot_tub_guest.gd`) unsettling when her eyes turned down: her
+    lids stayed fully open, showing white over her irises. Her head aims at what she looks at
+    from its pivot, below and behind her eyes, so up close her eyes end up turned down in
+    her head, and the clip sometimes opens her lids wider too. The rule: her upper lids are
+    always at least down to the tops of her irises (a touch over).
+   - `_lid_setup` finds, per eye, the middle of the upper lid's edge (the head vertex nearest
+     the eye that the blink moves most, within a tenth of the eye's radius of its middle;
+     vertex 3483 on her left), how each shape the clip moves shifts it (read once from the
+     head mesh's blend shapes, about 40 ms), and the eye's centre and radius.
+   - Each frame `lid_floor` puts the edge where the clip's shapes have it, with her head as
+     posed, and the top of the iris where her eye now points (`IRIS` rad from the eye's
+     centre line), and gives the least blink weight that brings the edge `LID_OVER` (a share
+     of the eye's radius) over it, at most `LID_MAX`. `_face_update` uses that or the clip's
+     weight, whichever is more, with a blink on top. Looking up or ahead it usually does
+     nothing. First set from close-ups (0.35, 0.02, 0.7); the owner then set them on the
+     headset with the Tune page: **`IRIS` 0.28, `LID_OVER` 0.03, `LID_MAX` 0.7** (consts again,
+     off the page).
+   - New screenshot view `tub_guest2_eyes`: her face from half a metre, a little above her
+     eyes, zoomed in (the other guests' fidgets held off). Before the rule it showed white
+     over both irises.
+   - **Tune page** (the owner's ask, to set these on the headset and reuse for later tuning):
+     `tune.gd`, `slider3d.gd`, a seventh menu tab (the tabs narrowed to 11.2 cm), and slider
+     drags in `hand.gd`; see "Tune page" in section 5. New screenshot view `menu_tune`.
+   - Then (the owner's next ask) on the Tune page: the teal guest's shoulders, elbows and lean,
+     to make her look more comfortable, and the red bather's hips and knees, each leg on its
+     own; the page scrolls past six rows; and a grab bar under the menu to move it.
+   - The test has 205 checks (6 new): with her eyes on a spot close in front and above them,
+     both lids are over their irises, which the clip alone would leave 15% of the eye's
+     radius above them; the Tune page lists the guests' numbers, + steps one, the slider's end
+     gives its top and her elbow moves, Reset goes back; the bather's knee moves her foot;
+     eleven rows scroll six at a time (v, and the scrollbar to its end); and the grab bar
+     carries the menu upright.
+   - Set on the headset and saved: the red bather's legs (`hot_tub_bather.gd`'s `LEGS`) and the
+     teal guest's arms and lean (`ARM_SHRUG` 0.06, `ARM_BACK` 0.35, `ARM_ELBOW_IN` 0.1,
+     `ARM_WRIST_IN` -0.055 as consts, `LEAN` 0.1). Then leg sliders for the other two guests (one
+     shared leg code for all three), and `user://tune.txt`, since the Quest's log had dropped the
+     values before they were read.
+   - Then: the other two guests' legs set (read from `user://tune.txt` on the headset, which
+     worked) and off the page, the teal guest's lean a const again. **Settings > Hand moving**
+     (On/Off, saved as `comfort/hand_moving`; `main.hand_moving`): off, `hand.gd` starts no
+     pinch-drag, so bare hands no longer move or turn you (the owner kept moving by accident
+     after setting the controllers down); pinching buttons, the menu and grabbing still work.
+     The mic's level bar moved up beside the voice chat buttons to make room. Next on the Tune
+     page: the teal guest's smile, lips and suit, the red bather's bikini, the edge guest's
+     hands, and the edge guest's eyes made clear (her `Eye_Shadows` veil black instead of near
+     white). New screenshot view `tub_sitter_eyes` (as `tub_guest2_eyes`, for the edge guest).
+   - Then those set on the headset too (smile 0.25, lips kept together, a bluer teal, a yellow
+     bikini, the edge guest's arms and eye shadow), and the Tune page empty again.
+   - New fidgets: the edge guest leans well forward for 4.5 to 6.5 s (`hot_tub_sitter.gd`:
+     `LEAN_HIP`, `LEAN_SPINE`, her hands sliding `LEAN_SLIDE` down her thighs); the teal guest
+     crosses her arms in the water for 6 to 9 s (`_hug`: each arm from its rest pose by
+     `_reach`, now in `hot_tub_guest.gd` with `_roll`, wrists to `HUG_TOP`/`HUG_UNDER`, hands
+     round the other forearm, blended bone by bone from the pose on the lip; her `L_/R_Breast`
+     bones pressed in and up by `HUG_SQUEEZE`, and the tube top, skinned to the nearest body
+     vertices, follows). `FIDGET_LONG` holds the long fidgets' lengths. New screenshot views
+     `tub_sitter_lean`, `tub_guest2_hug`, `tub_guest2_hug_side`.
+   - The Tune test now checks the page's workings on its own probe numbers (what's on offer put
+     aside), plus Hand moving and the two new fidgets. Three checks were loosened to accept the
+     values set on the headset (the owner's call): the edge guest's kick need only lift her foot
+     1.5 cm (her left shin swings back 24.5 degrees, so it lifts 2 to 6 cm, by where the swing
+     is), her toes may come within 1 cm under the bench's top, and the teal guest's smile need
+     only pass 0.2 (it's 0.25).
+   - Then the new fidgets on the Tune page: **buttons** (`tune.add_action(section, label,
+     target, method)`: a row with "Start / stop" before the numbers) that start a fidget and
+     hold it at its fullest (`hold_fidget`, `_fid_hold`), pressed again let it finish; the edge
+     guest's lean in degrees (`LEAN_HIP`, `LEAN_SPINE`, `LEAN_HEAD`, `LEAN_SLIDE`) and the teal
+     guest's crossed arms (`_tune_hug`: shoulders, upper back, elbows, each wrist's spot, finger
+     curl, each hand's roll, wrist bend, chest). 208 checks.
+   - The first headset values for both saved as the defaults (the sliders stay), plus two more
+     sliders: the teal guest's waist bend while her arms are crossed (`HUG_WAIST`) and the edge
+     guest's height on the ledge (`SEAT_H`, was a const), and her own height while she leans
+     (`LEAN_SEAT_H`: `_pose` eases from one to the other by the lean's weight). Then the last values saved as consts
+     (the edge guest sits at 0.07 m, 0.05 m while leaning) and the sliders and buttons taken
+     off. With them the fidget check fails (her wrists no longer cross, the lean's slide is
+     about 0) and `_test_tune` stops at its fidget buttons (none left). The owner chose to drop
+     that fidget check and the buttons' check.
+   - Then fidget timing on the Tune page: a fidget now eases in, holds and eases out for set
+     times (`FIDGET_TIME`, `FIDGET_TIME_SHORT`: the old random lengths' middles, now without
+     the randomness), each guest's own on the page with a Play button; and the bartenders'
+     resting pose sliders. `_test_tune` checks both instead (still 208 checks).
+   - Then those values saved and the page cleared: each guest has her own timing table
+     (`TEAL_TIMES` in hot_tub_guest.gd, `EDGE_TIMES`, `BATHER_TIMES`; her setup sets
+     `_fid_times`), and each time a fidget starts each of its three phases is stretched or
+     shortened by up to 30% (`FIDGET_VARY`). The swim-up bartender's pose is in `bar_config`
+     (the indoor one keeps the defaults). `_test_tune`'s first two checks (the fidget and
+     bartender sliders) went with them, and the "fidget more" check now holds each fidget
+     (`hold_fidget`) and waits for its slowest possible ease-in (`_fid_in`) before measuring,
+     as the random timing made a fixed wait flaky. 206 checks.
+   - Eye colours: the teal guest's eyes are a soft hazel and the bather's a soft grey-blue,
+     recoloured in their shaders (`IRIS_GLSL` in hot_tub_guest.gd: inside the iris's disc on
+     the image, the colour takes the hue and saturation of `TEAL_EYES` / `BATHER_EYES`, the
+     pattern's light and dark scaled to their brightness, darker at the rim). The teal guest's
+     eyes and corneas use `IRIS_SHADER` (the corneas, opaque and a little larger, are what
+     shows); the bather's eyeballs are painted on her body's image, so her body shader does it
+     (the face and hair image has only the sockets). Set on the headset with the Tune page,
+     then the page cleared. (First tried as recoloured copies of the images, made offline; the
+     shader replaced them so the colours could be tuned live.)
+   - (Screenshots: any hot tub view taken just before `menu_tune` leaves the menu low in its
+     shot; on its own it's right. Not looked into.)
+   - **Not yet tried on the headset**: the Hand moving switch, the new fidgets, dragging a slider and the grab
+     bar with real hands (the test drives them directly).
+34. **Code review and lossless optimizations (2026-12-08, branch `code-review-dec-8`)**. The
+   owner asked for a top-to-bottom review, and for anything that makes the lights, the hot tub
+   guests, the tub's refraction or MSAA cheaper without changing how things look or work.
+   Measured with scratch scripts on the PC (light census, guest timings, screenshot diffs).
+   - **Lights split indoor / outdoor** (`main._split_lights`): every light was on both the
+     indoor and outdoor layers, so an indoor lamp lit the lawn and the facade through the walls
+     wherever its range reached (for nothing: the walls hide it, and there are no shadows).
+     Each light now keeps only its own side's layer. The lit area summed over every light fell
+     from about 1.68M to 0.77M m², and meshes with more than 8 lights in reach from 49 to 12.
+     The `--shots` views are unchanged, except a faint glow from the hall's chandelier that
+     had reached the balcony through the wall.
+   - **Hot tub guests' hands on the lip** (`hot_tub_guest._on_lip`): a brute-force search
+     (0.005 rad steps, then refining) became an exact solve (the lip is a circle, so where a
+     reach sphere meets it is one `acos`), falling back to the old search (`_on_lip_search`) in
+     the rare case it has no single answer. The guests' scripts went from about 2.7 to 0.9 ms
+     a frame on the PC, the poses the same.
+   - **Buttons sleep**: all ~260 `Button3D`s ran `_process` every frame; now only while hovered
+     or flashing after a press.
+   - **Remote props** skip moving when already at their last received spot; **the jukebox's
+     light** is hidden while it's silent (at zero energy the renderer may still count it
+     against nearby meshes' 8-light limit).
+   - Then four the owner OK'd though they could change the look a little:
+     - **Matte lighting** (`Kit.SAFE_LIGHT_MATTE`, for built-in materials with roughness 0.7 or
+       more and metallic 0.1 or less): from lamps, the diffuse plus a flat sheen (MATTE_SHEEN
+       times Schlick's Fresnel for the view) in place of the GGX highlight; from the sun, the
+       full GGX. Plain diffuse (tried first) left the dark ceilings and green walls visibly
+       darker, and dropping the sun's specular darkened the lawn and paving. With the sheen at
+       0.075 (0.05 to 0.3 tried) the indoor views match the old ones to under 1/255 on average.
+       Also no risk of black squares: the sheen needs no half vector. (Considered: running the
+       full GGX at half precision for these. Not needed once they don't run it for lamps.)
+     - **Each room's own lamps** (`main._room_layers`, `_split_lights`): what stands in one
+       ground-floor room is lit only by that room's lamps (plus anything on VIS_INDOOR: what
+       spans rooms, moves, or is made later). Light-instance pairs 2231 to 1916, lamp light
+       reaching other rooms' things 63,600 to 5,100 m², and meshes with more than 8 lamps in
+       reach 12 to 0. That last fixed the bar: the games room's merged meshes had 13 in reach,
+       the renderer dropped some, and the bar's own warm lamp was among them; it now shows.
+       Otherwise the screenshots barely change (the chandelier no longer lights the far side
+       of a wall).
+     - **MSAA 2x** (was 4x; `project.godot`). The Debug page's level is now saved
+       (`msaa_choice`) only when it isn't the project's, so a headset that never picked one
+       follows the project (the old `msaa_level` was saved every time and is ignored).
+     - **The teal guest's face** is set every other frame (`FACE_EVERY`), its timers still
+       every frame.
+   - The two untracked `.uid` files (`pool.gd.uid`, `dive_tower.gd.uid`) were never in any
+     commit: Godot wrote them on the first project scan after the `jump` and `diving-board`
+     branches had been committed, so they need committing once.
+   - Docs and comments: main.gd's header (rooms, skies, every command-line flag), this file's
+     check count, the imported art, the hand moving setting, avatar.gd's hands, a misplaced
+     comment in hot_tub.gd.
+35. **Scripts sorted into folders (2026-12-08, branch `reorganize-files`)**. The owner found all
+   the scripts in one folder hard to look through. They moved (with their `.uid` files, by
+   `git mv`, so `git log --follow` keeps their history) into `src/`, a folder per part of the
+   game (section 2). Names unchanged. Every `preload` path, `main.tscn` and the tests were
+   updated; assets, tests, the PowerShell scripts and the project files stay where they were.
+   Checked by loading every script and rendering every `--shots` view against the shots from
+   before the move. Other branches that add `preload` lines need the new paths when they are
+   merged (the paused `detect-test`).
 
-29. **Real drinks (2026-12-07, branch `detect-test`)**. The can, cup or glass you're really
+36. **Real drinks (2026-12-07, branch `detect-test`)**. The can, cup or glass you're really
     holding shows in your bare hand, and in your avatar's hand for friends. Worked out first in
     the Detect Test APK (docs/DETECT_TEST.md: the camera plugin, teaching, the laptop-trained
     model, grip and the hold rules), then moved into the mansion: `drink_tracker.gd` is the
@@ -1345,6 +1923,14 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     glass going when he leaves. `--shots` views `menu_settings` and `real_drinks` (a friend
     holding a can and a glass). Not yet measured on the headset: the frame-rate cost in the
     mansion.
+   - **Main merged in (2026-12-08)**, after items 30 to 35 (the jump, the diving tower, the code
+     review, the scripts sorted into `src/`), so this item comes after them though it began
+     first (it was numbered 29 here, which main used for the Debug page). The drink scripts
+     moved to `src/drinks/`, every path to them and the moved scripts was fixed (the Detect
+     Test's too, and build_detect.ps1's check), build.ps1 builds the camera plugin and then
+     exports with main's dynamic resolution switch, and Settings > Real drinks sits under Hand
+     moving, the page's rows a little tighter (`SET_H`, `SET_STEP` in menu.gd) to fit seven.
+     The test has 262 checks.
 
 ---
 
@@ -1360,7 +1946,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   GPU particles out of view aren't simulated, so a screenshot view must start a burst after
   the camera is in place (see `fire_pit_sparks` in main.gd). Particle turbulence steers the
   velocity toward its noise, so keep its influence tiny on anything meant to fly far.
-- **Quest rendering**: MSAA 4x is on and needs foveation OFF (level 0, dynamic off); MSAA plus
+- **Quest rendering**: MSAA 2x is on (4x until history item 34) and needs foveation OFF (level 0, dynamic off); MSAA plus
   any foveation gives a grey screen. If the headset
   shows something the desktop doesn't, use `screenshot.ps1` plus the Stats log.
 - **Performance**: the Quest 3 is **draw-call bound**.
@@ -1375,7 +1961,8 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   - Use MultiMesh for anything repeated, avoid shadows (all lights have them off), and keep
     transparent overdraw low.
   - Check the Stats log line after big additions (it includes how many visuals the room culling
-    hides).
+    hides). In the headset, menu > Debug has a live monitor and switches that turn costly things
+    off one at a time (history item 29).
   - **Room culling** (`room_cull.gd`, history item 7) sorts visuals into rooms once, at startup,
     by where they are then. A visual that later moves to another room must be a grabbable or be
     created after startup, or it may be hidden while in view. A visual that doesn't fit inside
@@ -1387,6 +1974,21 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     only from upstairs. A visual's level comes from its height at startup.
   - **Screen-reading shaders** (`hint_screen_texture`) are very costly on the Quest with MSAA
     (about 20 fps). The hot tub water only uses one while your head is over its deck.
+  - **Lights**: the mobile renderer lights each mesh with at most 8 omni lights, and every mesh
+    pays in its fragment shader for each light whose range reaches it (on the layers in the
+    light's `light_cull_mask`). `main._split_lights()` (history item 34) takes the outdoor
+    layer off every light inside the house and the indoor layer off every light outside it, so
+    an indoor lamp's reach doesn't light the lawn through the walls; and a lamp in one of the
+    ground floor's rooms lights only that room's things (`main._room_layers`, the layers above),
+    so none has more than 8 lamps in reach and the renderer drops none. A new light that needs
+    to reach both sides must be made after `_split_lights` runs, or have it skipped. Matte
+    materials take the lamps' light cheaply (`Kit.SAFE_LIGHT_MATTE`: diffuse and a flat sheen in
+    place of the GGX highlight; the sun keeps its GGX). A light
+    switched off at runtime should be hidden (`visible = false`, as the hot tub and the
+    jukebox do), not left at zero energy.
+  - **Per-frame scripts**: menu buttons (`Button3D`) sleep (`set_process(false)`) until a laser
+    hovers or presses them. The hot tub guests' hand-on-the-lip solve is exact
+    (`hot_tub_guest._on_lip`), not a search.
 - **Two worlds in one tree in tests**: `tests/_multi.gd` runs two Mains with `own_world_3d`, so
   `get_tree().get_nodes_in_group(...)` returns nodes from both players. Filter with
   `main.is_ancestor_of(node)` or compare `get_world_3d()`.
@@ -1420,14 +2022,15 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - **NPCs in the hot tub**: three guests are in: the bather on the left bench (`hot_tub_bather.gd`,
   history item 11, which replaced the code-dressed base mesh of item 8), the realistic one on
   the back-right bench (`hot_tub_guest.gd`, item 9), and one sitting on the lip
-  (`hot_tub_sitter.gd`, item 10). None of them blink: hottub1's blend shapes are unnamed
-  (`morph_0`…) and the others have none to speak of. Next: idle gestures (a sip from a glass,
-  shifting position now and then), and maybe a fourth guest on the free seats by the stairs.
+  (`hot_tub_sitter.gd`, item 10).
 - Hands still pass through things. Better grab poses per object (wrap fingers around a can)
   would add realism.
 - **Upstairs**: the hallway has no rooms off it yet; doors off its run south (over the lounge)
   or a room over the Grand Hall's south side would fit. A new room up there needs a culling
   room (level 1) in `room_cull.setup()` and its own lamps on VIS_UPPER.
+- **Diving** (history item 32): try the hand-over-hand climb, the 6 m drop and the underwater
+  view on the headset. Ideas: a bounce off the springboard, a slide, swimming strokes with the
+  arms instead of the stick.
 - The cornhole score is only announced, not kept. A scoreboard like basketball's would help.
 - Possibly a forearm or sleeve to the elbow, and a more human avatar body for friends (still a
   capsule and a head sphere).

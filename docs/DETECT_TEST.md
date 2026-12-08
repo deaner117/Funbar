@@ -299,10 +299,10 @@ changing the .kt needs a full `.\build_detect.ps1 -Deploy` (no `-SkipPlugin`).
 |---|---|
 | Android plugin: opens a passthrough camera (Camera2, `horizonos.permission.HEADSET_CAMERA`). The camera thread copies a frame when the detection thread is free; the detection thread runs MediaPipe EfficientDet-Lite0 (80 COCO classes, int8, CPU or GPU), embeds each hand's crop with MobileNetV3-small and finds the nearest taught examples (cosine), and sends boxes, matches and a 400 px preview as Godot signals. Taught examples are saved in the app's files (`taught.bin`) | `detect_test/android_plugin/` (Kotlin, built to `addons/cam_detect/bin/CamDetect.aar`) |
 | Export plugin: adds the AAR, MediaPipe and LiteRT **only** to presets with the custom feature `detect_test` (Detect Test) or `real_drinks` (the mansion's "Quest 3") | `addons/cam_detect/` |
-| Detection core, shared: camera start, projection, crops, voting, grip, sticky holds, where a shape sits in the hand | `drink_tracker.gd` |
+| Detection core, shared: camera start, projection, crops, voting, grip, sticky holds, where a shape sits in the hand | `src/drinks/drink_tracker.gd` |
 | Test scene: room, hands (the mansion's HandModel), panel, preview, readout, Teach buttons | `detect_test/detect_test.gd` |
-| Mansion: Settings toggle, shapes in your hands and friends' avatars' hands, `rd_hold` messages | `real_drinks.gd`, `menu.gd` |
-| Panel and the stand-in shapes (can 66x123 mm, phone 72x150x8 mm, party cup, pint glass) | `detect_test/dt_panel.gd`, `drink_shapes.gd` |
+| Mansion: Settings toggle, shapes in your hands and friends' avatars' hands, `rd_hold` messages | `src/drinks/real_drinks.gd`, `src/ui/menu.gd` |
+| Panel and the stand-in shapes (can 66x123 mm, phone 72x150x8 mm, party cup, pint glass) | `detect_test/dt_panel.gd`, `src/drinks/drink_shapes.gd` |
 | Main scene override for the test build | `project.godot`: `run/main_scene.detect_test` |
 
 Each frame, each tracked hand's palm (4.5 cm out from the palm joint, where a held thing would

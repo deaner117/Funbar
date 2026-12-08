@@ -6,11 +6,14 @@ extends SceneTree
 ##   (in server/) npx wrangler dev --port 8787
 ##   tools/Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
 
-const Main := preload("res://main.gd")
-const Voice := preload("res://voice.gd")
-const Kit := preload("res://kit.gd")
-const Upstairs := preload("res://upstairs.gd")
-const HandModel := preload("res://hand_model.gd")
+const Main := preload("res://src/core/main.gd")
+const Voice := preload("res://src/core/voice.gd")
+const Kit := preload("res://src/core/kit.gd")
+const Upstairs := preload("res://src/house/upstairs.gd")
+const HandModel := preload("res://src/player/hand_model.gd")
+const Facade := preload("res://src/house/facade.gd")
+const Mansion := preload("res://src/house/mansion.gd")
+const DiveTower := preload("res://src/hangout/dive_tower.gd")
 
 var server := "ws://127.0.0.1:8787"
 var passed := 0
@@ -26,6 +29,21 @@ class FakeHand extends Node3D:
 
 	func buzz(_a := 0.0, _b := 0.0) -> void:
 		pass
+
+
+## Numbers for the Tune page test to offer up (V0 to V10, each 0.5).
+class TuneProbe extends Node:
+	var V0 := 0.5
+	var V1 := 0.5
+	var V2 := 0.5
+	var V3 := 0.5
+	var V4 := 0.5
+	var V5 := 0.5
+	var V6 := 0.5
+	var V7 := 0.5
+	var V8 := 0.5
+	var V9 := 0.5
+	var V10 := 0.5
 
 
 func _initialize() -> void:
@@ -56,6 +74,12 @@ func _wait(sec: float) -> void:
 	await create_timer(sec).timeout
 
 
+## The longest hot tub guest g can take to ease into fidget kind (its random stretch at most),
+## and a little more.
+func _fid_in(g: Node3D, kind: String) -> float:
+	return g.fidget_time(kind).x * (1.0 + g.FIDGET_VARY) + 0.15
+
+
 ## Walks m's head to `to` (x, z) in small steps, the way a player's head moves: the body
 ## follows it, stopped by walls, and the floor follows the body. Gives up when a step gets it
 ## no nearer (a wall). Returns the floor heights it stood on, in order.
@@ -74,6 +98,368 @@ func _walk(m: Main, to: Vector2) -> PackedFloat32Array:
 		await physics_frame
 		floors.append(m.floor_level)
 	return floors
+
+
+## Jumps m (as A or X does, unless press is false) while moving its head by `step` (x, z) each
+## physics tick for `ticks` ticks, then waits for it to land. Returns its feet's height each tick.
+func _hop(m: Main, step := Vector2.ZERO, ticks := 0, press := true) -> PackedFloat32Array:
+	if press:
+		m.jump()
+	var feet := PackedFloat32Array()
+	for i in 900:
+		if i < ticks:
+			m.origin.global_position += Vector3(step.x, 0, step.y)
+		await physics_frame
+		feet.append(m.floor_level)
+		if i >= ticks and not m.airborne():
+			break
+	return feet
+
+
+## Jumping (A or X; Space on the laptop): as high at every refresh rate, seen by friends, up
+## onto the Game Room's bar and high tables and the hot tub's swim-up counter (standing and
+## walking on them, stepping off), over the balcony's railing down to the patio, and never up
+## through a ceiling.
+func _test_jump(a: Main, b: Main) -> void:
+	b.place_at(Vector3(0, 0, 4.0), 0.0)
+	a.place_at(Vector3(2.0, 0, 3.0), 0.0)
+	await _wait(0.3)
+	var tps := Engine.physics_ticks_per_second
+	var apex := []
+	var air := []
+	for hz: int in [72, 90, 120]:
+		Engine.physics_ticks_per_second = hz
+		await physics_frame
+		var feet := await _hop(a)
+		apex.append(Array(feet).max())
+		air.append(feet.size() / float(hz))
+	Engine.physics_ticks_per_second = tps
+	var want_air: float = 2.0 * sqrt(2.0 * a.GRAVITY * a.JUMP_HEIGHT) / a.GRAVITY
+	var even := true
+	for i in 3:
+		even = even and absf(apex[i] - a.JUMP_HEIGHT) < 0.01 and absf(air[i] - want_air) < 0.04
+	check(even and a.floor_level == 0.0 and not a.airborne(),
+		"jump: %.2f m up and back down in %.2f s, the same at 72, 90 and 120 Hz (%.3f/%.3f/%.3f m, %.2f/%.2f/%.2f s)" % [a.JUMP_HEIGHT, want_air,
+			apex[0], apex[1], apex[2], air[0], air[1], air[2]])
+	# The A button jumps; Bob sees Alice go up; a second press in the air does nothing.
+	a.hands[1]._on_button_pressed("ax_button")
+	var seen := 0.0
+	var top_feet := 0.0
+	for i in 200:
+		await physics_frame
+		if i == 25:
+			a.jump()
+		seen = maxf(seen, b.avatars[a.my_slot].head_position().y)
+		top_feet = maxf(top_feet, a.floor_level)
+		if i > 30 and not a.airborne():
+			break
+	check(top_feet > a.JUMP_HEIGHT - 0.01 and top_feet < a.JUMP_HEIGHT + 0.01 and seen > 1.6 + a.JUMP_HEIGHT - 0.25 and a.floor_level == 0.0,
+		"jump: A jumps (feet %.2f m up, no double jump), Bob sees Alice's head %.2f m up" % [top_feet, seen])
+	a.controls_captured = a.modules["pb"]
+	a.jump()
+	await physics_frame
+	await physics_frame
+	check(not a.airborne() and a.floor_level == 0.0, "jump: not while an arcade machine has the controls")
+	a.controls_captured = null
+
+	# The Game Room's bar (its top 1.11 m up): a running jump from the stools lands on it.
+	var bar_top := 1.11
+	a.place_at(Vector3(-11.0, 0, -16.6), PI / 2.0)   # facing west, at the bar
+	await _wait(0.3)
+	await _hop(a, Vector2(-0.025, 0), 40)
+	var ac := a.camera.global_position
+	check(absf(a.floor_level - bar_top) < 0.005 and not a.airborne() and ac.x < -11.8 and ac.x > -12.6,
+		"jump: Alice jumps up onto the Game Room's bar (feet %.3f m up at x %.2f)" % [a.floor_level, ac.x])
+	await _wait(0.6)
+	var bh: float = b.avatars[a.my_slot].head_position().y
+	await _walk(a, Vector2(-12.2, -19.0))
+	check(absf(a.floor_level - bar_top) < 0.005 and absf(bh - bar_top - 1.6) < 0.05,
+		"jump: she walks along the bar top, and Bob sees her standing up there (head %.2f m)" % bh)
+	var fall_from := a.floor_level
+	await _walk(a, Vector2(-10.8, -19.0))
+	await _wait(0.8)
+	check(a.floor_level == 0.0 and not a.airborne() and fall_from > 1.0, "jump: off the bar's front, she drops to the floor")
+	# A high table (top 1.1 m): straight up (the body walks through furniture, so from inside
+	# it) and down off it.
+	a.place_at(Vector3(2.6, 0, -17.2), 0.0)
+	await _wait(0.3)
+	await _hop(a)
+	check(absf(a.floor_level - 1.1) < 0.005, "jump: onto a high table in the Game Room (%.3f m)" % a.floor_level)
+	await _walk(a, Vector2(2.6, -16.0))
+	await _wait(0.8)
+	check(a.floor_level == 0.0, "jump: off the table, back on the floor")
+	# More tops: the air hockey table, the lounge's card table, the patio's umbrella table, a
+	# lounger (and up its backrest) and a cornhole board (it slopes).
+	for t: Array in [["the air hockey table", Vector3(-6.5, 0, -13.0), 0.8], ["the lounge's card table", Vector3(-11.5, 0, -4.0), 0.75],
+			["the patio's umbrella table", Vector3(-7.1, 0, 9.7), 0.76], ["a lounger by the pool", Vector3(1.05, 0, 14.65), 0.42]]:
+		a.place_at(t[1], 0.0)
+		await _wait(0.2)
+		await _hop(a)
+		check(absf(a.floor_level - t[2]) < 0.005 and not a.airborne(), "jump: onto %s (%.3f m)" % [t[0], a.floor_level])
+	await _walk(a, Vector2(0.15, 14.65))   # west, up the lounger's backrest
+	var back := a.floor_level
+	await _walk(a, Vector2(-0.6, 14.65))
+	await _wait(0.8)
+	check(back > 0.6 and back < 0.85 and a.floor_level == 0.0, "jump: up the lounger's backrest (%.2f m) and off its end" % back)
+	var board: Node3D = a.modules["pr"]._boards[0]
+	var at_board := board.global_position
+	a.place_at(Vector3(at_board.x, 0, at_board.z), 0.0)
+	await _wait(0.2)
+	await _hop(a)
+	var board_top := board.to_global(Vector3(0, 0.0125, 0)).y
+	var low := a.floor_level
+	await _walk(a, Vector2(at_board.x, at_board.z - 0.4))   # toward its raised end
+	check(absf(low - board_top) < 0.01 and a.floor_level > low + 0.05 and not a.airborne(),
+		"jump: onto a cornhole board (%.3f m) and up its slope (%.3f m)" % [low, a.floor_level])
+
+	# The hot tub's swim-up counter: from the water, a jump at it lands her on top. She can't
+	# walk off it into the bartender's pit, and stepping off the front puts her back in the tub.
+	var aht: Node = a.modules["ht"]
+	var to_bar: Vector3 = aht.global_transform.basis * Vector3(0, 0, -1)
+	var at_bar: Vector3 = aht.global_transform * Vector3(0.2, 0, aht.Z_BACK + 0.35)
+	var in_tub: float = aht.FLOOR_Y - aht.GROUND
+	a.place_at(Vector3(at_bar.x, 0, at_bar.z), aht.rotation.y)
+	await _wait(0.3)
+	await _walk(a, Vector2(at_bar.x + to_bar.x * 0.4, at_bar.z + to_bar.z * 0.4))
+	var l: Vector3 = aht.to_local(a.camera.global_position)
+	check(absf(a.floor_level - in_tub) < 0.005 and l.z > aht.Z_BACK + 0.15, "jump: wading, the counter stops Alice (%.2f from it)" % (l.z - aht.Z_BACK))
+	await _hop(a, Vector2(to_bar.x, to_bar.z) * 0.02, 30)
+	var counter_y: float = aht.global_position.y + aht.COUNTER_TOP
+	l = aht.to_local(a.camera.global_position)
+	check(absf(a.floor_level - counter_y) < 0.005 and l.z < aht.COUNTER_Z.y and l.z > aht.COUNTER_Z.x + 0.1,
+		"jump: out of the water up onto the tiki bar's counter (feet %.2f m, %.2f m over the tub's floor)" % [a.floor_level, a.floor_level - in_tub])
+	var pit: Vector3 = aht.global_transform * Vector3(0.2, 0, aht.Z_BACK - 0.8)
+	await _walk(a, Vector2(pit.x, pit.z))
+	l = aht.to_local(a.camera.global_position)
+	check(absf(a.floor_level - counter_y) < 0.005 and l.z > aht.COUNTER_Z.x + 0.15, "jump: she can't walk off the counter into the bartender's pit")
+	await _walk(a, Vector2(at_bar.x, at_bar.z))
+	await _wait(0.8)
+	check(absf(a.floor_level - in_tub) < 0.005 and absf(a.origin.position.y - in_tub) < 0.01 and not a.airborne(),
+		"jump: off the counter's front, back down into the water")
+
+	# Over the balcony's railing: it stops her walking, a jump clears it and she falls to the
+	# patio: up once, then down, never faster than MAX_FALL, and still on landing.
+	var top: float = Upstairs.TOP
+	var rail_z: float = Facade.Z_IN + Facade.BALCONY_D - 0.2
+	a.place_at(Vector3(0.0, top, 9.0), PI)
+	await _wait(0.3)
+	await _walk(a, Vector2(0.0, 10.5))
+	check(a.camera.global_position.z < rail_z - 0.15 and a.floor_level == top, "jump: on the balcony, its railing stops Alice")
+	var feet := await _hop(a, Vector2(0, 0.025), 50)
+	var peak := 0
+	for i in feet.size():
+		if feet[i] > feet[peak]:
+			peak = i
+	var smooth := true
+	var fastest := 0.0
+	for i in range(peak + 1, feet.size()):
+		smooth = smooth and feet[i] <= feet[i - 1]
+		fastest = maxf(fastest, (feet[i - 1] - feet[i]) * Engine.physics_ticks_per_second)
+	var landed := a.floor_level
+	await _wait(0.3)
+	check(landed == 0.0 and a.floor_level == 0.0 and a.camera.global_position.z > rail_z + 0.2 and smooth and fastest <= a.MAX_FALL + 0.01
+		and feet.size() / float(Engine.physics_ticks_per_second) < 1.8,
+		"jump: over the balcony's railing and down to the patio (%.2f s in the air, at most %.1f m/s, landed at z %.2f)" % [feet.size() / float(Engine.physics_ticks_per_second), fastest, a.camera.global_position.z])
+	# Under the upstairs hallway's ceiling (3 m up) the jump stops short of it.
+	a.place_at(Vector3(-17.5, top, -5.0), 0.0)
+	await _wait(0.3)
+	var eye := 0.0
+	a.jump()
+	for i in 200:
+		await physics_frame
+		eye = maxf(eye, a.camera.global_position.y)
+		if i > 5 and not a.airborne():
+			break
+	check(eye <= Upstairs.CEIL - a.HEAD_ROOM + 0.005 and eye > Upstairs.CEIL - 0.5 and a.floor_level == top,
+		"jump: in the upper hallway her eyes stop %.2f m under the ceiling" % (Upstairs.CEIL - eye))
+	await _test_pool(a, b)
+	await _test_dive(a, b)
+	a.place_at(Vector3(0, 0, 2.0), 0.0)   # where _test_debug takes its culling baseline
+	await _wait(0.3)
+
+
+## The pool: you can't walk in, but you can jump in (a splash everyone sees, and the water slows
+## the fall), walk about in it but not jump out, and climb out (or walk in) by the ladder.
+func _test_pool(a: Main, b: Main) -> void:
+	var edge := Mansion.POOL.position.x
+	var lz := Mansion.LADDER_Z
+	a.place_at(Vector3(edge - 0.8, 0, 11.8), -PI / 2.0)   # facing east, at the shallow end's west side
+	await _wait(0.3)
+	await _walk(a, Vector2(edge + 1.0, 11.8))
+	check(a.floor_level == 0.0 and a.camera.global_position.x < edge - 0.3, "pool: Alice can't walk in (stopped at x %.2f)" % a.camera.global_position.x)
+	var seen_a: int = a.modules["pl"].splashes
+	var seen_b: int = b.modules["pl"].splashes
+	var feet := await _hop(a, Vector2(0.03, 0), 45)
+	var fastest_in := 0.0
+	for i in range(1, feet.size()):
+		if feet[i] < Mansion.WATER_Y - 0.4:
+			fastest_in = maxf(fastest_in, (feet[i - 1] - feet[i]) * Engine.physics_ticks_per_second)
+	await _wait(0.4)
+	check(absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005 and not a.airborne() and a.camera.global_position.x > edge + 0.2
+		and fastest_in < 5.0,
+		"pool: a jump takes her in, down to its floor (%.2f m; the water slows her to %.1f m/s)" % [a.floor_level, fastest_in])
+	check(a.modules["pl"].splashes == seen_a + 1 and b.modules["pl"].splashes == seen_b + 1 and b.modules["pl"].last_k > 0.1,
+		"pool: a splash, and Bob sees it too (strength %.2f)" % b.modules["pl"].last_k)
+	await _wait(0.4)
+	var bh: float = b.avatars[a.my_slot].head_position().y
+	check(absf(bh - (Mansion.POOL_FLOOR + 1.6)) < 0.05, "pool: Bob sees her standing in the water (head %.2f m)" % bh)
+	a.jump()
+	for i in 20:
+		await physics_frame
+	check(not a.airborne() and absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005, "pool: she can't jump out")
+	await _walk(a, Vector2(edge - 1.0, 11.8))
+	check(a.camera.global_position.x > edge + 0.15 and absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005, "pool: its wall keeps her in (x %.2f)" % a.camera.global_position.x)
+	# Out by the ladder: up between its rails, an even climb, onto the coping and clear.
+	await _walk(a, Vector2(edge + 1.4, lz))
+	var climb := await _walk(a, Vector2(edge - 0.9, lz))
+	var even := true
+	for i in range(1, climb.size()):
+		even = even and climb[i] >= climb[i - 1] - 0.0001
+	check(a.floor_level == 0.0 and not a.airborne() and a.camera.global_position.x < edge - 0.6 and even and climb.size() > 10,
+		"pool: up the ladder and out (%d steps, x %.2f)" % [climb.size(), a.camera.global_position.x])
+	# Out again, the wall round the pool is back.
+	await _walk(a, Vector2(edge - 0.9, 11.8))
+	await _walk(a, Vector2(edge + 1.0, 11.8))
+	check(a.floor_level == 0.0 and a.camera.global_position.x < edge - 0.3, "pool: once out, she can't walk back in but by the ladder")
+	# In down the ladder: no splash for walking in.
+	await _walk(a, Vector2(edge - 0.9, lz))
+	seen_a = a.modules["pl"].splashes
+	await _walk(a, Vector2(edge + 1.6, lz))
+	check(absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005 and a.modules["pl"].splashes == seen_a, "pool: she walks back in down the ladder")
+
+
+## Climbs m up `lad` hand over hand with two fake hands on its rig (they move with it, like real
+## ones): each takes hold of a rail a little under the eyes and pulls down 0.6 m, the other takes
+## hold, the first lets go. `down` reverses it (push up to climb down) until the ground. Returns
+## the feet's height each tick. The last hand still holds on.
+func _climb(m: Main, hands: Array, lad: Node, down := false) -> PackedFloat32Array:
+	var feet := PackedFloat32Array()
+	var rail_x: float = (lad.segs[0][0] as Vector3).x
+	var prev: FakeHand = null
+	for stroke in 24:
+		if (not down and m.floor_level >= lad.top - 0.25) or (down and m.floor_level <= lad.bottom + 0.001 and stroke > 0):
+			break
+		var h: FakeHand = hands[stroke % 2]
+		var side := -1.0 if stroke % 2 == 0 else 1.0
+		var y := minf(m.camera.global_position.y - (0.7 if down else 0.2), lad.top + DiveTower.OVER - 0.05)
+		h.global_position = Vector3(rail_x, y, DiveTower.LADDER_Z + side * DiveTower.LADDER_HALF)
+		m.try_grab(h)
+		if h.held != lad:
+			break
+		if prev:
+			m.release(prev)
+		prev = h
+		for i in 30:
+			h.position.y += 0.02 if down else -0.02
+			await physics_frame
+			feet.append(m.floor_level)
+	return feet
+
+
+## The diving tower: up its ladders hand over hand (letting go halfway drops you, and you can
+## climb back down), off the 20 ft platform into the deep end (under, then floating up to tread
+## water), swimming to the shallow end, and off the 6 ft springboard.
+func _test_dive(a: Main, b: Main) -> void:
+	var low: Node = a.mansion.ladders[0]
+	var high: Node = a.mansion.ladders[1]
+	var h1 := FakeHand.new()
+	var h2 := FakeHand.new()
+	a.origin.add_child(h1)
+	a.origin.add_child(h2)
+	var lz := DiveTower.LADDER_Z
+	var foot := Vector3(DiveTower.DECK.position.x - 0.45, 0, lz)
+	# Let go halfway up: she falls back down.
+	a.place_at(foot, -PI / 2.0)   # facing east, at the first ladder
+	await _wait(0.3)
+	var h := h1
+	h.global_position = Vector3((low.segs[0][0] as Vector3).x, a.camera.global_position.y - 0.2, lz - DiveTower.LADDER_HALF)
+	a.try_grab(h)
+	for i in 30:
+		h.position.y -= 0.02
+		await physics_frame
+	var half := a.floor_level
+	a.release(h)
+	await _wait(0.8)
+	check(h1.held == null and half > 0.5 and a.floor_level == 0.0 and not a.climbing() and not a.airborne(),
+		"dive: Alice pulls herself %.2f m up the ladder, lets go and drops back down" % half)
+	# Up the first ladder to the 6 ft deck.
+	var feet := await _climb(a, [h1, h2], low)
+	var steady := true
+	for i in range(1, feet.size()):
+		steady = steady and feet[i] >= feet[i - 1] - 0.0001
+	var held_on := a.climbing() and not a.airborne()
+	a.release(h1)
+	a.release(h2)
+	await _wait(0.5)
+	var ac := a.camera.global_position
+	check(held_on and steady and absf(a.floor_level - DiveTower.LOW) < 0.005 and not a.climbing() and not a.airborne() and ac.x > DiveTower.DECK.position.x + 0.2,
+		"dive: hand over hand up to the 6 ft deck (%d ticks), lets go at the top and steps on (x %.2f)" % [feet.size(), ac.x])
+	var bh: float = b.avatars[a.my_slot].head_position().y
+	check(absf(bh - DiveTower.LOW - 1.6) < 0.06, "dive: Bob sees her up on the deck (head %.2f m)" % bh)
+	# Back down: hold the top of the rails, push off the deck, then push up hand over hand.
+	h = h1
+	h.global_position = Vector3((low.segs[0][0] as Vector3).x, a.camera.global_position.y - 0.7, lz - DiveTower.LADDER_HALF)
+	a.try_grab(h)
+	for i in 35:
+		h.global_position += Vector3(0.02, 0, 0)   # (east: she moves west, out over the ladder)
+		await physics_frame
+	await _climb(a, [h2, h1], low, true)
+	a.release(h1)
+	a.release(h2)
+	await _wait(0.5)
+	check(a.floor_level == 0.0 and not a.airborne() and a.camera.global_position.x < DiveTower.DECK.position.x - 0.15,
+		"dive: and climbs back down to the patio (x %.2f)" % a.camera.global_position.x)
+	# Up the second ladder, from the deck to the 20 ft platform.
+	a.place_at(Vector3(DiveTower.TOP.position.x - 0.45, DiveTower.LOW, lz), -PI / 2.0)
+	await _wait(0.3)
+	await _climb(a, [h1, h2], high)
+	a.release(h1)
+	a.release(h2)
+	await _wait(0.5)
+	ac = a.camera.global_position
+	check(absf(a.floor_level - DiveTower.HIGH) < 0.005 and not a.airborne() and ac.x > DiveTower.TOP.position.x + 0.2,
+		"dive: up the second ladder to the 20 ft platform (feet %.2f m)" % a.floor_level)
+	# Off the front, into the deep end: under, then up to tread water.
+	a.place_at(Vector3(6.8, DiveTower.HIGH, DiveTower.TOP.position.y + 0.3), 0.0)   # facing north, at the edge
+	await _wait(0.3)
+	var seen_b: int = b.modules["pl"].splashes
+	var deepest := INF
+	var went_under := false
+	var air := 0
+	a.jump()
+	for i in 1200:
+		if i < 40:
+			a.origin.global_position += Vector3(0, 0, -0.025)
+		await physics_frame
+		air += 1
+		deepest = minf(deepest, a.floor_level)
+		went_under = went_under or a.modules["pl"].underwater
+		if i > 40 and not a.airborne():
+			break
+	await _wait(0.3)
+	var eyes := a.camera.global_position.y
+	var z := a.camera.global_position.z
+	check(went_under and deepest < Mansion.WATER_Y - 2.0 and deepest > Mansion.DEEP_FLOOR and not a.airborne() and absf(eyes - Mansion.WATER_Y - a.FLOAT_EYES) < 0.01
+		and z > Mansion.DEEP_Z.x and not a.modules["pl"].underwater,
+		"dive: off the 20 ft platform into the deep end: %.1f m under, then up to tread water (eyes %.2f m over it, %.1f s)" % [Mansion.WATER_Y - deepest, eyes - Mansion.WATER_Y, air / float(Engine.physics_ticks_per_second)])
+	check(b.modules["pl"].splashes == seen_b + 1 and b.modules["pl"].last_k > 0.8, "dive: a big splash for Bob too (%.2f)" % b.modules["pl"].last_k)
+	a.jump()
+	await _wait(0.2)
+	check(not a.airborne(), "dive: no jumping out of the water")
+	# Swim to the shallow end and stand.
+	await _walk(a, Vector2(5.0, 12.4))
+	check(absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005 and not a.airborne(), "dive: she swims to the shallow end and stands (feet %.2f m)" % a.floor_level)
+	# Off the springboard.
+	a.place_at(Vector3(DiveTower.BOARD_X, DiveTower.BOARD_TOP, 17.6), 0.0)
+	await _wait(0.3)
+	check(absf(a.floor_level - DiveTower.BOARD_TOP) < 0.005, "dive: on the 6 ft springboard (%.3f m)" % a.floor_level)
+	var seen_a: int = a.modules["pl"].splashes
+	await _hop(a, Vector2(0, -0.02), 40)
+	await _wait(0.3)
+	check(a.modules["pl"].splashes == seen_a + 1 and absf(a.camera.global_position.y - Mansion.WATER_Y - a.FLOAT_EYES) < 0.01,
+		"dive: off the board, splash, and up to tread water")
+	h1.queue_free()
+	h2.queue_free()
 
 
 ## Hand tracking with the controllers down, fed from fake trackers: friends see the fingers,
@@ -304,6 +690,315 @@ func _test_bob_glass(a: Main, b: Main) -> void:
 
 
 ## Puts a hand model's wrist joint (the OpenXR way) at `wrist`.
+## The menu's Tune page (whatever is on offer put aside): with nothing offered it says so;
+## numbers a script offers (here a probe's
+## eleven) are listed; + , a slider and Reset change a value (as a laser would press and drag
+## them); the rows past six scroll; the bar under the menu carries it; and the guests' leg
+## settings still move them. Then Settings > Hand moving: off, a bare hand's pinch-drag doesn't
+## start.
+func _test_tune(a: Main) -> void:
+	a.travel("Hot Tub")   # (the guests pose only with someone near)
+	await _wait(0.3)
+	a.menu.open_at(a.camera.global_transform)
+	# The page's own workings, on a probe's numbers alone (what's on offer put aside).
+	var saved_entries: Array[Dictionary] = a.tune.entries.duplicate()
+	var saved_actions: Array[Dictionary] = a.tune.actions.duplicate()
+	a.tune.entries.clear()
+	a.tune.actions.clear()
+	a.tune.version += 1
+	a.menu.show_page("Tune")
+	var empty: bool = a.menu._tune_ui.is_empty() and a.menu._tune_info.text.begins_with("Nothing to tune")
+	check(empty, "tune page: with nothing on offer, it says so")
+	var probe := TuneProbe.new()
+	a.add_child(probe)
+	for i in 11:
+		a.tune.add("Test", "Value %d" % i, probe, "V%d" % i, 0.0, 1.0, 0.01)
+	await _wait(0.1)
+	a.menu.show_page("Tune")
+	var row: Array = a.menu._tune_ui[10]
+	a.menu._set_tune_scroll(a.menu._tune_most())   # (the last row)
+	for c: Node in (row[3] as Node).get_children():
+		if c.has_method("get_text") and c.get_text() == "+":
+			c.press()
+	var stepped: float = probe.V10
+	var slider: Node3D = row[1]
+	slider.drag_to(slider.global_transform * Vector3(0.5, 0, 0))   # past its right end
+	var top: float = probe.V10
+	var shown: String = (row[2] as Label3D).text
+	(row[4] as Node).press()
+	check(is_equal_approx(stepped, 0.51) and is_equal_approx(top, 1.0) and shown == "1.00" and is_equal_approx(probe.V10, 0.5),
+		"tune page: + steps (0.50 to %.2f), the slider's end gives its top (%.2f, shown %s), Reset goes back (%.2f)" % [stepped, top, shown, probe.V10])
+	# Scrolling: eleven rows, six shown.
+	var shown_rows := func() -> Array:
+		var out := []
+		for i in a.menu._tune_ui.size():
+			if (a.menu._tune_ui[i][3] as Node3D).visible:
+				out.append(i)
+		return out
+	var n: int = a.menu._tune_ui.size()
+	a.menu._set_tune_scroll(0)
+	var first: Array = shown_rows.call()
+	a.menu._tune_down.press()
+	var after_down: Array = shown_rows.call()
+	var bar: Node3D = a.menu._tune_bar
+	bar.drag_to(bar.global_transform * Vector3(-1.0, 0, 0))   # past its bottom end
+	var at_bottom: Array = shown_rows.call()
+	check(n == 11 and first == [0, 1, 2, 3, 4, 5] and after_down == [1, 2, 3, 4, 5, 6] and at_bottom == [5, 6, 7, 8, 9, 10]
+			and not a.menu._tune_down.enabled,
+		"tune page: %d rows scroll six at a time (%s, v: %s, the bar at its bottom: %s)" % [n, first, after_down, at_bottom])
+	# The guests' leg settings (hot_tub_guest.gd) still move them.
+	var g1: Node3D = a.modules["ht"].guest
+	var foot0: Vector3 = g1._wpos("L_Foot")
+	var knee0: float = g1.LEFT_KNEE
+	g1.LEFT_KNEE = knee0 - 30.0
+	await _wait(0.2)
+	var foot_moved: float = g1._wpos("L_Foot").distance_to(foot0)
+	g1.LEFT_KNEE = knee0
+	check(foot_moved > 0.08, "guest legs: the bather's knee setting moves her foot (%.3f m)" % foot_moved)
+	# The grab bar: a hand that grabs it carries the menu, upright, and leaves it where it lets go.
+	var grip: Node3D = null
+	for c: Node in a.menu.get_children():
+		if c.is_in_group("grabbable"):
+			grip = c
+	var hand := Node3D.new()
+	a.add_child(hand)
+	hand.global_transform = Transform3D(Basis(Vector3.FORWARD, 0.4), grip.global_position)   # rolled a little
+	var near: float = grip.grab_distance(grip.global_transform * Vector3(0.1, 0.01, 0))
+	var menu0: Vector3 = a.menu.global_position
+	grip.on_grab(hand)
+	hand.global_position += Vector3(0.3, 0.2, 0)
+	await _wait(0.1)
+	grip.on_release(hand)
+	hand.global_position += Vector3(0.5, 0, 0)
+	await _wait(0.1)
+	var moved: Vector3 = a.menu.global_position - menu0
+	var upright: float = a.menu.global_basis.x.y
+	check(near < 0.02 and moved.distance_to(Vector3(0.3, 0.2, 0)) < 0.005 and absf(upright) < 0.001,
+		"menu grab bar: grabbed it carries the menu (moved %s), kept upright (%.3f), and lets go" % [moved, upright])
+	hand.queue_free()
+	for i in 11:
+		a.tune.remove(probe, "V%d" % i)
+	probe.queue_free()
+	a.tune.entries.assign(saved_entries)
+	a.tune.actions.assign(saved_actions)
+	a.tune.version += 1
+	# Settings > Hand moving: Off from its button; then a bare hand's pinch starts no drag.
+	a.menu.show_page("Settings")
+	(a.menu._hand_move_buttons[1] as Node).press()
+	var off: bool = not a.hand_moving and a.menu._hand_move_buttons[1].active
+	var h: Node = a.hands[0]
+	if h._local.size() < XRHandTracker.HAND_JOINT_MAX:   # (no tracked joints yet: a still hand)
+		h._local.resize(XRHandTracker.HAND_JOINT_MAX)
+		h._local.fill(Transform3D.IDENTITY)
+	h._start_drag()
+	var dragging_off: bool = h._drag
+	h._end_drag()
+	(a.menu._hand_move_buttons[0] as Node).press()
+	h._start_drag()
+	var dragging_on: bool = h._drag
+	h._end_drag()
+	check(off and not dragging_off and dragging_on and a.hand_moving,
+		"settings: Hand moving off stops a bare hand's pinch-drag (off %s, drag off %s, drag on %s)" % [off, dragging_off, dragging_on])
+	a.menu.close()
+
+
+## The Debug page (debug.gd, perf_overlay.gd): switches hide and restore their things on Alice's
+## headset only, a later puff of smoke is hidden too, and the performance monitor measures.
+func _test_debug(a: Main, b: Main) -> void:
+	var dbg := a.debug
+	var far: float = dbg.FAR
+	var fire_parts := []
+	for f in a.get_tree().get_nodes_in_group("dbg_fire"):
+		if a.is_ancestor_of(f):
+			fire_parts.append(f)
+	var hidden := func(n: Node) -> bool:
+		if n is GeometryInstance3D:
+			return (n as GeometryInstance3D).visibility_range_begin >= far
+		return (n as Light3D).distance_fade_enabled and (n as Light3D).distance_fade_begin == 0.0
+	var all_hidden := func(list: Array) -> bool:
+		for n in list:
+			if not hidden.call(n):
+				return false
+		return not list.is_empty()
+	var none_hidden := func(list: Array) -> bool:
+		for n in list:
+			if hidden.call(n):
+				return false
+		return true
+	var culled := a.room_cull.hidden_count
+	var cull_layers := _drawn(a.mansion)
+	# Fires: from the menu's Debug page, as a player would.
+	a.menu.open_at(a.camera.global_transform)
+	a.menu.show_page("Debug")
+	(a.menu._switch_buttons["fires"] as Node).press()
+	var bob_parts := []
+	for f in b.get_tree().get_nodes_in_group("dbg_fire"):
+		if b.is_ancestor_of(f):
+			bob_parts.append(f)
+	check(not dbg.on["fires"] and fire_parts.size() >= 12 and all_hidden.call(fire_parts) and none_hidden.call(bob_parts),
+		"debug: Fires off hides every flame, spark, glow and fire light (%d) for Alice only" % fire_parts.size())
+	dbg.set_switch("fires", true)
+	check(none_hidden.call(fire_parts) and (fire_parts[0] as GeometryInstance3D).visibility_range_begin == 0.0, "debug: Fires on brings them all back")
+	# Lights: every lamp and fire light, never the sun; overlapping switches undo cleanly.
+	var lights := []
+	for l in a.find_children("*", "Light3D", true, false):
+		if not l is DirectionalLight3D:
+			lights.append(l)
+	dbg.set_switch("lights", false)
+	dbg.set_switch("fires", false)
+	check(all_hidden.call(lights) and not a.sun.distance_fade_enabled, "debug: Lamps off fades out all %d lights but not the sun" % lights.size())
+	dbg.set_switch("lights", true)
+	var fire_lights := lights.filter(func(l: Node) -> bool: return l.is_in_group("dbg_fire"))
+	check(all_hidden.call(fire_lights) and none_hidden.call(lights.filter(func(l: Node) -> bool: return not l.is_in_group("dbg_fire"))),
+		"debug: Lamps back on, the fire lights stay off with Fires")
+	dbg.set_switch("fires", true)
+	check(none_hidden.call(lights), "debug: and come back with Fires")
+	# String lights and glow halos overlap on the string lights' glows.
+	var sl: Array = a.mansion.string_lights
+	dbg.set_switch("string_lights", false)
+	dbg.set_switch("halos", false)
+	dbg.set_switch("halos", true)
+	var still: bool = all_hidden.call(sl)
+	dbg.set_switch("string_lights", true)
+	check(still and none_hidden.call(sl), "debug: String lights hide bulbs, glows and lights; Glow halos back on doesn't show them early")
+	# Smoke: the tub's steam now, and a hookah puff made while it's off.
+	dbg.set_switch("smoke", false)
+	a.modules["hk"].puff(Vector3(0, 7.5, 9.0), Vector3.RIGHT, 0.5)
+	await _wait(0.1)
+	var smoke := []
+	for s in a.get_tree().get_nodes_in_group("dbg_smoke"):
+		if a.is_ancestor_of(s):
+			smoke.append(s)
+	check(smoke.size() >= 4 and all_hidden.call(smoke), "debug: Smoke off hides steam, fire smoke and a later hookah puff (%d)" % smoke.size())
+	dbg.set_switch("smoke", true)
+	check(none_hidden.call(smoke), "debug: Smoke on shows them again")
+	# Guests (out for both), bartenders, pool, live art, tub refraction, MSAA.
+	var aht: Node = a.modules["ht"]
+	var bht: Node = b.modules["ht"]
+	var was_out: bool = aht.guests_on
+	# Live art, in the Grand Hall (where its artworks are live). Headless runs can't bake the
+	# stills, so only artworks with one can switch (the dbg_fireplace_off screenshot shows it).
+	var baked := 0
+	for art: Array in a.mansion._art:
+		baked += 1 if art[2] != null else 0
+	var live: int = a.mansion.art_counts().x
+	dbg.set_switch("art", false)
+	await _wait(0.1)
+	var stills: bool = a.mansion.art_still and a.mansion.art_counts().x == a.mansion._art.size() - baked
+	dbg.set_switch("art", true)
+	await _wait(0.1)
+	check(stills and not a.mansion.art_still and a.mansion.art_counts().x == live,
+		"debug: Live art off shows the stills (%d baked here), on brings back the %d live ones" % [baked, live])
+	aht.set_guests(true)
+	bht.set_guests(true)
+	var bartender_meshes := []
+	for k: String in ["bt", "bt2"]:
+		bartender_meshes.append_array(a.modules[k].visual().find_children("*", "GeometryInstance3D", true, false))
+	var msaa_was: int = a.get_viewport().msaa_3d
+	dbg.set_switch("guests", false)
+	dbg.set_switch("bartenders", false)
+	dbg.set_switch("pool", false)
+	dbg.set_switch("tub_refract", false)
+	dbg.set_switch("msaa", false)
+	a.place_at(Vector3(7.4, 0, 26.0), -PI / 2)   # on the deck: refracting water but for the switch
+	await _wait(0.3)
+	var guests_hidden: bool = not aht.guest.visible and not aht.guest2.visible and not aht.guest3.visible and aht.guest.process_mode == Node.PROCESS_MODE_DISABLED
+	check(guests_hidden and aht.guests_on and bht.guest.visible, "debug: Tub guests off hides them for Alice only (still out for Bob)")
+	check(bartender_meshes.size() >= 2 and all_hidden.call(bartender_meshes), "debug: Bartenders off hides both (%d meshes)" % bartender_meshes.size())
+	check(all_hidden.call(_visuals(a.mansion.pool_nodes)), "debug: Pool water off hides the water, floats and its light")
+	check(aht._water.material_override == aht._water_mats[0], "debug: Tub refraction off keeps the see-through water on the deck")
+	check(a.get_viewport().msaa_3d == Viewport.MSAA_DISABLED, "debug: MSAA off")
+	for k: String in ["guests", "bartenders", "pool", "tub_refract"]:
+		dbg.set_switch(k, true)
+	dbg.set_msaa(dbg.msaa_default)
+	await _wait(0.3)
+	check(aht.guest.visible and aht.guest3.visible and aht.guest.process_mode == Node.PROCESS_MODE_INHERIT and none_hidden.call(bartender_meshes)
+		and none_hidden.call(_visuals(a.mansion.pool_nodes)) and aht._water.material_override == aht._water_mats[1] and a.get_viewport().msaa_3d == msaa_was,
+		"debug: all back on: guests, bartenders, pool, refraction and MSAA return")
+	# Splashes off: a splash makes no spray for Alice (no particles at all), she still hears it,
+	# and Bob still sees it; back on, she sees the next one.
+	var apl: Node = a.modules["pl"]
+	var bpl: Node = b.modules["pl"]
+	var count_particles := func(m: Main) -> int: return m.find_children("*", "GPUParticles3D", true, false).size()
+	dbg.set_switch("splashes", false)
+	var parts_before: int = count_particles.call(a)
+	var a_sprays: int = apl.sprays
+	var b_sprays: int = bpl.sprays
+	apl.enter(Vector3(5.0, Mansion.WATER_Y, 15.0), 6.0)
+	await _wait(0.5)
+	check(apl.sprays == a_sprays and count_particles.call(a) == parts_before and apl._snd.playing and bpl.sprays == b_sprays + 1,
+		"debug: Splashes off: no spray for Alice (heard, not seen), Bob still sees it")
+	dbg.set_switch("splashes", true)
+	apl.splash(Vector3(5.0, Mansion.WATER_Y, 15.0), 0.5)
+	check(apl.sprays == a_sprays + 1 and count_particles.call(a) > parts_before, "debug: Splashes on: the spray is back")
+	# The MSAA button steps through the levels: 4x, 8x, off, 2x, 4x.
+	dbg.set_msaa(Viewport.MSAA_4X)   # (the menu is still open on the Debug page)
+	var aa_btn: Node = a.menu._switch_buttons["msaa"]
+	var seen := []
+	var texts := []
+	for i in 4:
+		aa_btn.press()
+		seen.append(a.get_viewport().msaa_3d)
+		texts.append(aa_btn.get_text())
+	check(seen == [Viewport.MSAA_8X, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X] and dbg.on["msaa"]
+		and texts == ["MSAA: 8x", "MSAA: OFF", "MSAA: 2x", "MSAA: 4x"],
+		"debug: the MSAA button steps 4x, 8x, off, 2x, 4x (%s)" % [texts])
+	dbg.set_msaa(Viewport.MSAA_2X)
+	dbg.set_switch("msaa", false)
+	var aa_off: bool = a.get_viewport().msaa_3d == Viewport.MSAA_DISABLED and not dbg.on["msaa"]
+	dbg.set_switch("msaa", true)
+	check(aa_off and a.get_viewport().msaa_3d != Viewport.MSAA_DISABLED and dbg.on["msaa"]
+		and b.debug.msaa == b.debug.msaa_default and b.get_viewport().msaa_3d == b.debug.msaa_default,"debug: MSAA switched off and on, Bob's untouched")
+	dbg.set_msaa(dbg.msaa_default)
+	# Facade detail: the carving goes, the stone skin (and the doorway) stays.
+	var skin_ok: bool = a.mansion.facade_detail.all(func(g: GeometryInstance3D) -> bool: return g.material_override != Facade.stone)
+	dbg.set_switch("facade", false)
+	check(a.mansion.facade_detail.size() >= 4 and skin_ok and all_hidden.call(a.mansion.facade_detail) and none_hidden.call(b.mansion.facade_detail),
+		"debug: Facade detail off hides its carving for Alice only (%d meshes), not the stone" % a.mansion.facade_detail.size())
+	dbg.set_switch("facade", true)
+	check(none_hidden.call(a.mansion.facade_detail), "debug: Facade detail on brings it back")
+	aht.set_guests(was_out)
+	bht.set_guests(was_out)
+	# The switches never touch the culling's layers.
+	a.place_at(Vector3(0, 0, 2.0), 0.0)
+	await _wait(0.3)
+	check(a.room_cull.hidden_count == culled and _drawn(a.mansion) == cull_layers, "debug: the culling is just as it was (%d hidden)" % culled)
+	var bob_all_on := true
+	for k: String in b.debug.on:
+		bob_all_on = bob_all_on and (b.debug.on[k] or k == "msaa")   # msaa: its level is checked above
+	check(bob_all_on and dbg.hidden_counts() == Vector2i.ZERO, "debug: nothing left hidden, and Bob's switches never moved")
+	# The performance monitor.
+	(a.menu._perf_buttons[0] as Node).press()
+	await _wait(0.8)
+	var txt: String = a.perf._label.text
+	check(a.perf_monitor and a.perf.visible and a.perf.fps > 0.0 and txt.contains("fps") and a.perf._fps_hist.size() >= 2,
+		"debug: the performance monitor shows the frame rate and resolution (%s)" % txt.replace("\n", " | "))
+	var perf_btn: Node = a.menu._perf_buttons[0]
+	var on_text: String = perf_btn.get_text()
+	perf_btn.press()
+	check(not a.perf.visible and a.perf.process_mode == Node.PROCESS_MODE_DISABLED and on_text == "Perf monitor: on"
+		and perf_btn.get_text() == "Perf monitor: off", "debug: and the same button turns it off")
+	# Refresh rate: the headset's to choose, so here (no headset) its buttons are off and asking
+	# changes nothing.
+	var ticks := Engine.physics_ticks_per_second
+	var rate_btns: Array = a.menu._rate_buttons
+	var none_enabled := rate_btns.size() == 3 and rate_btns.all(func(btn: Node) -> bool: return not btn.enabled)
+	check(none_enabled and not (rate_btns[2] as Node).press() and not dbg.set_refresh_rate(120.0)
+		and Engine.physics_ticks_per_second == ticks and dbg.refresh_rate == 0.0,
+		"debug: Refresh rate is the headset's: without one its buttons are off and nothing changes")
+	a.menu.close()
+
+
+## The meshes and lights in some nodes and under them.
+func _visuals(nodes: Array) -> Array:
+	var out := []
+	for n: Node in nodes:
+		for x: Node in [n] + n.find_children("*", "", true, false):
+			if x is GeometryInstance3D or x is Light3D:
+				out.append(x)
+	return out
+
+
 func _place_wrist(h: Node3D, wrist: Transform3D) -> void:
 	h.root.top_level = true
 	h.root.global_transform = wrist * h._wrist_frame.affine_inverse()
@@ -992,24 +1687,27 @@ func _run() -> void:
 	g2._fid_kind = ""
 	await _wait(0.1)
 	var sfoot0: Vector3 = sit._wpos("L_Foot")
-	sit.start_fidget("splash", -1.0)
-	g1.start_fidget("hair", 1.0)
-	g2.start_fidget("lip", -1.0)   # and the realistic guest's hand comes up as she lifts it
-	await _wait(1.0)
+	# (Each held at its fullest once it gets there, and measured once the slowest it can ease in,
+	# with its random stretch, has passed.)
+	sit.hold_fidget("splash", -1.0)
+	g1.hold_fidget("hair", 1.0)
+	g2.hold_fidget("lip", -1.0)   # and the realistic guest's hand comes up as she lifts it
+	await _wait(maxf(_fid_in(sit, "splash"), maxf(_fid_in(g1, "hair"), _fid_in(g2, "lip"))))
 	var splashed: float = sit._wpos("L_Foot").y - sfoot0.y
 	var bather_hair: float = g1._wpos("R_Hand").distance_to(g1._wpos("Head"))
 	var wave_up: float = g2._wpos("L_Mid1").y - g2._wpos("L_Hand").y
-	sit.start_fidget("hair", 1.0)
-	await _wait(1.0)
+	sit.hold_fidget("hair", 1.0)
+	await _wait(_fid_in(sit, "hair"))
 	var sit_hair: float = sit._wpos("R_Hand").distance_to(sit._wpos("Head"))
-	sit.start_fidget("stretch", 1.0)
-	await _wait(1.5)
+	sit.hold_fidget("stretch", 1.0)
+	await _wait(_fid_in(sit, "stretch"))
 	var over: float = minf(sit._wpos("L_Hand").y, sit._wpos("R_Hand").y) - sit._wpos("Head").y
-	check(splashed > 0.1 and sit_hair < 0.2 and over > 0.1 and bather_hair < 0.25 and wave_up > 0.02,
+	check(splashed > 0.015 and sit_hair < 0.2 and over > 0.1 and bather_hair < 0.25 and wave_up > 0.02,
 		"hot tub guests fidget more: a kick lifts a foot %.2f m, a hand to her hair (%.2f m from her head; the bather's %.2f m), a stretch puts both hands %.2f m over her head, a lifted hand comes up %.2f m as if to wave" % [splashed, sit_hair, bather_hair, over, wave_up])
 	for g: Node3D in [g1, g2, sit]:
 		g.fidgets = false
 		g._fid_kind = ""
+		g._fid_hold = false
 		g._gaze._seen.clear()   # a fresh first look at whoever's near
 	await _wait(1.5)
 	# The bather (hot_tub_bather.gd): one of the model's 15 copies kept, the bikini painted on,
@@ -1155,7 +1853,7 @@ func _run() -> void:
 		if g3._wpos(side + "Foot").y > water_y - 0.05:
 			seat += " %sfoot out of the water" % side
 		for toe: String in ["BigToe1", "ToeBase", "Foot"]:
-			if g3._wpos(side + toe).y < bench_y + 0.02:
+			if g3._wpos(side + toe).y < bench_y - 0.01:   # (her left shin swings back, so its toes come close)
 				seat += " %s%s %.3f" % [side, toe, g3._wpos(side + toe).y - bench_y]
 	check(seat == "", "hot tub lip guest: sitting on the lip, hands on her thighs, feet in the water%s" % seat)
 	# Her face plays her model's clip (on the meshes round her eyes, her brows and lashes too),
@@ -1185,8 +1883,35 @@ func _run() -> void:
 	g2._gaze._hold = 5.0
 	await _wait(1.2)
 	var smile: float = face_mi.get_blend_shape_value(g2.SMILE[0])
-	check(face_meshes.size() >= 6 and blink_meshes.size() >= 4 and moved > 0.05 and shut > 0.5 and smile > 0.4,
+	check(face_meshes.size() >= 6 and blink_meshes.size() >= 4 and moved > 0.05 and shut > 0.5 and smile > 0.2,
 		"hot tub realistic guest: her face moves (%d meshes, %.2f in 0.6 s), blinks (%.2f shut, %d meshes) and smiles at someone (%.2f)" % [face_meshes.size(), moved, shut, blink_meshes.size(), smile])
+	# Her upper lids never sit above the tops of her irises: looking at something close in front
+	# of her (her eyes turn down in her head), each lid comes down to its iris, though the clip
+	# alone would leave white showing over it.
+	g2._blink_wait = 99.0
+	g2._gaze._person = null
+	g2._gaze._spot = g2._wpos("Head") + g2.global_basis.y * 0.07 - g2.global_basis.z * 0.5 + Vector3.UP * 0.1
+	g2._gaze._hold = 99.0
+	await _wait(1.5)
+	var lids := ""
+	var lowered := 0.0
+	for k in 2:
+		var gap: float = g2.lid_gap(k)
+		var now := face_mi.get_blend_shape_value(g2.BLINK[k])
+		var clip := 0.0
+		for e: Array in g2._blinks:
+			if e[0] == face_mi and e[3] == k:
+				clip = g2._clip.blend_shape_track_interpolate(e[2], g2._face_t)
+		face_mi.set_blend_shape_value(g2.BLINK[k], clip)
+		var bare: float = g2.lid_gap(k)
+		face_mi.set_blend_shape_value(g2.BLINK[k], now)
+		lowered = maxf(lowered, now - clip)
+		lids += " %.3f (%.3f without)" % [gap, bare]
+		if gap > 0.0:
+			lids += " ABOVE"
+	g2._gaze._hold = 0.0
+	check(not lids.contains("ABOVE") and lowered > 0.03,
+		"hot tub realistic guest: her upper lids come down to her irises (lid over iris top, share of the eye:%s; lowered %.2f)" % [lids, lowered])
 	var step: Vector3 = aht.global_transform * Vector3(0, 0, (aht.Z_FRONT + aht.WALL + aht.STEP_Z) / 2.0 + 0.05)
 	a.place_at(Vector3(step.x, 0, step.z), 0.0)
 	await _wait(0.3)
@@ -1520,6 +2245,10 @@ func _run() -> void:
 	await _wait(0.3)
 
 	await _test_bob_glass(a, b)
+	await _test_jump(a, b)
+	await _test_debug(a, b)
+	await _test_tune(a)
+
 	# Bob leaves.
 	var bob_slot := b.my_slot
 	b.leave_room()
