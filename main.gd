@@ -46,6 +46,7 @@ const RoomCull := preload("res://room_cull.gd")
 const Skies := preload("res://sky.gd")
 const Debug := preload("res://debug.gd")
 const PerfOverlay := preload("res://perf_overlay.gd")
+const Tune := preload("res://tune.gd")
 
 const DEFAULT_SERVER := "wss://hangout-mansion.usa-vs-vietnam-relay.workers.dev"
 const SETTINGS_FILE := "user://settings.cfg"
@@ -83,6 +84,8 @@ var modules := {}    # message prefix -> game module
 var room_cull: RoomCull
 ## The Debug page's switches (local, saved) and the performance monitor.
 var debug: Debug
+## Numbers offered up for live tuning on the menu's Tune page (tune.gd).
+var tune: Tune
 var perf: PerfOverlay
 var avatars := {}    # slot -> Avatar
 
@@ -94,6 +97,7 @@ var server := DEFAULT_SERVER
 var client_id := ""
 var snap_turn := true
 var speed_index := 1
+var hand_moving := true   # bare hands: pinch-drag moves and turns you (off: only the sticks do)
 var passthrough := false
 var perf_monitor := false
 var _debug_saved := {}   # the [debug] switches read before the Debug module exists
@@ -149,6 +153,8 @@ func _ready() -> void:
 	voice.main = self
 	voice.muted = _muted_on_load
 	add_child(voice)
+	tune = Tune.new()
+	add_child(tune)
 	_build_games()
 	# local.env HOT_TUB_GUESTS: the guests out or away from the start (before joining a room, whose
 	# own state then wins).
@@ -864,6 +870,7 @@ func load_settings() -> void:
 	client_id = str(cfg.get_value("net", "id", client_id))
 	snap_turn = bool(cfg.get_value("comfort", "snap_turn", snap_turn))
 	speed_index = clampi(int(cfg.get_value("comfort", "speed", speed_index)), 0, SPEEDS.size() - 1)
+	hand_moving = bool(cfg.get_value("comfort", "hand_moving", hand_moving))
 	passthrough = bool(cfg.get_value("view", "passthrough", passthrough))
 	_muted_on_load = bool(cfg.get_value("voice", "muted", false))
 	perf_monitor = bool(cfg.get_value("debug", "perf_monitor", false))
@@ -883,6 +890,7 @@ func save_settings() -> void:
 	cfg.set_value("net", "id", client_id)
 	cfg.set_value("comfort", "snap_turn", snap_turn)
 	cfg.set_value("comfort", "speed", speed_index)
+	cfg.set_value("comfort", "hand_moving", hand_moving)
 	cfg.set_value("view", "passthrough", passthrough)
 	cfg.set_value("voice", "muted", voice.muted if voice else _muted_on_load)
 	cfg.set_value("debug", "perf_monitor", perf_monitor)
@@ -1135,6 +1143,10 @@ static func shot_views() -> Array:
 		["tub_guest_wide", Vector3(5.4, 0, 27.0), -0.87, -0.35],
 		["tub_guest2", Vector3(8.09, 0, 26.43), -2.738, -0.1],
 		["tub_guest2_face", Vector3(8.26, 0, 26.84), -2.738, 0.0],
+		["tub_guest2_hug", Vector3(8.26, 0, 26.84), -2.738, -0.25],
+		["tub_guest2_hug_side", Vector3(8.25, 0, 26.75), -2.38, -0.4, 1.2],
+		["tub_guest2_eyes", Vector3(8.26, 0, 26.84), -2.738, 0.0],
+		["tub_sitter_eyes", Vector3(8.26, 0, 26.84), -2.738, 0.0],
 		["tub_guest2_wide", Vector3(4.6, 0, 28.3), -1.23, -0.3],
 		["tub_guest2_side", Vector3(6.93, 0, 27.03), -PI / 2, -0.15],
 		["tub_sitter", Vector3(7.62, 0, 26.31), 2.42, -0.35],
@@ -1155,6 +1167,7 @@ static func shot_views() -> Array:
 		["tub_sitter_hair", Vector3(7.62, 0, 26.31), 2.42, -0.15, 1.2],
 		["tub_sitter_stretch", Vector3(7.62, 0, 26.31), 2.42, 0.0, 1.2],
 		["tub_sitter_splash", Vector3(7.62, 0, 26.31), 2.42, -0.4, 1.2],
+		["tub_sitter_lean", Vector3(5.48, 0, 27.42), -1.52, -0.65],
 		["lawn_house", Vector3(3.6, 0, 27.0), 0.0, 0.0],
 		["patio_door", Vector3(0.3, 0, 12.0), 0.0, 0.0],
 		["facade", Vector3(0, 0, 36.0), 0.0, 0.2],
@@ -1193,6 +1206,7 @@ static func shot_views() -> Array:
 		["menu_music", Vector3(0, 0, 4.0), 0.0, -0.4],
 		["menu_settings", Vector3(0, 0, 4.0), 0.0, -0.4],
 		["menu_debug", Vector3(0, 0, 4.0), 0.0, -0.4],
+		["menu_tune", Vector3(0, 0, 4.0), 0.0, -0.4],
 		# The performance monitor (lower left), and views with every Debug switch off, each from
 		# the spot of a normal view to compare with (patio, hot_tub, fireplace).
 		["perf", Vector3(0, 0, 4.0), 0.0, -0.05],
@@ -1289,16 +1303,43 @@ func _take_shots(dir: String) -> void:
 		# The hot tub's guests are out for every view but the ones that show them away.
 		if modules.has("ht"):
 			modules["ht"].set_guests(not shot in ["tub_guests_off", "tub_guests_button"])
+		if shot in ["tub_guest2_eyes", "tub_sitter_eyes"]:
+			# The guest in teal looking at you from half a metre, a little above her eyes (so hers
+			# turn down), zoomed in on her face: her upper lids should meet her irises' tops.
+			var g: Node3D = modules["ht"].guest2 if shot == "tub_guest2_eyes" else modules["ht"].guest3
+			for other: Node3D in [modules["ht"].guest, modules["ht"].guest2, modules["ht"].guest3]:
+				if other and other != g:   # (no fidget in front of the camera)
+					other.fidgets = false
+					other._fid_kind = ""
+			for k in 3:   # (she settles toward the camera, which follows her head)
+				var eyes: Vector3 = g._wpos("Head") + g.global_basis.y * 0.07
+				var cam: Vector3 = eyes - g.global_basis.z * 0.5 + Vector3.UP * 0.1
+				var d := eyes - cam
+				place_at(cam, atan2(-d.x, -d.z))
+				camera.position.y = cam.y - origin.global_position.y
+				_pitch = asin(d.normalized().y)
+				camera.rotation.x = _pitch
+				g._blink_wait = 99.0
+				g._blink_t = -1.0
+				g._gaze._seen["me"] = true
+				g._gaze._person = "me"
+				g._gaze._hold = 99.0
+				await get_tree().create_timer(0.7).timeout
+			camera.fov = 16.0
 		if shot.begins_with("tub_fidget"):
 			# Both bench guests mid-fidget (their resting pose is the other tub views).
 			var kick := shot.contains("kick")
 			modules["ht"].guest.start_fidget("kick" if kick else "hair" if shot.contains("hair") else "thigh", 1.0)
 			modules["ht"].guest2.start_fidget("kick" if kick else "lip", -1.0)
 			await get_tree().create_timer(0.9).timeout
-		if shot in ["tub_sitter_hair", "tub_sitter_stretch", "tub_sitter_splash"]:
+		if shot.begins_with("tub_guest2_hug"):
+			# The guest in teal with her arms crossed in the water (her "hug" fidget).
+			modules["ht"].guest2.start_fidget("hug", 1.0)
+			await get_tree().create_timer(3.0).timeout
+		if shot in ["tub_sitter_hair", "tub_sitter_stretch", "tub_sitter_splash", "tub_sitter_lean"]:
 			# The guest on the lip mid-fidget.
 			modules["ht"].guest3.start_fidget(shot.get_slice("_", 2), 1.0)
-			await get_tree().create_timer(1.0).timeout
+			await get_tree().create_timer(2.0 if shot == "tub_sitter_lean" else 1.0).timeout
 		if shot.begins_with("secret_"):
 			modules["sr"].demo("cracked" if shot.begins_with("secret_cracked") else "open" if shot in ["secret_open", "secret_room", "secret_room_back"] else "shut")
 			if shot == "secret_book_open":
@@ -1314,14 +1355,16 @@ func _take_shots(dir: String) -> void:
 			await get_tree().create_timer(1.2).timeout
 		if shot == "menu":
 			menu.open_at(camera.global_transform)
-		if shot in ["menu_travel", "menu_settings", "menu_debug"]:
+		if shot in ["menu_travel", "menu_settings", "menu_debug", "menu_tune"]:
 			if shot == "menu_debug":
 				# A few switches off, so the page shows both states.
 				debug.set_switch("fires", false)
 				debug.set_switch("guests", false)
 				set_perf_monitor(true)
+			if shot == "menu_tune" and not tune.live().is_empty():
+				tune.nudge(tune.live()[0], 3.0)   # one moved, so the page shows both states
 			menu.open_at(camera.global_transform)
-			menu.show_page({"menu_travel": "Travel", "menu_settings": "Settings", "menu_debug": "Debug"}[shot])
+			menu.show_page({"menu_travel": "Travel", "menu_settings": "Settings", "menu_debug": "Debug", "menu_tune": "Tune"}[shot])
 		if shot == "perf":
 			set_perf_monitor(true)
 			await get_tree().create_timer(3.0).timeout   # a few seconds of graph
@@ -1337,7 +1380,7 @@ func _take_shots(dir: String) -> void:
 			modules["jb"].set_zone(2, 8, true)
 			menu.open_at(camera.global_transform)
 			menu.show_page("Music")
-		if shot in ["hot_tub_in", "swim_bar", "swim_bar_night", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
+		if shot in ["hot_tub_in", "swim_bar", "swim_bar_night", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_guest2_hug", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.2   # sitting on a chair, inside the tub
 		if v.size() > 4:
 			camera.position.y = v[4]   # an eye height of its own (up in the air)
@@ -1372,9 +1415,19 @@ func _take_shots(dir: String) -> void:
 			modules["sr"].demo("shut")
 		if shot == "hookah_held":
 			modules["hk"].demo(false)
+		if shot == "menu_tune":
+			for e: Dictionary in tune.live():
+				tune.reset(e)
+		if shot in ["tub_guest2_eyes", "tub_sitter_eyes"]:
+			camera.fov = 75.0   # (Camera3D's default)
+			camera.position.y = 1.6
+			(modules["ht"].guest2 if shot == "tub_guest2_eyes" else modules["ht"].guest3)._gaze._hold = 0.0
+			for other: Node3D in [modules["ht"].guest, modules["ht"].guest2, modules["ht"].guest3]:
+				if other:
+					other.fidgets = true
 		if shot.begins_with("sky") or shot.ends_with("_night"):
 			modules["sky"].set_sky(0, true)
-		if v.size() > 4 or shot in ["hot_tub_in", "swim_bar", "swim_bar_night", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_sitter", "tub_sitter_face"]:
+		if v.size() > 4 or shot in ["hot_tub_in", "swim_bar", "swim_bar_night", "tub_bench", "tub_guest", "tub_guest_face", "tub_guest2", "tub_guest2_face", "tub_guest2_side", "tub_guest2_hug", "tub_sitter", "tub_sitter_face"]:
 			camera.position.y = 1.6
 		for hm in hand_demo:
 			hm.queue_free()

@@ -23,14 +23,100 @@ extends Node3D
 const Kit := preload("res://kit.gd")
 const Gaze := preload("res://gaze.gd")
 const SCENE := "res://models/hottub1/realistic_female.glb"
-const SUIT := Color(0.1, 0.5, 0.58)
-const LEAN := 0.05
+const SUIT := Color(0.0975, 0.5506, 0.65)   # (hue 0.53, saturation 0.85, value 0.65: set on the headset)
+## How she sits: leaning back (rad); her
+## shoulders' lift and how far back they swing (the collarbones' aim, up and back); how far onto
+## the lip her elbows rest (m, from its inner edge); and where her wrists go (m, from the tub
+## wall's inside face: further out bends her elbows more). See _arm_on_lip.
+const LEAN := 0.1
+const ARM_SHRUG := 0.06
+const ARM_BACK := 0.35
+const ARM_ELBOW_IN := 0.1
+const ARM_WRIST_IN := -0.055
+## Legs, in degrees, for all three guests (on the menu's Tune page while they're being set;
+## hot_tub_sitter.gd and hot_tub_bather.gd set their own): each thigh's slope below level; each
+## knee's bend from straight (on a bench, below 0 at first: then the first pose bends it to take
+## the feet near the floor and keeps that; hot_tub_sitter.gd: the shin's swing forward from
+## hanging straight down); the knees' spread apart; how far the toes point (on a bench, past
+## where the floor stops them); each hip's twist (the shin swings in toward the other leg, so
+## one can cross over the other; below 0, out); and each foot's turn about the shin (toes out to
+## her side; below 0, in).
+var LEFT_HIP := 21.5
+var RIGHT_HIP := 15.0
+var LEFT_KNEE := 61.0
+var RIGHT_KNEE := 74.5
+var KNEES_APART := 1.5
+var TOE_POINT := 0.0
+var LEFT_HIP_TWIST := 0.0
+var RIGHT_HIP_TWIST := 0.0
+var LEFT_FOOT_OUT := 0.0
+var RIGHT_FOOT_OUT := 0.0
 ## Materials of parts she doesn't wear in the tub, or that never show (the tongue).
 const LEAVE_OFF := ["Female_T_Shirt", "Denim_shorts", "High_Heels", "Std_Tongue"]
 ## Hair cards and the like: cut out instead of blended.
 const CUTOUT := ["Hair_Transparency", "Scalp_Transparency", "Brow", "Eyelash"]
 ## Thin blended overlays round the eyes (shadow and wetness).
 const OVERLAY := ["Tearline", "Eye_Occlusion"]
+## Her eyes and corneas (the corneas, opaque and a little larger, are what shows): drawn with
+## IRIS_SHADER so their irises take TEAL_EYES.
+const EYES := ["Std_Eye_L", "Std_Eye_R", "Std_Cornea_L", "Std_Cornea_R"]
+## Her iris colour (set on the headset; a soft hazel): hue (0 to 1, round the colour wheel),
+## saturation, and the iris's average brightness. The iris keeps its pattern's light and dark,
+## darker toward its rim, and the pupil stays dark.
+const TEAL_EYES := Vector3(0.18, 0.3, 0.25)
+
+## Recolours the iris in a texture: a disc at iris_c (pixels) of radius iris_r, in an image
+## tex_px in size, whose own average brightness (sRGB) is iris_mean. Used by IRIS_SHADER here and
+## the bather's body shader.
+const IRIS_GLSL := """
+uniform vec2 tex_px;
+uniform vec2 iris_c;
+uniform float iris_r;
+uniform float iris_mean;
+uniform vec3 iris_hsv;   // hue, saturation, average brightness
+
+vec3 iris_tint(vec3 col, vec2 uv) {
+	float d = length(uv * tex_px - iris_c) / iris_r;
+	float w = 1.0 - smoothstep(0.97, 1.04, d);   // (a soft edge into the white)
+	if (w <= 0.0) {
+		return col;
+	}
+	vec3 s = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+	float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+	float v = clamp(lum * iris_hsv.z / max(iris_mean, 0.01), 0.0, 1.0) * mix(1.0, 0.3, smoothstep(0.8, 1.0, d));
+	vec4 k = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+	vec3 p = abs(fract(vec3(iris_hsv.x) + k.xyz) * 6.0 - k.www);
+	vec3 q = v * mix(k.xxx, clamp(p - k.xxx, 0.0, 1.0), iris_hsv.y);
+	return mix(col, pow(q, vec3(2.2)), w);
+}
+"""
+const IRIS_SHADER := """
+shader_type spatial;
+render_mode cull_disabled;
+
+uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float rough;
+""" + IRIS_GLSL + """
+void fragment() {
+	ALBEDO = iris_tint(texture(albedo_tex, UV).rgb, UV);
+	ROUGHNESS = rough;
+}
+"""
+## The teal guest's eye images: 1024 px, the iris at the middle, 128 px across; their irises'
+## own average brightness (the eyes' 0.177, the corneas' 0.160).
+const IRIS_TEAL := {"px": Vector2(1024, 1024), "c": Vector2(512, 512), "r": 128.0}
+static var _iris_shader: Shader
+
+
+## Sets m's (a material with IRIS_GLSL's uniforms) iris: at iris ({px, c, r}), its own average
+## brightness mean, to become hsv (hue, saturation, brightness).
+static func _set_iris(m: ShaderMaterial, iris: Dictionary, mean: float, hsv: Vector3) -> void:
+	m.set_shader_parameter("tex_px", iris.px)
+	m.set_shader_parameter("iris_c", iris.c)
+	m.set_shader_parameter("iris_r", iris.r)
+	m.set_shader_parameter("iris_mean", mean)
+	m.set_shader_parameter("iris_hsv", hsv)
+
 
 var main: Node
 ## Other characters in the tub worth a glance (they have head_position()).
@@ -100,6 +186,17 @@ func _dress() -> void:
 		if mname == "Std_Skin_Body":
 			_fit_tube_top(mi)   # her skin keeps its own material
 			continue
+		if mname in EYES:
+			if _iris_shader == null:
+				_iris_shader = Shader.new()
+				_iris_shader.code = IRIS_SHADER
+			var em := ShaderMaterial.new()
+			em.shader = _iris_shader
+			em.set_shader_parameter("albedo_tex", src.albedo_texture)
+			em.set_shader_parameter("rough", src.roughness)
+			_set_iris(em, IRIS_TEAL, 0.160 if mname.begins_with("Std_Cornea") else 0.177, TEAL_EYES)
+			mi.set_surface_override_material(0, em)
+			continue
 		var m := src.duplicate() as BaseMaterial3D
 		if _matches(mname, CUTOUT):
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
@@ -150,7 +247,7 @@ void fragment() {
 
 const TUBE_GAP := 0.006      # fabric this far off the skin where it touches
 const TUBE_RING := 0.008     # height between the tube's rings
-const TUBE_HEM_UP := 0.05    # the bottom hem, this far above the crease under the bust
+const TUBE_HEM_UP := 0.044   # the bottom hem, this far above the crease under the bust
 const TUBE_TOP_DOWN := 0.03  # the top hem, this far below where it first was (6.5 cm over the bust)
 const TUBE_SIDES := 66
 
@@ -210,9 +307,6 @@ func _fit_tube_top(mi: MeshInstance3D) -> void:
 		y -= 0.004
 	lo = maxf(lo - 0.004, apex.y - 0.1)   # snug under the bust
 	var hi := minf(apex.y + 0.065, armpit - 0.03)
-	# A narrower band (the owner's request): the bottom hem up, the top down.
-	lo += TUBE_HEM_UP
-	hi -= TUBE_TOP_DOWN
 	# The body's blend shapes (unused facial morphs) cost GPU time every frame: drop them.
 	var mat := mi.mesh.surface_get_material(0)
 	var flags := Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS if per == 8 else 0
@@ -220,9 +314,10 @@ func _fit_tube_top(mi: MeshInstance3D) -> void:
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, flags)
 	m.surface_set_material(0, mat)
 	mi.mesh = m
-	_tube_top(mi, pts, torso, bones, weights, per, lo, hi, to_model)
+	# A narrower band (set on the headset): the bottom hem up, the top down.
+	_tube_top(mi, pts, torso, bones, weights, per, lo + TUBE_HEM_UP, hi - TUBE_TOP_DOWN, to_model)
 	if OS.is_debug_build():
-		print("guest tube top: apex %s, %.3f to %.3f (armpit %.3f)" % [apex, lo, hi, armpit])
+		print("guest tube top: apex %s, %.3f to %.3f (armpit %.3f)" % [apex, lo + TUBE_HEM_UP, hi - TUBE_TOP_DOWN, armpit])
 
 
 ## The tube top: its own skinned mesh round her torso from lo to hi (rest-pose heights). At
@@ -491,10 +586,110 @@ func _pose(delta: float) -> void:
 	_turn("Hip", Vector3.RIGHT, LEAN)
 	_turn("Spine02", Vector3.RIGHT, -0.03 + 0.012 * sin(_t * 1.5))
 	for s: float in [-1.0, 1.0]:   # her left is -x
-		_bench_legs(s, 0.12)
-		_arm_on_lip(s)
-	_fidget(delta, [["lip", -1.0], ["lip", 1.0], ["kick", -1.0], ["kick", 1.0]])
+		_legs_on_bench(s)
+		_arm_on_lip(s, ARM_ELBOW_IN, ARM_BACK, ARM_WRIST_IN, ARM_SHRUG)
+	_fidget(delta, TEAL_FIDGETS)
+	if _fid_kind == "hug":
+		_hug(_fid_w(), _fid_s)
 	_look_around(delta)
+
+
+## The arm bones the "hug" fidget moves (each side's, after "L_" or "R_"; those the rig lacks are
+## skipped), fingers included.
+const HUG_BONES := ["Clavicle", "Upperarm", "UpperarmTwist01", "UpperarmTwist02", "Forearm",
+	"ForearmTwist01", "ForearmTwist02", "Hand", "Thumb1", "Thumb2", "Thumb3", "Index1", "Index2",
+	"Index3", "Mid1", "Mid2", "Mid3", "Ring1", "Ring2", "Ring3", "Pinky1", "Pinky2", "Pinky3"]
+## Her arms crossed (the "hug" fidget; its numbers were set on the headset with the Tune page).
+## Where each wrist goes, from the middle between her shoulders (m: x across her body to
+## the other side, y up, z back): the arm on top (it reaches across to the other elbow) and the
+## one underneath (tucked in, its hand round the other forearm).
+const HUG_TOP_X := -0.155
+const HUG_TOP_Y := -0.185
+const HUG_TOP_Z := -0.09
+const HUG_UNDER_X := -0.16
+const HUG_UNDER_Y := -0.175
+const HUG_UNDER_Z := -0.11
+## Where her elbows point (the arms' bend: out to her side, down, back).
+const HUG_ELBOW_OUT := 0.58
+const HUG_ELBOW_DOWN := -1.1
+const HUG_ELBOW_BACK := 1.54
+## Her shoulders (degrees, at the collarbones): lifted, and swung forward; her upper back
+## rounded forward (degrees, at Spine02); and her bend forward at the waist (degrees, at Waist).
+const HUG_SHRUG := -19.0
+const HUG_SHOULDER_FWD := -2.0
+const HUG_HUNCH := -11.0
+const HUG_WAIST := 35.0
+## Her hands: how far the fingers curl round the other forearm (times their relaxed curl), each
+## hand's roll about its forearm (degrees, the one on top and the one underneath) and the bend
+## at the wrist (degrees, toward the palm).
+const HUG_GRIP := 0.55
+const HUG_ROLL_TOP := 91.0
+const HUG_ROLL_UNDER := -13.0
+const HUG_WRIST_BEND := 12.0
+## As her arms cross, her upper arms press her breasts in toward the middle, up and forward (m,
+## at full weight).
+const HUG_SQUEEZE_IN := 0.036
+const HUG_SQUEEZE_UP := 0.015
+const HUG_SQUEEZE_FWD := 0.01
+
+
+## Brings both arms down off the lip into the water and crosses them in front of her waist, each
+## hand holding the other forearm near its elbow, by w (0 to 1: _fid_w); the arm on side s goes
+## on top. Blended bone by bone from the pose on the lip, so it eases in and back out.
+func _hug(w: float, s: float) -> void:
+	if w <= 0.0:
+		return
+	var lip := {}
+	for side: String in ["L_", "R_"]:
+		for bone: String in HUG_BONES:
+			if _b.has(side + bone):
+				lip[_b[side + bone]] = _sk.get_bone_pose_rotation(_b[side + bone])
+	if HUG_WAIST != 0.0 and _b.has("Waist"):
+		_turn("Waist", Vector3.RIGHT, -deg_to_rad(HUG_WAIST) * w)
+	if HUG_HUNCH != 0.0:
+		_turn("Spine02", Vector3.RIGHT, -deg_to_rad(HUG_HUNCH) * w)
+	var mid := (_wpos("L_Upperarm") + _wpos("R_Upperarm")) / 2.0
+	var inv := _sk.global_basis.inverse()
+	for k: float in [s, -s]:   # top arm first
+		var side := "L_" if k < 0.0 else "R_"
+		var top := k == s
+		for bone: String in HUG_BONES:   # from the rest pose
+			if _b.has(side + bone):
+				_sk.set_bone_pose_rotation(_b[side + bone], _sk.get_bone_rest(_b[side + bone]).basis.get_rotation_quaternion())
+		_turn(side + "Clavicle", Vector3.BACK, k * deg_to_rad(HUG_SHRUG))
+		_turn(side + "Clavicle", Vector3.UP, k * deg_to_rad(HUG_SHOULDER_FWD))
+		var off := Vector3(HUG_TOP_X, HUG_TOP_Y, HUG_TOP_Z) if top else Vector3(HUG_UNDER_X, HUG_UNDER_Y, HUG_UNDER_Z)
+		# x across her body: the wrist goes to the other side of the middle.
+		var target := mid + global_basis * Vector3(-k * off.x, off.y, off.z)
+		var pole := global_basis * Vector3(k * HUG_ELBOW_OUT, -HUG_ELBOW_DOWN, HUG_ELBOW_BACK)
+		_reach(side + "Upperarm", side + "Forearm", side + "Hand", target, pole.normalized(), Vector3.FORWARD)
+		# The hand round the other forearm: palm down onto it (the one underneath: palm to her),
+		# rolled and bent at the wrist as set, fingers curled about it.
+		var el := _wpos(side + "Forearm")
+		var wr := _wpos(side + "Hand")
+		var axis := (wr - el).normalized()
+		var cur := _palm_normal(side, k)
+		var want := Vector3.DOWN if top else global_basis.z
+		cur = (cur - axis * cur.dot(axis)).normalized()
+		want = (want - axis * want.dot(axis)).normalized()
+		var roll := cur.signed_angle_to(want, axis) + k * deg_to_rad(HUG_ROLL_TOP if top else HUG_ROLL_UNDER)
+		_rotate(_b[side + "Hand"], Quaternion((inv * axis).normalized(), roll))
+		if HUG_WRIST_BEND != 0.0:
+			var bend := (_wpos(side + "Mid1") - wr).normalized().cross(_palm_normal(side, k))
+			if bend.length() > 0.0001:
+				_rotate(_b[side + "Hand"], Quaternion((inv * bend).normalized(), deg_to_rad(HUG_WRIST_BEND)))
+		_relax_fingers(side, _palm_normal(side, k), HUG_GRIP)
+	for b: int in lip:
+		_sk.set_bone_pose_rotation(b, (lip[b] as Quaternion).slerp(_sk.get_bone_pose_rotation(b), w))
+	for k: float in [-1.0, 1.0]:
+		var bone := ("L_" if k < 0.0 else "R_") + "Breast"
+		if not _b.has(bone):
+			continue
+		var b: int = _b[bone]
+		var p := _sk.get_bone_parent(b)
+		var gp := _sk.get_bone_global_pose(b)
+		gp.origin += _to_sk * (Vector3(-k * HUG_SQUEEZE_IN, HUG_SQUEEZE_UP, -HUG_SQUEEZE_FWD) * w)
+		_sk.set_bone_pose_position(b, (_sk.get_bone_global_pose(p).affine_inverse() * gp).origin)
 
 
 # ---------------------------------------------------------------- face
@@ -505,15 +700,30 @@ const FACE_MESHES := ["Skin_Head", "Eyelash", "Brow", "Tearline", "Eye_Occlusion
 const FACE_RANGE := 6.0          # beyond this (m) her face holds still
 const BLINK := [16, 17]          # head shapes: eyes shut, left and right
 const SMILE := [66, 67]          # head shapes: mouth corners up
-const SMILE_W := 0.45            # past about 0.6 a dark patch shows on her cheeks
+const SMILE_W := 0.25            # (set on the headset; past about 0.6 a dark patch shows on her cheeks)
+## Head shapes that part her lips as the clip moves them: the upper lip up (each side, and its
+## middle), the lower lip down (each side), the jaw down. MOUTH_OPEN scales what the clip does
+## with them (Tune page): 1 as it is, 0 lips kept together, more shows more of her teeth.
+const MOUTH := [118, 119, 120, 121, 123, 127]
+const MOUTH_OPEN := 0.0          # (set on the headset: her lips stay together)
 const BLINK_LEN := 0.22
 const BLINK_GAP := Vector2(2.0, 6.0)
+## Her upper lids never sit above the tops of her irises (lid_floor), so she doesn't stare when
+## her eyes turn down: the iris's edge, as an angle from the eye's centre line, and how far over
+## it the lid comes at least (a share of the eye's radius, about 0.5 mm). The owner set these
+## on the headset with the Tune page.
+const IRIS := 0.28
+const LID_OVER := 0.03
+const LID_MAX := 0.7             # (the most the rule shuts them; a blink goes on to 1)
 
 var _clip: Animation
 var _clip_root: Node
 var _face := []                  # [mesh, shape, track]: the shapes the clip moves
-var _blinks := []                # [mesh, shape, track]: shut her eyes (head and lashes, lids, brows)
+var _blinks := []                # [mesh, shape, track, eye]: shut her eyes (head and lashes, lids, brows)
+var _lids := []                  # per eye (left, right), for lid_floor: see _lid_setup
+var _head_mesh: MeshInstance3D
 var _smiles := []                # [mesh, shape, track]: lift the corners of her mouth
+var _mouth := []                 # [mesh, shape, track]: part her lips (MOUTH)
 var _face_t := 0.0
 var _blink_t := -1.0             # time into a blink (< 0: none under way)
 var _blink_wait := 2.0
@@ -552,10 +762,64 @@ func _face_setup() -> void:
 		by_keys[keys].append(e)
 		if mat.resource_name.contains("Skin_Head"):
 			head_keys[shape] = keys
-	for s: int in BLINK:
-		_blinks.append_array(by_keys.get(head_keys.get(s, ""), []))
+	for k in BLINK.size():
+		for e: Array in by_keys.get(head_keys.get(BLINK[k], ""), []):
+			_blinks.append([e[0], e[1], e[2], k])
 	for s: int in SMILE:
 		_smiles.append_array(by_keys.get(head_keys.get(s, ""), []))
+	for s: int in MOUTH:
+		_mouth.append_array(by_keys.get(head_keys.get(s, ""), []))
+	_lid_setup()
+
+
+## For each eye: the middle of the upper lid's edge (the head vertex nearest the eye's centre
+## of those over it that the blink moves most), where it is with no shapes on, how the shapes
+## the clip moves shift it, and the eye's centre and radius. All in the skeleton's rest space,
+## which is the head mesh's own (its binds are the bones' rests).
+func _lid_setup() -> void:
+	for e: Array in _face:
+		if (e[0] as MeshInstance3D).mesh.surface_get_material(0).resource_name.contains("Skin_Head"):
+			_head_mesh = e[0]
+	if _head_mesh == null or not (_b.has("L_Eye") and _b.has("R_Eye") and _b.has("Head")):
+		return
+	var m := _head_mesh.mesh as ArrayMesh
+	var base: PackedVector3Array = m.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var shapes := m.surface_get_blend_shape_arrays(0)
+	var fwd := (_to_sk * Vector3.FORWARD).normalized()
+	var up := (_to_sk * Vector3.UP).normalized()
+	for k in 2:
+		var eye_bone: int = _b["L_Eye" if k == 0 else "R_Eye"]
+		var c := _sk.get_bone_global_rest(eye_bone).origin
+		# The eye's radius: its mesh's front from its centre.
+		var r := 0.0
+		for mi: MeshInstance3D in _model.find_children("*", "MeshInstance3D", true, false):
+			var mat := mi.mesh.surface_get_material(0) if mi.mesh else null
+			if mat and mat.resource_name == ("Std_Eye_L" if k == 0 else "Std_Eye_R"):
+				for p: Vector3 in mi.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+					r = maxf(r, (p - c).dot(fwd))
+		var shut: PackedVector3Array = shapes[BLINK[k]][Mesh.ARRAY_VERTEX]
+		var most := 0.0
+		for i in base.size():
+			most = maxf(most, (shut[i] - base[i]).length())
+		var side := fwd.cross(up)
+		var edge := -1
+		var near := INF
+		for i in base.size():
+			var p := base[i] - c
+			if (shut[i] - base[i]).length() > 0.7 * most and p.dot(up) > 0.0 and absf(p.dot(side)) < 0.1 * r and p.length() < near:
+				near = p.length()
+				edge = i
+		if edge < 0 or r <= 0.0:
+			_lids.clear()
+			return
+		var moves := []          # [shape, shift at full weight]
+		for e: Array in _face:
+			if e[0] == _head_mesh:
+				var d: Vector3 = (shapes[e[1]][Mesh.ARRAY_VERTEX] as PackedVector3Array)[edge] - base[edge]
+				if d.length() > 0.0001 * r:
+					moves.append([e[1], d])
+		_lids.append({"eye": eye_bone, "c": c, "r": r, "edge": base[edge], "moves": moves,
+			"shut": shut[edge] - base[edge], "blink": BLINK[k]})
 
 
 ## Her face at this moment: the clip's shapes, then a blink and her smile added on top.
@@ -581,12 +845,54 @@ func _face_update(delta: float) -> void:
 		return
 	for e: Array in _face:
 		(e[0] as MeshInstance3D).set_blend_shape_value(e[1], _clip.blend_shape_track_interpolate(e[2], _face_t))
-	for pair: Array in [[_blinks, blink], [_smiles, _smile_w]]:
-		if float(pair[1]) <= 0.0:
-			continue
-		for e: Array in pair[0]:
+	# Her upper lids never sit above the tops of her irises (more shut as her eyes look down),
+	# then any blink on top.
+	var floors := [lid_floor(0), lid_floor(1)] if not _lids.is_empty() else [0.0, 0.0]
+	for e: Array in _blinks:
+		(e[0] as MeshInstance3D).set_blend_shape_value(e[1],
+			minf(1.0, maxf(_clip.blend_shape_track_interpolate(e[2], _face_t), float(floors[e[3]])) + blink))
+	if _smile_w > 0.0:
+		for e: Array in _smiles:
 			(e[0] as MeshInstance3D).set_blend_shape_value(e[1],
-				minf(1.0, _clip.blend_shape_track_interpolate(e[2], _face_t) + float(pair[1])))
+				minf(1.0, _clip.blend_shape_track_interpolate(e[2], _face_t) + _smile_w))
+	if MOUTH_OPEN != 1.0:
+		for e: Array in _mouth:
+			(e[0] as MeshInstance3D).set_blend_shape_value(e[1],
+				minf(1.0, _clip.blend_shape_track_interpolate(e[2], _face_t) * MOUTH_OPEN))
+
+
+## The least weight eye k's (0 left, 1 right) blink shapes need, with the clip's shapes as they
+## are now on her head, for its upper lid to come LID_OVER over the top of the iris. (0 when
+## it's already over it.)
+func lid_floor(k: int) -> float:
+	var m := _lid_measure(k)
+	var over: float = m[0] + LID_OVER * float(_lids[k].r)
+	if over <= 0.0 or m[1] <= 0.0:
+		return 0.0
+	return minf(_head_mesh.get_blend_shape_value(_lids[k].blink) + over / m[1], LID_MAX)
+
+
+## How far eye k's upper lid edge is above the top of its iris now, as a share of the eye's
+## radius (negative: the lid is down over the iris).
+func lid_gap(k: int) -> float:
+	return _lid_measure(k)[0] / float(_lids[k].r)
+
+
+## For eye k, with her head, eye and face as they are now: how far its upper lid's edge is above
+## the top of its iris, and how far down a whole blink would take the edge. Both along her
+## head's up, in the rig's units.
+func _lid_measure(k: int) -> Array:
+	var l: Dictionary = _lids[k]
+	var head := _sk.get_bone_global_pose(_b["Head"]) * _sk.get_bone_global_rest(_b["Head"]).affine_inverse()
+	var eye := _sk.get_bone_global_pose(l.eye) * _sk.get_bone_global_rest(l.eye).affine_inverse()
+	var edge: Vector3 = l.edge
+	for mv: Array in l.moves:
+		edge += mv[1] * _head_mesh.get_blend_shape_value(mv[0])
+	var fwd := (_to_sk * Vector3.FORWARD).normalized()
+	var up := (_to_sk * Vector3.UP).normalized()
+	var iris: Vector3 = eye * (l.c + float(l.r) * (fwd * cos(IRIS) + up * sin(IRIS)))
+	var up_now := (head.basis * up).normalized()
+	return [(head * edge - iris).dot(up_now), -(head.basis * (l.shut as Vector3)).dot(up_now)]
 
 
 # ---------------------------------------------------------------- fidgets
@@ -599,25 +905,63 @@ var _fid_kind := ""
 var _fid_s := 0.0
 var _fid_t := 0.0
 var _fid_len := 0.0
+var _fid_ph := Vector3.ONE       # the one under way's timing (into it, held, back out)
+var _fid_hold := false           # held at its fullest (hold_fidget)
 var _fid_wait := randf_range(3.0, 8.0)
 const FIDGET_GAP := Vector2(4.0, 11.0)
+## The teal guest's fidgets ([kind, side]; picked at random, a kind listed twice comes twice as
+## often).
+const TEAL_FIDGETS := [["lip", -1.0], ["lip", 1.0], ["kick", -1.0], ["kick", 1.0], ["hug", -1.0], ["hug", 1.0]]
+## How long each of her fidgets takes (seconds, set on the headset): easing into it, held at its
+## fullest, easing back out. Each guest has her own (her class's setup sets _fid_times); kinds
+## not listed take FIDGET_TIME_SHORT. Each time, each of the three is stretched or shortened by
+## up to FIDGET_VARY (a share), so no two are quite alike.
+const TEAL_TIMES := {"lip": Vector3(0.8, 1.0, 1.5), "kick": Vector3(0.65, 2.0, 0.75),
+	"hug": Vector3(2.0, 1.0, 3.0)}
+const FIDGET_TIME_SHORT := Vector3(0.65, 0.75, 0.75)
+const FIDGET_VARY := 0.3
+var _fid_times: Dictionary = TEAL_TIMES
+
+
+## A fidget's timing: [into it, held, back out] in seconds, before FIDGET_VARY.
+func fidget_time(kind: String) -> Vector3:
+	return _fid_times.get(kind, FIDGET_TIME_SHORT)
 
 
 ## Starts a fidget now: kind ("lip", "thigh" or "kick" here; hot_tub_sitter.gd has its own) on
 ## side s.
 func start_fidget(kind: String, s: float) -> void:
 	_fid_kind = kind
+	_fid_hold = false
 	_fid_s = s
 	_fid_t = 0.0
-	_fid_len = randf_range(3.0, 3.8) if kind == "stretch" else randf_range(1.6, 2.6)
+	_fid_ph = fidget_time(kind)
+	for i in 3:
+		_fid_ph[i] *= randf_range(1.0 - FIDGET_VARY, 1.0 + FIDGET_VARY)
+	_fid_len = _fid_ph.x + _fid_ph.y + _fid_ph.z
+
+
+## Starts kind on side s and holds it at its fullest; called again while it's held, lets it
+## finish (the Tune page's buttons, to tune a fidget while it holds still).
+func hold_fidget(kind: String, s: float) -> void:
+	if _fid_hold and _fid_kind == kind and _fid_s == s:
+		_fid_hold = false
+		return
+	start_fidget(kind, s)
+	_fid_hold = true
 
 
 ## How far into the fidget under way she is: 0 at rest, 1 all the way into it.
 func _fid_w() -> float:
 	if _fid_kind == "":
 		return 0.0
-	var u := _fid_t / _fid_len
-	return smoothstep(0.0, 0.3, u) * (1.0 - smoothstep(0.65, 1.0, u))
+	var into := maxf(_fid_ph.x, 0.01)
+	var held := into + _fid_ph.y
+	if _fid_t < into:
+		return smoothstep(0.0, into, _fid_t)
+	if _fid_t <= held:
+		return 1.0
+	return 1.0 - smoothstep(held, held + maxf(_fid_ph.z, 0.01), _fid_t)
 
 
 ## Called from _pose after the resting pose: picks one of kinds ([kind, side]) when it's time,
@@ -632,6 +976,8 @@ func _fidget(delta: float, kinds: Array) -> void:
 			start_fidget(k[0], k[1])
 		return
 	_fid_t += delta
+	if _fid_hold:
+		_fid_t = minf(_fid_t, _fid_ph.x + _fid_ph.y * 0.5)   # (at its fullest)
 	if _fid_t >= _fid_len:
 		_fid_kind = ""
 		_fid_wait = randf_range(FIDGET_GAP.x, FIDGET_GAP.y)
@@ -663,6 +1009,39 @@ func _fidget(delta: float, kinds: Array) -> void:
 			_swing(side + "Forearm", fore, fore.slerp(out, w))
 
 
+## Turns bone b about axis (skeleton space) so that ref, a direction fixed to the bone (given in
+## the rest pose), lines up with want as far as that turn can. Returns the angle turned.
+func _roll(b: int, axis: Vector3, ref: Vector3, want: Vector3) -> float:
+	var g := _sk.get_bone_global_pose(b)
+	var cur := (g.basis * _sk.get_bone_global_rest(b).basis.inverse()) * ref
+	axis = axis.normalized()
+	cur = (cur - axis * cur.dot(axis)).normalized()
+	want = (want - axis * want.dot(axis)).normalized()
+	if cur == Vector3.ZERO or want == Vector3.ZERO:
+		return 0.0
+	var ang := cur.signed_angle_to(want, axis)
+	_rotate(b, Quaternion(axis, ang))
+	return ang
+
+
+## Two-bone reach: upper and lower aimed so end lands on target (world), bending toward pole
+## (world), with the upper bone rolled so the joint bends the way it does in the rest pose.
+func _reach(upper: String, lower: String, end: String, target: Vector3, pole: Vector3, front: Vector3) -> void:
+	var a := _wpos(upper)
+	var l1 := _len(upper, lower)
+	var l2 := _len(lower, end)
+	var d := target - a
+	var dist := clampf(d.length(), absf(l1 - l2) + 0.001, l1 + l2 - 0.001)
+	var dir := d.normalized()
+	var ca := (l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)
+	var bend := (pole - dir * pole.dot(dir)).normalized()
+	var joint := a + dir * l1 * ca + bend * l1 * sqrt(maxf(0.0, 1.0 - ca * ca))
+	_aim_world(upper, lower, joint - a)
+	var inv := _sk.global_basis.inverse()
+	_roll(_b[upper], inv * (joint - a), _to_sk * front, inv * -pole)
+	_aim_world(lower, end, a + dir * dist - _wpos(lower))
+
+
 ## Turns bone (about itself) so that its from direction (world) points along to.
 func _swing(bone: String, from: Vector3, to: Vector3) -> void:
 	var inv := _sk.global_basis.inverse()
@@ -672,21 +1051,75 @@ func _swing(bone: String, from: Vector3, to: Vector3) -> void:
 		_rotate(_b[bone], Quaternion(a, b))
 
 
-## Her leg on side s on the bench: the thigh forward along it, sloping down a little, knee out
-## by spread; the shin down to just above the floor (dangling if it can't reach), then the foot
-## turned up until the toes clear the floor.
-func _bench_legs(s: float, spread: float) -> void:
+## Her leg on side s (-1 left) on a bench, from the leg settings (LEFT_HIP and the rest): thigh,
+## knee, hip twist, toes pointed and foot turn.
+func _legs_on_bench(s: float) -> void:
+	var left := s < 0.0
+	var knee: float = LEFT_KNEE if left else RIGHT_KNEE
+	var bent := _bench_legs(s, tan(deg_to_rad(KNEES_APART)), tan(deg_to_rad(LEFT_HIP if left else RIGHT_HIP)),
+		deg_to_rad(knee) if knee >= 0.0 else -1.0)
+	if knee < 0.0:   # (the first pose: the bend that takes her feet near the floor)
+		set("LEFT_KNEE" if left else "RIGHT_KNEE", snappedf(rad_to_deg(bent), 0.5))
+	_hip_twist(s)
+	_turn(("L_" if left else "R_") + "Foot", Vector3.RIGHT, -deg_to_rad(TOE_POINT))
+	_foot_out(s)
+
+
+## Twists her hip on side s about the thigh (LEFT_HIP_TWIST or RIGHT_HIP_TWIST): the shin swings
+## in toward the other leg (or out).
+func _hip_twist(s: float) -> void:
+	var side := "L_" if s < 0.0 else "R_"
+	var thigh := global_basis.inverse() * (_wpos(side + "Calf") - _wpos(side + "Thigh"))
+	_turn(side + "Thigh", thigh.normalized(), s * deg_to_rad(LEFT_HIP_TWIST if s < 0.0 else RIGHT_HIP_TWIST))
+
+
+## Turns her foot on side s about the shin (LEFT_FOOT_OUT or RIGHT_FOOT_OUT): toes out to her
+## side (or in).
+func _foot_out(s: float) -> void:
+	var side := "L_" if s < 0.0 else "R_"
+	var shin_up := global_basis.inverse() * (_wpos(side + "Calf") - _wpos(side + "Foot"))
+	_turn(side + "Foot", shin_up.normalized(), -s * deg_to_rad(LEFT_FOOT_OUT if s < 0.0 else RIGHT_FOOT_OUT))
+
+
+## Puts her leg settings on the menu's Tune page under section; knee is what the knee slider
+## sets (from knee_lo to knee_hi degrees).
+func _tune_legs(section: String, knee: String, knee_lo: float, knee_hi: float) -> void:
+	var t: Node = main.tune
+	t.add(section, "Left hip: thigh down (deg)", self, "LEFT_HIP", -20.0, 60.0, 0.5)
+	t.add(section, "Right hip: thigh down (deg)", self, "RIGHT_HIP", -20.0, 60.0, 0.5)
+	t.add(section, "Left %s (deg)" % knee, self, "LEFT_KNEE", knee_lo, knee_hi, 0.5)
+	t.add(section, "Right %s (deg)" % knee, self, "RIGHT_KNEE", knee_lo, knee_hi, 0.5)
+	t.add(section, "Left hip twist (deg, + shin in)", self, "LEFT_HIP_TWIST", -60.0, 60.0, 0.5)
+	t.add(section, "Right hip twist (deg, + shin in)", self, "RIGHT_HIP_TWIST", -60.0, 60.0, 0.5)
+	t.add(section, "Knees apart (deg)", self, "KNEES_APART", -10.0, 30.0, 0.5)
+	t.add(section, "Left foot turn (deg, + toes out)", self, "LEFT_FOOT_OUT", -45.0, 45.0, 0.5)
+	t.add(section, "Right foot turn (deg, + toes out)", self, "RIGHT_FOOT_OUT", -45.0, 45.0, 0.5)
+	t.add(section, "Toes pointed (deg)", self, "TOE_POINT", -20.0, 60.0, 0.5)
+
+
+## Her leg on side s on the bench: the thigh forward along it, sloping down by slope (a tangent:
+## 0.17 is about 10 degrees), knee out by spread; the shin down to just above the floor (dangling
+## if it can't reach), or bent knee radians from the thigh's line if knee is given; then the
+## foot turned up until the toes clear the floor. Returns how far the knee bends (radians).
+func _bench_legs(s: float, spread: float, slope := 0.17, knee := -1.0) -> float:
 	var side := "L_" if s < 0.0 else "R_"
 	var floor_y: float = _tub.floor_height()
-	_aim(side + "Thigh", side + "Calf", Vector3(s * spread, -0.17, -1.0))
-	var drop := _wpos(side + "Calf").y - (floor_y + 0.1)
-	var shin := _len(side + "Calf", side + "Foot")
-	var fwd := sqrt(maxf(shin * shin - drop * drop, 0.0)) / shin if drop < shin else 0.1
-	_aim(side + "Calf", side + "Foot", Vector3(s * 0.03, -sqrt(1.0 - fwd * fwd), -fwd))
+	var thigh := Vector3(s * spread, -slope, -1.0)
+	_aim(side + "Thigh", side + "Calf", thigh)
+	var shin_dir: Vector3
+	if knee < 0.0:
+		var drop := _wpos(side + "Calf").y - (floor_y + 0.1)
+		var shin := _len(side + "Calf", side + "Foot")
+		var fwd := sqrt(maxf(shin * shin - drop * drop, 0.0)) / shin if drop < shin else 0.1
+		shin_dir = Vector3(s * 0.03, -sqrt(1.0 - fwd * fwd), -fwd)
+	else:
+		shin_dir = thigh.normalized().rotated(thigh.cross(Vector3.UP).normalized(), -knee)
+	_aim(side + "Calf", side + "Foot", shin_dir)
 	for i in 12:
 		if minf(_wpos(side + "BigToe1").y, _wpos(side + "ToeBase").y) > floor_y + 0.035:
 			break
 		_turn(side + "Foot", Vector3.RIGHT, 0.08)
+	return thigh.angle_to(shin_dir)
 
 
 ## Her arm on side s (-1 left) up on the lip: shoulder up a touch, then the elbow back on the lip
@@ -695,10 +1128,10 @@ func _bench_legs(s: float, spread: float) -> void:
 ## far back the collarbone swings: less of each brings the elbow round to her side, so the upper
 ## arm isn't pulled back behind her. wrist_in is where the wrist goes, measured from the tub wall's
 ## inside face (R; the lip overhangs it by 4 cm): by default 3 cm out past the lip's edge, so the
-## hand hangs off it (_drape_hand); further out, the elbow bends more.
-func _arm_on_lip(s: float, elbow_in := 0.12, clav_back := 0.22, wrist_in := -0.07) -> void:
+## hand hangs off it (_drape_hand); further out, the elbow bends more. clav_up lifts the shoulder.
+func _arm_on_lip(s: float, elbow_in := 0.12, clav_back := 0.22, wrist_in := -0.07, clav_up := 0.1) -> void:
 	var side := "L_" if s < 0.0 else "R_"
-	_aim(side + "Clavicle", side + "Upperarm", Vector3(s * 0.95, 0.1, clav_back))
+	_aim(side + "Clavicle", side + "Upperarm", Vector3(s * 0.95, clav_up, clav_back))
 	var sh := _wpos(side + "Upperarm")
 	var a0: float = _tub.lip_angle(sh)
 	var r: float = _tub.R   # the lip's inner edge is just inside this

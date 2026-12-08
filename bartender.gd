@@ -41,6 +41,25 @@ var layers := Kit.VIS_INDOOR
 var order_button := false
 var order_at := Vector3(1.0, 1.1, 0.52)
 
+## Her resting pose (setup's cfg can set it; the swim-up bar's, in hot_tub.gd bar_config, was
+## set on the headset): the lower and upper back leaned forward and the head tipped down
+## (degrees); the shoulders lifted and swung forward (degrees, at the collarbones); where the
+## upper arms point (out from her sides and forward, against 0.9 down: this places the elbows)
+## and the forearms (down and in, against 0.9 forward: this places the wrists); and the hands
+## bent up, turned in and rolled (degrees).
+var LOW_BACK := 0.0
+var UP_BACK := 0.0
+var HEAD_DOWN := 0.0
+var SHOULDER_LIFT := 0.0
+var SHOULDER_FWD := 0.0
+var ARM_OUT := 0.22
+var ARM_FWD := 0.28
+var FORE_DOWN := 0.3
+var FORE_IN := 0.12
+var HAND_UP := 0.0
+var HAND_IN := 0.0
+var HAND_ROLL := 0.0
+
 var _frame := Transform3D.IDENTITY   # the anchor (bar frame) in world space
 var _home := Vector3.ZERO
 var _yaw := 0.0
@@ -438,11 +457,21 @@ func _pose(delta: float, walking: bool) -> void:
 	_turn("Spine1", Quaternion(R, 0.015 * breath) * Quaternion(U, 0.03 * sin(_t * 0.37)))
 	if walking:
 		_turn("Pelvis", Quaternion(U, 0.08 * sin(_t * 7.0)))
+	# Her posture: the back leaned forward low and high, the shoulders lifted and swung forward.
+	if LOW_BACK != 0.0:
+		_turn("Spine", Quaternion(R, -deg_to_rad(LOW_BACK)))
+	if UP_BACK != 0.0:
+		_turn("Spine2", Quaternion(R, -deg_to_rad(UP_BACK)))
+	if SHOULDER_LIFT != 0.0 or SHOULDER_FWD != 0.0:
+		var lift := deg_to_rad(SHOULDER_LIFT)
+		var fwd := deg_to_rad(SHOULDER_FWD)
+		_turn("L Clavicle", Quaternion(F, lift) * Quaternion(U, -fwd))
+		_turn("R Clavicle", Quaternion(F, -lift) * Quaternion(U, fwd))
 	# Arms. Defaults: relaxed, hands resting on the bar top in front of her.
-	var lu := -U * 0.9 - R * 0.22 + F * 0.28
-	var ru := -U * 0.9 + R * 0.22 + F * 0.28
-	var lf := -U * 0.3 + F * 0.9 + R * 0.12
-	var rf := -U * 0.3 + F * 0.9 - R * 0.12
+	var lu := -U * 0.9 - R * ARM_OUT + F * ARM_FWD
+	var ru := -U * 0.9 + R * ARM_OUT + F * ARM_FWD
+	var lf := -U * FORE_DOWN + F * 0.9 + R * FORE_IN
+	var rf := -U * FORE_DOWN + F * 0.9 - R * FORE_IN
 	if _state == "idle" and _wipe > 0.0:
 		# Wiping the counter in circles with her right hand.
 		rf = -U * 0.45 + F * 0.85 + R * (0.35 * sin(_t * 5.0)) + U * 0.1 * cos(_t * 5.0)
@@ -468,6 +497,13 @@ func _pose(delta: float, walking: bool) -> void:
 	_aim("R UpperArm", "R Forearm", _smooth("ru", ru, delta))
 	_aim("L Forearm", "L Hand", _smooth("lf", lf, delta))
 	_aim("R Forearm", "R Hand", _smooth("rf", rf, delta))
+	# Her hands at the wrist: bent up, turned in, rolled.
+	if HAND_UP != 0.0 or HAND_IN != 0.0 or HAND_ROLL != 0.0:
+		var up := deg_to_rad(HAND_UP)
+		var inw := deg_to_rad(HAND_IN)
+		var roll := deg_to_rad(HAND_ROLL)
+		_turn("L Hand", Quaternion(U, -inw) * Quaternion(R, up) * Quaternion(F, roll))
+		_turn("R Hand", Quaternion(U, inw) * Quaternion(R, up) * Quaternion(F, -roll))
 	# Head toward whoever she looks at, within a comfortable range.
 	var to_s := _sk.global_transform.affine_inverse().basis * (_look - _sk.global_transform * _sk.get_bone_global_pose(_b["Head"]).origin)
 	var cur_f := (_sk.get_bone_global_pose(_b["Head"]).basis * _sk.get_bone_global_rest(_b["Head"]).basis.inverse()) * F
@@ -476,6 +512,8 @@ func _pose(delta: float, walking: bool) -> void:
 	if ang > 0.001:
 		var axis := cur_f.cross(want_f).normalized()
 		_turn("Head", Quaternion(axis, minf(ang, 0.9) * 0.8))
+	if HEAD_DOWN != 0.0:
+		_turn("Head", Quaternion(R, -deg_to_rad(HEAD_DOWN)))
 	# The drink copy rides in her right hand.
 	if _glass.visible:
 		var hand := _sk.global_transform * _sk.get_bone_global_pose(_b["R Hand"]).origin

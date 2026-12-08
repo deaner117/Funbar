@@ -14,21 +14,75 @@ extends "res://hot_tub_guest.gd"
 
 const SITTER_SCENE := "res://models/hottub3/sayuri_dans_2k.glb"
 const SITTER_SCALE := 0.56       # the model is 2.9 units tall: about 1.63 m
-const SEAT_H := 0.085            # hip joints above the lip's top
+const SEAT_H := 0.07              # hip joints above the lip's top (set on the headset)
+const LEAN_SEAT_H := 0.05         # the same at the fullest of her forward lean (eased between)
+var _seat_at := 0.0              # the seat height her model was last placed for
 ## Parts she doesn't wear sitting on the edge of a hot tub.
 const SITTER_OFF := ["Cloth", "Lace", "Sandals"]
+## Her fidgets ([kind, side], picked at random; see hot_tub_guest.gd TEAL_FIDGETS).
+const EDGE_FIDGETS := [["splash", -1.0], ["splash", 1.0], ["hair", -1.0], ["hair", 1.0], ["stretch", 1.0], ["lean", 1.0], ["lean", 1.0]]
+## Her fidgets' timing (seconds: into it, held, back out; see hot_tub_guest.gd TEAL_TIMES).
+const EDGE_TIMES := {"splash": Vector3(0.65, 4.2, 1.0), "hair": Vector3(1.4, 0.75, 0.9),
+	"stretch": Vector3(1.0, 2.75, 1.7), "lean": Vector3(2.2, 3.8, 3.5)}
 const SITTER_CUTOUT := ["Hair", "Eyelashes", "Scrunchie", "Bikini", "Clock"]
 const SITTER_OVERLAY := ["Moles", "Eye_Shadows"]
 
 var _palm := {}                  # side -> palm normal in the rest pose (skeleton space)
 var _thigh_top := 0.105          # a hand on a thigh: its wrist this far above the thigh bone
+## Her hands on her thighs (the edge guest sets hers in setup, as set on the headset; the red
+## bather keeps these):
+## the shoulders lifted and swung forward (degrees, at the collarbones); where the elbows point
+## (the arm's bend toward her side, ELBOW_OUT, and behind her, ELBOW_BACK); how far along each
+## thigh the hand rests (a share of hip to knee); how far out from the thigh's line (m); and how
+## far the fingers turn in from along the thigh (degrees). The wrist's height over the thigh is
+## _thigh_top.
+var SHOULDER_LIFT := 0.0
+var SHOULDER_FWD := 0.0
+var ELBOW_OUT := 1.0
+var ELBOW_BACK := 0.6
+var LEFT_HAND_ALONG := 0.45
+var RIGHT_HAND_ALONG := 0.6
+var HAND_OUT := 0.01
+var HAND_TURN := 8.53
+## How dark the veil over her eyes is (its opacity, black; set on the headset).
+const EYE_SHADE := 0.05
+## Her lean forward (a fidget; set on the headset): the hips and the
+## spine tip forward this far (degrees), her head tips back up this far (degrees, to keep looking
+## ahead), and her hands slide this far down her thighs (a share of hip to knee).
+const LEAN_HIP := 35.0
+const LEAN_SPINE := -10.0
+const LEAN_HEAD := -16.0
+const LEAN_SLIDE := 0.05
+var _lean := 0.0                 # how far into a lean she is now (0 to 1)
 
 
 ## Sits her at edge (a HotTub.edge_transform: origin on the lip's top under her hips, -z facing
 ## the middle of the tub) in tub.
 func setup(edge: Transform3D, tub: Node3D) -> void:
 	global_transform = edge
+	_fid_times = EDGE_TIMES
 	_tub = tub
+	# Her legs (hot_tub_guest.gd's leg settings, set on the headset's Tune page; see _pose for how
+	# she uses them).
+	LEFT_HIP = 9.5
+	RIGHT_HIP = 5.71
+	LEFT_KNEE = -24.5  # her shins' swing forward from hanging straight down
+	RIGHT_KNEE = 16.5
+	KNEES_APART = 4.5
+	TOE_POINT = 29.0
+	LEFT_HIP_TWIST = -5.5
+	RIGHT_HIP_TWIST = -1.0
+	LEFT_FOOT_OUT = -23.5
+	RIGHT_FOOT_OUT = -6.5
+	# Her arms (the hand settings declared above; set on the headset).
+	SHOULDER_LIFT = -7.0
+	SHOULDER_FWD = -12.0
+	ELBOW_OUT = 0.7
+	ELBOW_BACK = 1.3
+	LEFT_HAND_ALONG = 0.5
+	RIGHT_HAND_ALONG = 0.5
+	_thigh_top = 0.12
+	HAND_TURN = -2.0
 	var ps := load(SITTER_SCENE) as PackedScene
 	if ps == null:
 		push_warning("Hot tub sitter model missing")
@@ -72,6 +126,7 @@ func _place() -> void:
 	_pose(0.0)
 	var hips := global_transform.affine_inverse() * ((_wpos("L_Thigh") + _wpos("R_Thigh")) / 2.0)
 	_model.position += Vector3(0, SEAT_H, 0) - hips
+	_seat_at = SEAT_H
 	_pose(0.0)
 
 
@@ -79,8 +134,8 @@ func _place() -> void:
 ## hip to knee.
 func _thigh_spot(s: float) -> Vector3:
 	var side := _side(s)
-	var f := 0.45 if s < 0.0 else 0.6
-	return _wpos(side + "Thigh").lerp(_wpos(side + "Calf"), f) + global_basis.y * _thigh_top + global_basis.x * s * 0.01
+	var f := (LEFT_HAND_ALONG if s < 0.0 else RIGHT_HAND_ALONG) + LEAN_SLIDE * _lean
+	return _wpos(side + "Thigh").lerp(_wpos(side + "Calf"), f) + global_basis.y * _thigh_top + global_basis.x * s * HAND_OUT
 
 
 func _dress_sitter() -> void:
@@ -105,6 +160,10 @@ func _dress_sitter() -> void:
 				m.roughness = 0.7
 		elif _matches(mname, SITTER_OVERLAY):
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			if mname == "Eye_Shadows":
+				# A veil over each eye. As it came (near white, 12%) it greyed her irises and pupils
+				# to a cloudy look; black, it's a soft shadow and they read clearly.
+				m.albedo_color = Color(0, 0, 0, EYE_SHADE)
 		elif mname == "Body" or mname == "Head":
 			m.metallic_specular = 0.35   # less of an oiled sheen
 		mi.set_surface_override_material(0, m)
@@ -112,64 +171,47 @@ func _dress_sitter() -> void:
 
 # ---------------------------------------------------------------- pose
 
-## Turns bone b about axis (skeleton space) so that ref, a direction fixed to the bone (given in
-## the rest pose), lines up with want as far as that turn can. Returns the angle turned.
-func _roll(b: int, axis: Vector3, ref: Vector3, want: Vector3) -> float:
-	var g := _sk.get_bone_global_pose(b)
-	var cur := (g.basis * _sk.get_bone_global_rest(b).basis.inverse()) * ref
-	axis = axis.normalized()
-	cur = (cur - axis * cur.dot(axis)).normalized()
-	want = (want - axis * want.dot(axis)).normalized()
-	if cur == Vector3.ZERO or want == Vector3.ZERO:
-		return 0.0
-	var ang := cur.signed_angle_to(want, axis)
-	_rotate(b, Quaternion(axis, ang))
-	return ang
-
-
-## Two-bone reach: upper and lower aimed so end lands on target (world), bending toward pole
-## (world), with the upper bone rolled so the joint bends the way it does in the rest pose.
-func _reach(upper: String, lower: String, end: String, target: Vector3, pole: Vector3, front: Vector3) -> void:
-	var a := _wpos(upper)
-	var l1 := _len(upper, lower)
-	var l2 := _len(lower, end)
-	var d := target - a
-	var dist := clampf(d.length(), absf(l1 - l2) + 0.001, l1 + l2 - 0.001)
-	var dir := d.normalized()
-	var ca := (l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist)
-	var bend := (pole - dir * pole.dot(dir)).normalized()
-	var joint := a + dir * l1 * ca + bend * l1 * sqrt(maxf(0.0, 1.0 - ca * ca))
-	_aim_world(upper, lower, joint - a)
-	var inv := _sk.global_basis.inverse()
-	_roll(_b[upper], inv * (joint - a), _to_sk * front, inv * -pole)
-	_aim_world(lower, end, a + dir * dist - _wpos(lower))
-
-
 func _pose(delta: float) -> void:
 	_sk.reset_bone_poses()
 	# Now and then she fidgets (picked here, posed below): kicks a foot up out of the water,
-	# lifts a hand to tuck her hair behind her ear, or stretches both arms up over her head.
-	_fidget(delta, [["splash", -1.0], ["splash", 1.0], ["hair", -1.0], ["hair", 1.0], ["stretch", 1.0]])
+	# lifts a hand to tuck her hair behind her ear, stretches both arms up over her head, or leans
+	# forward.
+	_fidget(delta, EDGE_FIDGETS)
 	var w := _fid_w()
 	var stretch := w if _fid_kind == "stretch" else 0.0
-	# Sitting up, leaning forward a little (upright in a stretch), breathing.
-	_turn("Hip", Vector3.RIGHT, -0.1 + 0.1 * stretch)
-	_turn("Spine02", Vector3.RIGHT, 0.02 + 0.012 * sin(_t * 1.5) + 0.12 * stretch)
+	# Now and then she leans well forward for a while, her hands sliding down her thighs toward
+	# her knees (_lean, read by _thigh_spot), and sits back up.
+	_lean = w if _fid_kind == "lean" else 0.0
+	# Her height on the lip: SEAT_H, eased to LEAN_SEAT_H as she leans.
+	var seat := lerpf(SEAT_H, LEAN_SEAT_H, _lean)
+	if not is_equal_approx(seat, _seat_at):
+		_model.position.y += seat - _seat_at
+		_seat_at = seat
+	# Sitting up, leaning forward a little (upright in a stretch, well forward in a lean), breathing.
+	_turn("Hip", Vector3.RIGHT, -0.1 + 0.1 * stretch - deg_to_rad(LEAN_HIP) * _lean)
+	_turn("Spine02", Vector3.RIGHT, 0.02 + 0.012 * sin(_t * 1.5) + 0.12 * stretch - deg_to_rad(LEAN_SPINE) * _lean)
 	for s: float in [-1.0, 1.0]:   # her left is -x
 		var side := _side(s)
 		# Thighs out over the edge, knees a little apart; shins hanging into the water, each
-		# swinging slowly in its own time; feet relaxed, toes pointing down a little.
-		_aim(side + "Thigh", side + "Calf", Vector3(s * 0.13, -0.1, -1.0))
-		var swing := 0.16 + 0.13 * sin(_t * 0.7 + s * 1.9) + 0.04 * sin(_t * 1.9 + s)
+		# swinging slowly in its own time; feet relaxed, toes pointing down a little. (The leg
+		# settings: LEFT_KNEE is how far forward her shin swings from hanging straight down.)
+		var left := s < 0.0
+		_aim(side + "Thigh", side + "Calf", Vector3(s * tan(deg_to_rad(KNEES_APART)),
+			-tan(deg_to_rad(LEFT_HIP if left else RIGHT_HIP)), -1.0))
+		var swing := deg_to_rad(LEFT_KNEE if left else RIGHT_KNEE) + 0.13 * sin(_t * 0.7 + s * 1.9) + 0.04 * sin(_t * 1.9 + s)
 		var kick := w if _fid_kind == "splash" and s == _fid_s else 0.0
 		swing += (1.0 + 0.15 * sin(_t * 9.0)) * kick
 		_aim(side + "Calf", side + "Foot", Vector3(s * 0.06, -cos(swing), -sin(swing)))
-		_turn(side + "Foot", Vector3.RIGHT, -0.4 + 0.08 * sin(_t * 0.7 + s * 1.9 - 0.6) - 0.3 * kick)
+		_hip_twist(s)
+		_turn(side + "Foot", Vector3.RIGHT, -deg_to_rad(TOE_POINT) + 0.08 * sin(_t * 0.7 + s * 1.9 - 0.6) - 0.3 * kick)
+		_foot_out(s)
 	for s: float in [-1.0, 1.0]:
 		# Elbows out a little, hands resting on her thighs (the right one nearer the knee).
 		var up := stretch if stretch > 0.0 else (w if _fid_kind == "hair" and s == _fid_s else 0.0)
 		_hand_on_thigh(s, up, stretch > 0.0)
 	_look_around(delta)
+	if _lean > 0.0 and LEAN_HEAD != 0.0:
+		_turn("Head", Vector3.RIGHT, deg_to_rad(LEAN_HEAD) * _lean)
 
 
 ## Puts her hand on side s on her thigh (_thigh_spot): elbow out, palm down, fingers along it.
@@ -178,9 +220,12 @@ func _pose(delta: float) -> void:
 ## goes.
 func _hand_on_thigh(s: float, up := 0.0, stretch := false) -> void:
 	var side := _side(s)
+	if SHOULDER_LIFT != 0.0 or SHOULDER_FWD != 0.0:
+		_turn(side + "Clavicle", Vector3.BACK, s * deg_to_rad(SHOULDER_LIFT))
+		_turn(side + "Clavicle", Vector3.UP, s * deg_to_rad(SHOULDER_FWD))
 	_reach_up(s, up, stretch)
 	var fingers := (_wpos(side + "Calf") - _wpos(side + "Thigh")).normalized()
-	_lay_hand(side, (fingers + global_basis.x * -s * 0.15).normalized())
+	_lay_hand(side, (fingers + global_basis.x * -s * tan(deg_to_rad(HAND_TURN))).normalized())
 	_hand_free(side, up)
 
 
@@ -189,7 +234,7 @@ func _hand_on_thigh(s: float, up := 0.0, stretch := false) -> void:
 func _reach_up(s: float, up: float, stretch: bool) -> void:
 	var side := _side(s)
 	var goal := _thigh_spot(s)
-	var pole := global_basis * Vector3(s * 1.0, -0.2, 0.6)
+	var pole := global_basis * Vector3(s * ELBOW_OUT, -0.2, ELBOW_BACK)
 	if up > 0.0:
 		var head := _wpos("Head")
 		var to := head + global_basis * (Vector3(s * 0.07, 0.36, 0.02) if stretch else Vector3(s * 0.1, 0.05, 0.03))
@@ -224,3 +269,4 @@ func _lay_hand(side: String, fingers: Vector3) -> void:
 	var wr := _wpos(side + "Hand")
 	var knuckles := wr + fingers * _len(side + "Hand", side + "Mid1") - global_basis.y * 0.015
 	_aim_world(side + "Hand", side + "Mid1", knuckles - wr)
+
