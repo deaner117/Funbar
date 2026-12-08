@@ -113,7 +113,7 @@ src/house/         The building and its grounds
   illusions.gd     The optical-illusion artworks, drawn by one shader, and their plaques
   sky.gd           The sky (prefix "sky"): nine choices on a lectern on the patio, each setting
                    the background, the sun or moon and the ambient light; panoramas load on a
-                   thread
+                   thread; the Nebula has two layers that shift as you move
   furniture.gd     The chairs you can grab and move; they stay where you leave them ("fu_")
 
 src/hangout/       Things to do that aren't games
@@ -650,6 +650,26 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   Quest a sky is always magnified, so mipmaps would only cost memory). Picking one loads it with
   `ResourceLoader.load_threaded_request` and keeps the old sky up meanwhile; only the current
   one stays in memory (about 8 MB). `set_sky(i, true)` loads at once (tests, screenshots).
+- A sky with `"depth"` (the Nebula, history item 36) has layers at different distances, as
+  its source file has: the same image on a near and a far shell (`DEPTH_NEAR` 120 m and
+  `DEPTH_FAR` 200 m round `DEPTH_CENTER` over the patio steps), so walking or leaning slides the
+  near layer over the far one. `_depth_sphere()` makes a sphere (`DEPTH_RADIUS` 225 m, inside
+  the camera's 250 m far plane) that `DEPTH_SHADER` keeps round the camera. For each pixel it
+  casts a ray from that eye (`EYE_OFFSET`, so the layers are in stereo), finds where it leaves
+  each shell and reads the panorama there (`textureLod` 0: magnified, and no seam where the
+  angle wraps), then adds the two. It's unshaded, draws no shadow and sorts last among opaque
+  things (`RENDER_PRIORITY_MIN`), so only sky pixels run it; the flat panorama stays as
+  `env.sky` behind it. It isn't done in the sky shader because a sky shader that reads
+  `POSITION` is redrawn, radiance and all, every frame the head moves. It's made when the sky
+  is picked (after startup, so room_cull leaves it alone) and freed when another is. The far
+  layer is turned 190 degrees against the near one (`DEPTH_FAR_TURN`): the file has them the
+  same way round, but then near the centre they almost coincide and look like a doubled
+  image. Each layer is at 0.6 brightness (`DEPTH_NEAR_GAIN`, `DEPTH_FAR_GAIN`), and the two
+  turn slowly opposite ways (`DEPTH_DRIFT`, 3 degrees a minute: `_process` turns a uniform,
+  since TIME in the shader jumps when it wraps each hour; not synced between headsets). The
+  owner set these on the headset with the Tune page. The `sky_<i>_west` and
+  `sky_<i>_east` screenshot views look the same way from either side of the lawn: the near
+  layer moves against the trees.
 - The panel is a lectern in the first arch right of the back door, between the columns
   (anchor `sky_panel`). A second one is set into a niche in the upstairs hallway's east end
   wall, by the arch onto the balcony (`add_wall_panel`, anchor `sky_panel_upstairs`,
@@ -1897,6 +1917,21 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    Checked by loading every script and rendering every `--shots` view against the shots from
    before the move. Other branches that add `preload` lines need the new paths when they are
    merged (the paused `detect-test`).
+36. **A nebula sky with depth (2026-12-08, branch `nebula-depth`)**. The owner asked whether
+   the skybox files, the nebula in particular, could be used with their depth, not as flat
+   photos. Only the nebula has any: its file (`models/skies/source/space_nebula.glb`) is two
+   see-through spheres, about 24 and 59 units across, with the same image, so moving off
+   centre shows the near one shift against the far one. The others are one sphere or ball
+   each, and none is animated. The Nebula is now drawn with two layers this way (section 5,
+   Sky), on a sphere round the camera rather than in the sky shader (which would redraw the
+   sky's radiance every frame). Its cost is one draw call and two texture reads per sky pixel
+   instead of one, with no extra memory. Checked with `--shots`: with one layer at a huge
+   radius it matches the old flat sky to a fraction of a degree (so the light still lines up
+   with the painted glow), and from either side of the lawn the near layer shifts about 8
+   degrees against the trees. The owner then tuned it on the headset (Tune page sliders, since
+   removed): the layers at 120 and 200 m, both at 0.6 brightness, the far one turned 190
+   degrees, and a drift of 3 degrees a minute. (With those values, the shift is smaller
+   than the 8 degrees above.)
 
 ---
 

@@ -1624,6 +1624,10 @@ func _take_shots(dir: String) -> void:
 	for i in Skies.SKIES.size():
 		views.append(["sky_%d" % i, Vector3(0, 0, 18.5), PI, 0.3])
 		views.append(["skysun_%d" % i, Vector3(0, 0, 18.5), PI, 0.0])
+		if Skies.SKIES[i].get("depth", false):
+			# A layered sky from either side of the lawn, the same way: the near layer shifts.
+			views.append(["sky_%d_west" % i, Vector3(-9, 0, 26), PI, 0.3])
+			views.append(["sky_%d_east" % i, Vector3(9, 0, 26), PI, 0.3])
 	var hand_demo: Array[Node3D] = []
 	for v: Array in views:
 		var shot: String = v[0]

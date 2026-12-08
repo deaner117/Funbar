@@ -41,7 +41,7 @@ const SKIES := [
 		"color": Color(0.75, 0.8, 1.0), "energy": 0.35, "ambient": Color(0.75, 0.72, 0.8), "ambient_energy": 0.32},
 	{"name": "Starry night", "stars": true, "sun": Vector2(35, 160),
 		"color": Color(0.7, 0.78, 1.0), "energy": 0.3, "ambient": Color(0.55, 0.62, 0.9), "ambient_energy": 0.3},
-	{"name": "Nebula", "pano": "space_nebula.png", "uv": Vector2(0.387, 0.41), "az": 180.0,
+	{"name": "Nebula", "pano": "space_nebula.png", "uv": Vector2(0.387, 0.41), "az": 180.0, "depth": true,
 		"color": Color(0.6, 0.6, 1.0), "energy": 0.45, "ambient": Color(0.55, 0.55, 0.95), "ambient_energy": 0.32},
 ]
 
@@ -109,8 +109,75 @@ void sky() {
 }
 """
 
+## A sky with "depth" (the Nebula) has layers at different distances, as its source file
+## (models/skies/source/space_nebula.glb) has: the same see-through image on two shells round
+## the yard, so as you walk or lean the near layer slides over the far one. They're drawn on a
+## sphere round your head, not in the sky shader: a sky that reads POSITION is redrawn every frame
+## (and its radiance at 256 px). The sphere is one draw call, unshaded, drawn after everything
+## opaque so only the sky's pixels run its shader (two reads of the image there instead of the
+## sky's one), and the flat panorama stays as the sky behind it. Each eye casts its own rays,
+## so the layers are in stereo too.
+const DEPTH_SHADER := """
+shader_type spatial;
+render_mode unshaded, cull_front, fog_disabled, shadows_disabled, skip_vertex_transform;
+uniform sampler2D pano : source_color, filter_linear, repeat_enable;
+uniform vec3 center;
+uniform float r_near;
+uniform float r_far;
+uniform float g_near;
+uniform float g_far;
+uniform float yaw;        // the panorama turned, as env.sky_rotation turns the flat sky
+uniform float far_yaw;    // the far layer turned against the near one
+uniform float drift;      // both layers turning slowly, opposite ways
+
+void vertex() {
+	// The mesh is a sphere round the origin; keep it round the camera.
+	VERTEX = (VIEW_MATRIX * vec4(CAMERA_POSITION_WORLD + VERTEX, 1.0)).xyz;
+}
+
+// Where the ray from o (relative to the centre) along d leaves a shell of radius r, as a direction.
+vec3 shell(vec3 o, vec3 d, float r) {
+	float b = dot(o, d);
+	float t = -b + sqrt(max(b * b - (dot(o, o) - r * r), 0.0));
+	return normalize(o + d * t);
+}
+
+// The panorama as Godot's PanoramaSkyMaterial maps it (no mipmaps: it's always magnified, and
+// textureLod leaves no seam where the angle wraps).
+vec3 pano_at(vec3 d, float turn) {
+	float u = (atan(d.x, -d.z) + turn) / 6.2831853;
+	float v = acos(clamp(d.y, -1.0, 1.0)) / 3.1415927;
+	return textureLod(pano, vec2(fract(u), v), 0.0).rgb;
+}
+
+void fragment() {
+	vec3 eye = (INV_VIEW_MATRIX * vec4(EYE_OFFSET, 1.0)).xyz;
+	vec3 d = normalize((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - eye);
+	vec3 o = eye - center;
+	ALBEDO = g_near * pano_at(shell(o, d, r_near), yaw + drift)
+		+ g_far * pano_at(shell(o, d, r_far), yaw + far_yaw - drift);
+}
+"""
+## The shells' centre: at eye height over the patio steps, where the yard opens out.
+const DEPTH_CENTER := Vector3(0, 1.6, 20)
+## The sphere drawn round your head: inside the camera's far plane (250 m), beyond everything else.
+const DEPTH_RADIUS := 225.0
+## The shells' radii in metres and each layer's brightness (set on the headset with the Tune
+## page). The file has both layers the same way round, but then near the centre they almost
+## coincide and look like a doubled image; turned against each other (DEPTH_FAR_TURN, degrees)
+## the far one is another part of the nebula behind the main one. They also turn slowly, opposite
+## ways (DEPTH_DRIFT, degrees a minute, each headset on its own).
+const DEPTH_NEAR := 120.0
+const DEPTH_FAR := 200.0
+const DEPTH_NEAR_GAIN := 0.6
+const DEPTH_FAR_GAIN := 0.6
+const DEPTH_FAR_TURN := 190.0
+const DEPTH_DRIFT := 3.0
+
 var main: Node
 var current := 0
+var _depth: MeshInstance3D
+var _depth_angle := 0.0   # radians the drift has turned so far
 
 var _sun: DirectionalLight3D
 var _loading := {}   # panorama path -> true while a thread loads it
@@ -180,6 +247,10 @@ func _process(_delta: float) -> void:
 		hv.visible = hovered != null
 		if hovered:
 			hv.position = Vector3(hovered.position.x, hovered.position.y, Z_HOVER)
+	if _depth:
+		# The drift: a uniform turned here, as TIME in the shader jumps when it wraps (hourly).
+		_depth_angle = fmod(_depth_angle + deg_to_rad(DEPTH_DRIFT) / 60.0 * _delta, TAU)
+		(_depth.material_override as ShaderMaterial).set_shader_parameter("drift", _depth_angle)
 	if _loading.is_empty():
 		return
 	for path: String in _loading.keys():
@@ -231,11 +302,49 @@ func _apply(i: int, tex: Texture2D) -> void:
 		sky.sky_material = pm
 	env.sky = sky
 	env.sky_rotation = Vector3(0, rot, 0)
+	if _depth:
+		_depth.queue_free()
+		_depth = null
+	if tex != null and s.get("depth", false):
+		_depth = _depth_sphere(tex, rot)
 	env.ambient_light_color = s["ambient"]
 	env.ambient_light_energy = s["ambient_energy"]
 	_sun.basis = Basis.looking_at(-dir)
 	_sun.light_color = s["color"]
 	_sun.light_energy = s["energy"]
+
+
+## The sphere the layered sky is drawn on (DEPTH_SHADER), made when such a sky is picked, so
+## after startup: room_cull leaves it alone, and it's drawn from anywhere the sky shows.
+func _depth_sphere(tex: Texture2D, rot: float) -> MeshInstance3D:
+	var sm := SphereMesh.new()
+	sm.radius = DEPTH_RADIUS
+	sm.height = DEPTH_RADIUS * 2.0
+	sm.radial_segments = 32
+	sm.rings = 16
+	sm.custom_aabb = AABB(Vector3.ONE * -1000.0, Vector3.ONE * 2000.0)   # it follows the camera
+	var sh := Shader.new()
+	sh.code = DEPTH_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.render_priority = Material.RENDER_PRIORITY_MIN   # after the other opaque things
+	m.set_shader_parameter("pano", tex)
+	m.set_shader_parameter("center", DEPTH_CENTER)
+	m.set_shader_parameter("yaw", rot)
+	m.set_shader_parameter("r_near", DEPTH_NEAR)
+	m.set_shader_parameter("r_far", DEPTH_FAR)
+	m.set_shader_parameter("g_near", DEPTH_NEAR_GAIN)
+	m.set_shader_parameter("g_far", DEPTH_FAR_GAIN)
+	m.set_shader_parameter("far_yaw", deg_to_rad(DEPTH_FAR_TURN))
+	m.set_shader_parameter("drift", 0.0)
+	_depth_angle = 0.0
+	var mi := MeshInstance3D.new()
+	mi.mesh = sm
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.layers = Kit.VIS_OUTDOOR
+	add_child(mi)
+	return mi
 
 
 ## The direction toward a light at this elevation and azimuth (degrees; azimuth 0 is -z, toward
