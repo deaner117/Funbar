@@ -90,7 +90,10 @@ zone_control.gd    One row of zone controls (name, Vol -, level bar, Vol +, Mute
 menu.gd            Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
                    colour), Music (songs, Prev/Play/Next, every zone's volume), Settings
                    (turning, speed, mute, passthrough, eye height), Debug (performance monitor,
-                   render scale, switches that turn costly things off)
+                   render scale, switches that turn costly things off), Tune (sliders)
+tune.gd            Live tuning: scripts offer numbers (main.tune.add) for the Tune page's
+                   sliders, to find values on the headset without rebuilding; not saved
+slider3d.gd        Laser-draggable 3D slider (hand.gd drags it while the trigger is held)
 debug.gd           The Debug page's switches (fires, smoke, lights, guests, MSAA...): local to
                    this headset, saved, hide things without touching layers or visible
 perf_overlay.gd    The performance monitor: a head-locked readout of fps, draw calls, CPU/GPU
@@ -250,7 +253,7 @@ it. The startup log prints what it read (`local.env: ...`). A clean checkout has
 whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`199 passed, 0 failed`):
+`206 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -605,6 +608,50 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   Meta's dynamic resolution (on; section 4) draws into a varying part of that target, which
   scripts can't read: the label says "dynres on/off" and `vrstats.ps1` shows its scale. Not
   yet checked on the headset which values the Quest reports.
+
+### Tune page: live sliders for any number (tune.gd, slider3d.gd, history item 30)
+- To tune something on the headset without rebuilding each time, offer it up from its script:
+  `main.tune.add("Section", "Label", obj, "PROP", lo, hi, step)`. `obj.PROP` must be a float
+  `var` (not a const); the code's value at that moment is its default. The menu's Tune tab
+  shows a row per entry, in the order added: its name, - (a step), a slider over lo..hi, +
+  (a step), its value (gold once moved) and Reset (back to the code's value). Six rows show at
+  a time; with more, the column on the right scrolls them (^, a scrollbar to drag: a
+  `Slider3D` stood on its end, v), and rows scrolled out are hidden (so not pressable). The
+  bottom line lists every value that's moved (`PROP value`), and each change is printed
+  (`Tune: Section / Label (PROP) = 0.365 (code: 0.350)`; `adb logcat -s godot`). The Quest's log
+  drops old lines within minutes, so `tune.gd` also keeps every value changed so far in
+  `user://tune.txt`: `adb shell run-as com.homebrew.hangoutmansion cat files/tune.txt` reads it
+  (the APK is a debug export, so `run-as` works).
+- **Moving the menu**: the plain bar under it (`menu.gd`'s `Grip`, a grabbable) takes
+  the menu along with your hand while you hold it (grip, or a fist with a bare hand), kept
+  upright, and leaves it where you let go: say beside a guest, to watch her while you tune.
+  Opening the menu again puts it back in front of you.
+- **Not saved**: a restart goes back to the code's values. The owner reads the values off the
+  page (or the log) and they go into the code; then take the `tune.add` lines out again, or
+  leave them while it's still being tuned.
+- **Sliders** (`Slider3D`, on `LAYER_UI` like `Button3D`): point at one and hold the trigger
+  (or pinch); while it's held `hand.gd` keeps it as `_slider` and moves it to where the laser
+  meets its plane (`drag_to`), even off its ends, until you let go. A press anywhere on the
+  track jumps there.
+- On it now: nothing (the page is empty). An action can pass arguments and name its button
+  (`tune.add_action(..., args, button)`); `hold_fidget` is kept for holding a fidget still while
+  it's tuned. Set with it so far: the hot tub guests' fidget timings (`TEAL_TIMES`,
+  `EDGE_TIMES`, `BATHER_TIMES`) and the swim-up bartender's resting pose (`hot_tub.gd`
+  `bar_config`; history item 30), and before those (history
+  item 30): the teal guest's
+  eyelids, arms, lean, legs, smile (`SMILE_W` 0.25), lips (`MOUTH_OPEN` 0: the head shapes in
+  `MOUTH`, 118/119 upper lip up, 120/121 lower lip down, 123 the upper lip's middle, 127 the
+  jaw, are held at 0, so her lips stay together; found by where each shape moves her face, as
+  the shapes have no names) and suit (`SUIT`, `TUBE_HEM_UP`); the red bather's legs (`LEGS`)
+  and bikini (now yellow: `BIKINI`, and the cut's consts in `BIKINI_SHADER`); the edge guest's
+  legs and arms (set in her `setup`: `SHOULDER_LIFT`, `SHOULDER_FWD`, `ELBOW_OUT`/`ELBOW_BACK`
+  the arm's pole, `LEFT_/RIGHT_HAND_ALONG`, `HAND_OUT`, `HAND_TURN`, `_thigh_top`; the bather,
+  who shares her hand code, keeps the declared defaults) and the shadow over her eyes
+  (`EYE_SHADE` 0.05: her `Eye_Shadows` overlay came near white at 12%, which clouded her irises;
+  it's black now). Every guest's legs read the leg settings declared in `hot_tub_guest.gd`
+  (`LEFT_HIP` and the rest); `_tune_legs(section, ...)` puts all ten on the page again. On a
+  bench (`_legs_on_bench`) the knee is its bend from straight; on the edge it's the shin's
+  swing forward from hanging straight down.
 
 ---
 
@@ -1359,6 +1406,8 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      each mesh (`_blinks`, `_smiles`). Past about 0.6 the smile and several other shapes
      show a dark patch on her cheeks, so keep weights moderate. Her face holds still beyond
      6 m (`FACE_RANGE`).
+   - **Lids down to her irises** (history item 30): her upper lids never sit above the tops
+     of her irises, so she doesn't stare (see that item).
    - **More fidgets**: the guest on the lip now has her own: kicks a foot up out of the
      water (`splash`), tucks her hair behind an ear (`hair`), or stretches both arms up over
      her head (`stretch`, about 3.4 s). The bather's hand on her thigh goes up to her hair
@@ -1478,6 +1527,108 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      the scale to 0.6-0.7: the clocks were already maxed. Godot can ask for faster clocks
      (`OpenXRInterface.set_cpu_level` / `set_gpu_level`, XR_EXT_performance_settings), but
      with the GPU at 5 there's no more to give; it might matter with dynamic resolution off.
+30. **The teal guest's lids (2026-12-07, branch `QOL-improvements-dec-7`)**. The owner found
+    the hot tub guest in teal (`hot_tub_guest.gd`) unsettling when her eyes turned down: her
+    lids stayed fully open, showing white over her irises. Her head aims at what she looks at
+    from its pivot, below and behind her eyes, so up close her eyes end up turned down in
+    her head, and the clip sometimes opens her lids wider too. The rule: her upper lids are
+    always at least down to the tops of her irises (a touch over).
+   - `_lid_setup` finds, per eye, the middle of the upper lid's edge (the head vertex nearest
+     the eye that the blink moves most, within a tenth of the eye's radius of its middle;
+     vertex 3483 on her left), how each shape the clip moves shifts it (read once from the
+     head mesh's blend shapes, about 40 ms), and the eye's centre and radius.
+   - Each frame `lid_floor` puts the edge where the clip's shapes have it, with her head as
+     posed, and the top of the iris where her eye now points (`IRIS` rad from the eye's
+     centre line), and gives the least blink weight that brings the edge `LID_OVER` (a share
+     of the eye's radius) over it, at most `LID_MAX`. `_face_update` uses that or the clip's
+     weight, whichever is more, with a blink on top. Looking up or ahead it usually does
+     nothing. First set from close-ups (0.35, 0.02, 0.7); the owner then set them on the
+     headset with the Tune page: **`IRIS` 0.28, `LID_OVER` 0.03, `LID_MAX` 0.7** (consts again,
+     off the page).
+   - New screenshot view `tub_guest2_eyes`: her face from half a metre, a little above her
+     eyes, zoomed in (the other guests' fidgets held off). Before the rule it showed white
+     over both irises.
+   - **Tune page** (the owner's ask, to set these on the headset and reuse for later tuning):
+     `tune.gd`, `slider3d.gd`, a seventh menu tab (the tabs narrowed to 11.2 cm), and slider
+     drags in `hand.gd`; see "Tune page" in section 5. New screenshot view `menu_tune`.
+   - Then (the owner's next ask) on the Tune page: the teal guest's shoulders, elbows and lean,
+     to make her look more comfortable, and the red bather's hips and knees, each leg on its
+     own; the page scrolls past six rows; and a grab bar under the menu to move it.
+   - The test has 205 checks (6 new): with her eyes on a spot close in front and above them,
+     both lids are over their irises, which the clip alone would leave 15% of the eye's
+     radius above them; the Tune page lists the guests' numbers, + steps one, the slider's end
+     gives its top and her elbow moves, Reset goes back; the bather's knee moves her foot;
+     eleven rows scroll six at a time (v, and the scrollbar to its end); and the grab bar
+     carries the menu upright.
+   - Set on the headset and saved: the red bather's legs (`hot_tub_bather.gd`'s `LEGS`) and the
+     teal guest's arms and lean (`ARM_SHRUG` 0.06, `ARM_BACK` 0.35, `ARM_ELBOW_IN` 0.1,
+     `ARM_WRIST_IN` -0.055 as consts, `LEAN` 0.1). Then leg sliders for the other two guests (one
+     shared leg code for all three), and `user://tune.txt`, since the Quest's log had dropped the
+     values before they were read.
+   - Then: the other two guests' legs set (read from `user://tune.txt` on the headset, which
+     worked) and off the page, the teal guest's lean a const again. **Settings > Hand moving**
+     (On/Off, saved as `comfort/hand_moving`; `main.hand_moving`): off, `hand.gd` starts no
+     pinch-drag, so bare hands no longer move or turn you (the owner kept moving by accident
+     after setting the controllers down); pinching buttons, the menu and grabbing still work.
+     The mic's level bar moved up beside the voice chat buttons to make room. Next on the Tune
+     page: the teal guest's smile, lips and suit, the red bather's bikini, the edge guest's
+     hands, and the edge guest's eyes made clear (her `Eye_Shadows` veil black instead of near
+     white). New screenshot view `tub_sitter_eyes` (as `tub_guest2_eyes`, for the edge guest).
+   - Then those set on the headset too (smile 0.25, lips kept together, a bluer teal, a yellow
+     bikini, the edge guest's arms and eye shadow), and the Tune page empty again.
+   - New fidgets: the edge guest leans well forward for 4.5 to 6.5 s (`hot_tub_sitter.gd`:
+     `LEAN_HIP`, `LEAN_SPINE`, her hands sliding `LEAN_SLIDE` down her thighs); the teal guest
+     crosses her arms in the water for 6 to 9 s (`_hug`: each arm from its rest pose by
+     `_reach`, now in `hot_tub_guest.gd` with `_roll`, wrists to `HUG_TOP`/`HUG_UNDER`, hands
+     round the other forearm, blended bone by bone from the pose on the lip; her `L_/R_Breast`
+     bones pressed in and up by `HUG_SQUEEZE`, and the tube top, skinned to the nearest body
+     vertices, follows). `FIDGET_LONG` holds the long fidgets' lengths. New screenshot views
+     `tub_sitter_lean`, `tub_guest2_hug`, `tub_guest2_hug_side`.
+   - The Tune test now checks the page's workings on its own probe numbers (what's on offer put
+     aside), plus Hand moving and the two new fidgets. Three checks were loosened to accept the
+     values set on the headset (the owner's call): the edge guest's kick need only lift her foot
+     1.5 cm (her left shin swings back 24.5 degrees, so it lifts 2 to 6 cm, by where the swing
+     is), her toes may come within 1 cm under the bench's top, and the teal guest's smile need
+     only pass 0.2 (it's 0.25).
+   - Then the new fidgets on the Tune page: **buttons** (`tune.add_action(section, label,
+     target, method)`: a row with "Start / stop" before the numbers) that start a fidget and
+     hold it at its fullest (`hold_fidget`, `_fid_hold`), pressed again let it finish; the edge
+     guest's lean in degrees (`LEAN_HIP`, `LEAN_SPINE`, `LEAN_HEAD`, `LEAN_SLIDE`) and the teal
+     guest's crossed arms (`_tune_hug`: shoulders, upper back, elbows, each wrist's spot, finger
+     curl, each hand's roll, wrist bend, chest). 208 checks.
+   - The first headset values for both saved as the defaults (the sliders stay), plus two more
+     sliders: the teal guest's waist bend while her arms are crossed (`HUG_WAIST`) and the edge
+     guest's height on the ledge (`SEAT_H`, was a const), and her own height while she leans
+     (`LEAN_SEAT_H`: `_pose` eases from one to the other by the lean's weight). Then the last values saved as consts
+     (the edge guest sits at 0.07 m, 0.05 m while leaning) and the sliders and buttons taken
+     off. With them the fidget check fails (her wrists no longer cross, the lean's slide is
+     about 0) and `_test_tune` stops at its fidget buttons (none left). The owner chose to drop
+     that fidget check and the buttons' check.
+   - Then fidget timing on the Tune page: a fidget now eases in, holds and eases out for set
+     times (`FIDGET_TIME`, `FIDGET_TIME_SHORT`: the old random lengths' middles, now without
+     the randomness), each guest's own on the page with a Play button; and the bartenders'
+     resting pose sliders. `_test_tune` checks both instead (still 208 checks).
+   - Then those values saved and the page cleared: each guest has her own timing table
+     (`TEAL_TIMES` in hot_tub_guest.gd, `EDGE_TIMES`, `BATHER_TIMES`; her setup sets
+     `_fid_times`), and each time a fidget starts each of its three phases is stretched or
+     shortened by up to 30% (`FIDGET_VARY`). The swim-up bartender's pose is in `bar_config`
+     (the indoor one keeps the defaults). `_test_tune`'s first two checks (the fidget and
+     bartender sliders) went with them, and the "fidget more" check now holds each fidget
+     (`hold_fidget`) and waits for its slowest possible ease-in (`_fid_in`) before measuring,
+     as the random timing made a fixed wait flaky. 206 checks.
+   - Eye colours: the teal guest's eyes are a soft hazel and the bather's a soft grey-blue,
+     recoloured in their shaders (`IRIS_GLSL` in hot_tub_guest.gd: inside the iris's disc on
+     the image, the colour takes the hue and saturation of `TEAL_EYES` / `BATHER_EYES`, the
+     pattern's light and dark scaled to their brightness, darker at the rim). The teal guest's
+     eyes and corneas use `IRIS_SHADER` (the corneas, opaque and a little larger, are what
+     shows); the bather's eyeballs are painted on her body's image, so her body shader does it
+     (the face and hair image has only the sockets). Set on the headset with the Tune page,
+     then the page cleared. (First tried as recoloured copies of the images, made offline; the
+     shader replaced them so the colours could be tuned live.)
+   - (Screenshots: any hot tub view taken just before `menu_tune` leaves the menu low in its
+     shot; on its own it's right. Not looked into.)
+   - **Not yet tried on the headset**: the Hand moving switch, the new fidgets, dragging a slider and the grab
+     bar with real hands (the test drives them directly).
 
 ---
 

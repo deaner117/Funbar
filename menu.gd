@@ -2,13 +2,16 @@ extends Node3D
 ## The floating menu (Y or the menu button opens/closes it; it appears in front of you).
 ## Pages: Home (room code + join/leave + who's here), Travel, Me (name + colour), Music (the
 ## jukebox's song and each speaker zone's volume, from anywhere), Settings, Debug (the
-## performance monitor and switches that turn costly things off on this headset: debug.gd).
+## performance monitor and switches that turn costly things off on this headset: debug.gd), Tune
+## (sliders for the numbers scripts offer up with main.tune.add: tune.gd).
 
 const Kit := preload("res://kit.gd")
 const Button3D := preload("res://button3d.gd")
 const ZoneControl := preload("res://zone_control.gd")
 const Jukebox := preload("res://jukebox.gd")
 const Debug := preload("res://debug.gd")
+const Slider3D := preload("res://slider3d.gd")
+const Tune := preload("res://tune.gd")
 
 const W := 0.84
 const H := 0.62
@@ -18,9 +21,11 @@ const GO := Color(0.16, 0.55, 0.32)
 const STOP := Color(0.62, 0.22, 0.22)
 ## The tab buttons' row (its bottom edge is 2.5 cm higher than TOP) and their width.
 const TAB_Y := H / 2 - 0.1
-const TAB_W := 0.13
+const TAB_W := 0.112
 ## Where a page's content may start: just under the tabs.
 const TOP := TAB_Y - 0.05
+## The grab bar under the panel (Grip).
+const GRIP_W := 0.3
 
 var main: Node
 var _pages := {}
@@ -37,6 +42,7 @@ var _leave: Button3D
 var _name_label: Label3D
 var _swatches: Array = []
 var _turn_buttons: Array = []
+var _hand_move_buttons: Array = []
 var _speed_buttons: Array = []
 var _view_buttons: Array = []
 var _voice_buttons: Array = []
@@ -63,9 +69,16 @@ func _ready() -> void:
 	bg.position.z = -0.012
 	bg.layers = Kit.VIS_ALL
 	add_child(bg)
+	# The bar under it to grab and move it by (Grip).
+	var grip := Grip.new(self, GRIP_W)
+	grip.mesh = Kit.rbox_mesh(Vector3(GRIP_W, 0.024, 0.016), 0.008)
+	grip.material_override = Kit.flat(Color(0.55, 0.58, 0.66))
+	grip.position = Vector3(0, -H / 2 - 0.035, 0)
+	grip.layers = Kit.VIS_ALL
+	add_child(grip)
 	Kit.add_label(self, "SAM & DEAN WORLDWIDE", 0.032, Vector3(-W / 2 + 0.17, H / 2 - 0.035, 0), 0.0, Color(0.95, 0.8, 0.45))
 	_button(self, "X", Vector2(0.06, 0.05), Vector3(W / 2 - 0.045, H / 2 - 0.04, 0), STOP, close)
-	var names := ["Home", "Travel", "Me", "Music", "Settings", "Debug"]
+	var names := ["Home", "Travel", "Me", "Music", "Settings", "Debug", "Tune"]
 	for i in names.size():
 		var n: String = names[i]
 		_tabs[n] = _button(self, n, Vector2(TAB_W, 0.05), Vector3((i - (names.size() - 1) / 2.0) * (TAB_W + 0.006), TAB_Y, 0), TAB, show_page.bind(n))
@@ -78,6 +91,7 @@ func _ready() -> void:
 	_build_music(_pages["Music"])
 	_build_settings(_pages["Settings"])
 	_build_debug(_pages["Debug"])
+	_build_tune(_pages["Tune"])
 	show_page("Home")
 
 
@@ -214,6 +228,7 @@ func _build_settings(p: Node3D) -> void:
 		["Walk speed", ["Slow", "Normal", "Fast"], _speed_buttons, _on_speed],
 		["Surroundings", ["Mansion", "My room"], _view_buttons, _on_view],
 		["Voice chat", ["Mic on", "Muted"], _voice_buttons, _on_voice],
+		["Hand moving", ["On", "Off"], _hand_move_buttons, _on_hand_move],
 	]
 	# Rows of ROW_H buttons ROW_STEP apart, the first one starting a few cm under the tabs.
 	for r in rows.size():
@@ -228,12 +243,13 @@ func _build_settings(p: Node3D) -> void:
 	_button(p, "Lower", Vector2(0.16, ROW_H), Vector3(-0.06, hy, 0), KEY, func() -> void: main.nudge_view_height(-0.1))
 	_button(p, "Standing", Vector2(0.16, ROW_H), Vector3(0.11, hy, 0), KEY, func() -> void: main.reset_view_height())
 	_button(p, "Higher", Vector2(0.16, ROW_H), Vector3(0.28, hy, 0), KEY, func() -> void: main.nudge_view_height(0.1))
-	var my := _row_y(rows.size() + 1) + 0.01
-	_mic_label = _text(p, "Mic", 0.022, Vector3(-0.29, my, 0), Color(0.7, 0.7, 0.75))
+	# The mic's level: a bar to the right of the voice chat buttons.
+	var my := _row_y(3)
+	_mic_label = _text(p, "Mic", 0.02, Vector3(MIC_X, my + 0.019, 0), Color(0.7, 0.7, 0.75))
 	_mic_bar = MeshInstance3D.new()
-	_mic_bar.mesh = Kit.box_mesh(Vector3(0.4, 0.02, 0.005))
+	_mic_bar.mesh = Kit.box_mesh(Vector3(MIC_W, 0.02, 0.005))
 	_mic_bar.material_override = Kit.flat(Color(0.3, 0.9, 0.4))
-	_mic_bar.position = Vector3(0.05, my, 0)
+	_mic_bar.position = Vector3(MIC_X, my - 0.006, 0)
 	p.add_child(_mic_bar)
 	var hint := _text(p, "\"My room\" = passthrough, with the furniture and games in your real room.", 0.017, Vector3(0, -H / 2 + 0.035, 0), Color(0.6, 0.6, 0.65), W - 0.1)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -241,6 +257,8 @@ func _build_settings(p: Node3D) -> void:
 
 const ROW_H := 0.052
 const ROW_STEP := 0.068
+const MIC_X := 0.315   # the mic level bar (Settings): its middle, and its length at full level
+const MIC_W := 0.17
 
 
 ## The middle of a Settings or Debug row: row 0 starts 2.5 cm under the tabs.
@@ -315,6 +333,8 @@ func refresh() -> void:
 		(_turn_buttons[i] as Button3D).active = (i == 0) == main.snap_turn
 	for i in _speed_buttons.size():
 		(_speed_buttons[i] as Button3D).active = i == main.speed_index
+	for i in _hand_move_buttons.size():
+		(_hand_move_buttons[i] as Button3D).active = (i == 0) == main.hand_moving
 	for i in _view_buttons.size():
 		(_view_buttons[i] as Button3D).active = (i == 1) == main.passthrough
 		(_view_buttons[i] as Button3D).enabled = i == 0 or main.passthrough_available()
@@ -324,13 +344,14 @@ func refresh() -> void:
 	_where.text = main.friends_whereabouts()
 	refresh_music()
 	_refresh_debug()
+	_refresh_tune()
 
 
 func _process(_delta: float) -> void:
 	if visible and _page == "Settings":
 		var lvl: float = 0.0 if main.voice.muted else main.voice.level
 		_mic_bar.scale.x = maxf(lvl, 0.02)
-		_mic_bar.position.x = 0.05 - 0.2 + 0.2 * _mic_bar.scale.x
+		_mic_bar.position.x = MIC_X - MIC_W / 2.0 * (1.0 - _mic_bar.scale.x)
 		_mic_label.text = "Mic" if main.voice.started else "Mic (off)"
 
 
@@ -386,6 +407,12 @@ func _on_color(i: int) -> void:
 
 func _on_turn(i: int) -> void:
 	main.snap_turn = i == 0
+	main.save_settings()
+	refresh()
+
+
+func _on_hand_move(i: int) -> void:
+	main.hand_moving = i == 0
 	main.save_settings()
 	refresh()
 
@@ -462,3 +489,203 @@ func _refresh_debug() -> void:
 	else:
 		var n: Vector2i = dbg.hidden_counts() if _page == "Debug" else Vector2i.ZERO
 		_debug_info.text = "%sOff: %s (%d visuals, %d lights hidden)" % [aa, ", ".join(off), n.x, n.y]
+
+
+# ---------------------------------------------------------------- tune
+
+## The Tune page: a row per number on offer (main.tune, tune.gd): its name, - (a step down), a
+## slider over its range, + (a step up), its value (gold once moved) and Reset (back to the
+## code's value). TUNE_SHOWN rows show at a time; with more, the column on the right scrolls
+## them (^, a scrollbar to drag, v). The bottom line lists what's been changed.
+const TUNE_SHOWN := 6
+const TUNE_STEP := 0.068
+const TUNE_X := W / 2 - 0.03     # the scroll column's middle
+
+var _tune_rows: Node3D
+var _tune_ui: Array = []         # per row: [entry, slider, value label, row node, reset button]
+var _tune_built := ""            # what the rows were built for (the registry's version, its size)
+var _tune_scroll := 0            # the first row shown
+var _tune_info: Label3D
+var _tune_bar: Slider3D
+var _tune_up: Button3D
+var _tune_down: Button3D
+
+
+func _build_tune(p: Node3D) -> void:
+	_tune_rows = Node3D.new()
+	p.add_child(_tune_rows)
+	var top := _tune_y(0) + ROW_H / 2.0
+	var bottom := _tune_y(TUNE_SHOWN - 1) - ROW_H / 2.0
+	_tune_up = _button(p, "^", Vector2(0.03, 0.035), Vector3(TUNE_X, top - 0.0175, 0), KEY, _on_tune_scroll.bind(-1))
+	_tune_down = _button(p, "v", Vector2(0.03, 0.035), Vector3(TUNE_X, bottom + 0.0175, 0), KEY, _on_tune_scroll.bind(1))
+	# The scrollbar: a slider stood on its end (its right end at the top).
+	_tune_bar = Slider3D.new(top - bottom - 0.08, 0.03, func(v: float) -> void:
+		_set_tune_scroll(roundi((1.0 - v) * _tune_most())))
+	_tune_bar.position = Vector3(TUNE_X, (top + bottom) / 2.0, 0)
+	_tune_bar.rotation.z = PI / 2.0
+	p.add_child(_tune_bar)
+	_tune_info = _text(p, "", 0.016, Vector3(0, -H / 2 + 0.035, 0), Color(0.6, 0.6, 0.65), W - 0.06)
+	_tune_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+## The middle of the k-th row shown.
+func _tune_y(k: int) -> float:
+	return TOP - 0.035 - k * TUNE_STEP
+
+
+## How far the rows can scroll (rows past the first TUNE_SHOWN).
+func _tune_most() -> int:
+	return maxi(0, _tune_ui.size() - TUNE_SHOWN)
+
+
+func _on_tune_scroll(d: int) -> void:
+	_set_tune_scroll(_tune_scroll + d)
+
+
+func _set_tune_scroll(first: int) -> void:
+	_tune_scroll = clampi(first, 0, _tune_most())
+	_place_tune_rows()
+
+
+## Puts the rows shown in their places and hides the rest (hidden, they can't be pressed).
+func _place_tune_rows() -> void:
+	for i in _tune_ui.size():
+		var row: Node3D = _tune_ui[i][3]
+		var k := i - _tune_scroll
+		row.visible = k >= 0 and k < TUNE_SHOWN
+		row.position.y = _tune_y(clampi(k, 0, TUNE_SHOWN - 1))
+	var scrolls := _tune_most() > 0
+	_tune_bar.visible = scrolls
+	_tune_up.visible = scrolls
+	_tune_down.visible = scrolls
+	_tune_up.enabled = _tune_scroll > 0
+	_tune_down.enabled = _tune_scroll < _tune_most()
+	_tune_bar.set_value(1.0 - float(_tune_scroll) / maxf(_tune_most(), 1))
+
+
+## Rebuilds the rows when the registry has changed, then shows the values.
+func _refresh_tune() -> void:
+	var tune: Node = main.get("tune")
+	if tune == null or _tune_rows == null:
+		return
+	var all: Array[Dictionary] = tune.live()
+	var acts: Array[Dictionary] = tune.live_actions()
+	var key := "%d/%d/%d" % [tune.version, all.size(), acts.size()]
+	if key != _tune_built:
+		_tune_built = key
+		for c in _tune_rows.get_children():
+			c.queue_free()
+		_tune_ui.clear()
+		for a: Dictionary in acts:
+			_tune_action_row(a)
+		for e: Dictionary in all:
+			_tune_row(e)
+	_set_tune_scroll(_tune_scroll)
+	_tune_values()
+
+
+func _tune_row(e: Dictionary) -> void:
+	var tune: Node = main.tune
+	var row := Node3D.new()
+	_tune_rows.add_child(row)
+	# (Not wrapped: a wrapped label's lines are centred as a block on its position.)
+	var name_l := _text(row, "%s:\n%s" % [e.section, e.label], 0.017, Vector3(-W / 2 + 0.025, 0, 0), Color(0.8, 0.8, 0.85))
+	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_button(row, "-", Vector2(0.04, 0.045), Vector3(-0.135, 0, 0), KEY, func() -> void:
+		tune.nudge(e, -1.0)
+		_tune_values())
+	var s := Slider3D.new(0.24, 0.045, func(v: float) -> void:
+		tune.set_value(e, lerpf(e.lo, e.hi, v))
+		_tune_values())
+	s.position = Vector3(0.01, 0, 0)
+	row.add_child(s)
+	_button(row, "+", Vector2(0.04, 0.045), Vector3(0.155, 0, 0), KEY, func() -> void:
+		tune.nudge(e, 1.0)
+		_tune_values())
+	var val := _text(row, "", 0.021, Vector3(0.225, 0, 0), Color.WHITE)
+	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var reset := _button(row, "Reset", Vector2(0.07, 0.045), Vector3(0.315, 0, 0), KEY, func() -> void:
+		tune.reset(e)
+		_tune_values())
+	_tune_ui.append([e, s, val, row, reset])
+
+
+## An action's row (tune.add_action): its name and a button that runs it. In _tune_ui as
+## [action, null, null, row node, button].
+func _tune_action_row(a: Dictionary) -> void:
+	var tune: Node = main.tune
+	var row := Node3D.new()
+	_tune_rows.add_child(row)
+	var name_l := _text(row, "%s:\n%s" % [a.section, a.label], 0.017, Vector3(-W / 2 + 0.025, 0, 0), Color(0.8, 0.8, 0.85))
+	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var go := _button(row, str(a.get("button", "Start / stop")), Vector2(0.2, 0.045), Vector3(0.09, 0, 0), KEY, func() -> void:
+		tune.run(a))
+	_tune_ui.append([a, null, null, row, go])
+
+
+## The rows' sliders, values and Reset buttons, and the line of changes at the bottom.
+func _tune_values() -> void:
+	var tune: Node = main.get("tune")
+	if tune == null:
+		return
+	var changed := PackedStringArray()
+	for row: Array in _tune_ui:
+		if row[1] == null:
+			continue   # (an action)
+		var e: Dictionary = row[0]
+		var v: float = tune.value(e)
+		var moved := not is_equal_approx(v, e.default)
+		(row[1] as Slider3D).set_value(inverse_lerp(e.lo, e.hi, v))
+		(row[2] as Label3D).text = Tune.text(e, v)
+		(row[2] as Label3D).modulate = Color(1.0, 0.85, 0.45) if moved else Color.WHITE
+		(row[4] as Button3D).active = moved
+		if moved:
+			changed.append("%s %s" % [e.prop, Tune.text(e, v)])
+	if _tune_ui.is_empty():
+		_tune_info.text = "Nothing to tune right now (a script offers a number with main.tune.add)."
+	elif changed.is_empty():
+		_tune_info.text = "Drag a slider (hold the trigger or pinch) or use - and +. Not saved: a restart goes back to the code's values."
+	else:
+		_tune_info.text = "Changed: " + ", ".join(changed)
+
+
+# ---------------------------------------------------------------- moving it
+
+## The bar under the panel: grab it (grip, or a fist with a bare hand) and the menu goes with your
+## hand, kept upright; let go to leave it there.
+class Grip extends MeshInstance3D:
+	var menu: Node3D
+	var half := 0.15
+	var _hand: Node3D
+	var _offset := Transform3D.IDENTITY
+
+	func _init(m: Node3D, width: float) -> void:
+		menu = m
+		half = width / 2.0
+		add_to_group("grabbable")
+
+	## How far p (world) is from the bar, or INF while the menu's shut.
+	func grab_distance(p: Vector3) -> float:
+		if not menu.visible:
+			return INF
+		var l := to_local(p)
+		return (l - Vector3(clampf(l.x, -half, half), 0, 0)).length()
+
+	func on_grab(hand: Node) -> bool:
+		_hand = hand
+		_offset = _hand.global_transform.affine_inverse() * menu.global_transform
+		return true
+
+	func on_release(_hand_released: Node) -> void:
+		_hand = null
+
+	func _process(_delta: float) -> void:
+		if _hand == null or not is_instance_valid(_hand):
+			return
+		var t := _hand.global_transform * _offset
+		var z := t.basis.z.normalized()
+		var x := Vector3.UP.cross(z)
+		if x.length_squared() < 0.0001:
+			return   # (faced straight up or down: hold the last)
+		x = x.normalized()
+		menu.global_transform = Transform3D(Basis(x, z.cross(x), z), t.origin)
