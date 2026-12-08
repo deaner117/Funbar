@@ -5,7 +5,7 @@ extends SceneTree
 ##   tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir> --only=sky_0,sky_1,...,sky_8
 ##   tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . -s tests/_skythumbs.gd -- <abs dir>
 
-const Skies := preload("res://sky.gd")
+const Skies := preload("res://src/house/sky.gd")
 const CELL := Vector2i(384, 240)
 const BAND := 52   # the name strip along the bottom of a cell
 

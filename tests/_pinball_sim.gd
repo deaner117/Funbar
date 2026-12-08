@@ -16,7 +16,7 @@ class FakeMain extends Node:
 func _init() -> void:
 	var fm := FakeMain.new()
 	root.add_child(fm)
-	var pb: Node3D = load("res://pinball.gd").new()
+	var pb: Node3D = load("res://src/games/arcade/pinball.gd").new()
 	pb.main = fm
 	root.add_child(pb)
 	await process_frame

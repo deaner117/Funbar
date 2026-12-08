@@ -6,14 +6,14 @@ extends SceneTree
 ##   (in server/) npx wrangler dev --port 8787
 ##   tools/Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
 
-const Main := preload("res://main.gd")
-const Voice := preload("res://voice.gd")
-const Kit := preload("res://kit.gd")
-const Upstairs := preload("res://upstairs.gd")
-const HandModel := preload("res://hand_model.gd")
-const Facade := preload("res://facade.gd")
-const Mansion := preload("res://mansion.gd")
-const DiveTower := preload("res://dive_tower.gd")
+const Main := preload("res://src/core/main.gd")
+const Voice := preload("res://src/core/voice.gd")
+const Kit := preload("res://src/core/kit.gd")
+const Upstairs := preload("res://src/house/upstairs.gd")
+const HandModel := preload("res://src/player/hand_model.gd")
+const Facade := preload("res://src/house/facade.gd")
+const Mansion := preload("res://src/house/mansion.gd")
+const DiveTower := preload("res://src/hangout/dive_tower.gd")
 
 var server := "ws://127.0.0.1:8787"
 var passed := 0
