@@ -82,7 +82,8 @@ material is re-set, and she is posed in code.
 https://sketchfab.com/3d-models/topless-sexy-girl-with-heels-093a921a847b47759bf84373f187dd00,
 licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/).
 Changed here: the morph targets that move nothing are left out of the file, the animation's
-tracks that never change are dropped, and the hair, lash and underwear materials are re-set.
+tracks that never change are dropped, the hair, lash and underwear materials are re-set, and
+she wears a skirt, jacket and glasses made in code (src/characters/guest_outfit.gd).
 
 ## Hands (res://models/hands/xrtools)
 

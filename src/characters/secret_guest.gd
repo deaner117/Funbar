@@ -23,6 +23,7 @@ extends Node3D
 ## sorting).
 
 const Kit := preload("res://src/core/kit.gd")
+const Outfit := preload("res://src/characters/guest_outfit.gd")
 const SCENE := "res://models/npcobserver/character_model_1k.glb"
 ## Hair cards, lashes and the lace: cut out instead of blended.
 const CUTOUT := ["Transparency", "Eyelash", "Underwear"]
@@ -43,6 +44,8 @@ var _ap: AnimationPlayer
 var _probe: GeometryInstance3D   # her body: room_cull and the Debug page hide it with the rest
 var _clip := 0
 var _still := false
+## Her skirt, jacket and glasses (guest_outfit.gd), skinned to her skeleton.
+var outfit: Outfit
 
 
 ## Stands her at pos (on the floor), turned by yaw (0: facing +z).
@@ -56,6 +59,11 @@ func setup(pos: Vector3, yaw: float) -> void:
 	_model = ps.instantiate() as Node3D
 	add_child(_model)
 	_dress()
+	outfit = Outfit.new()
+	outfit.main = main
+	add_child(outfit)
+	outfit.setup(_model.find_children("*", "Skeleton3D", true, false)[0] as Skeleton3D, _probe as MeshInstance3D,
+		main == null or main.args.has("shots"))   # (screenshots and tests: dressed at once)
 	_ap = _model.find_children("*", "AnimationPlayer", true, false)[0] as AnimationPlayer
 	var anim := _ap.get_animation(_ap.get_animation_list()[0])
 	anim.loop_mode = Animation.LOOP_NONE

@@ -24,6 +24,7 @@ const HotTub := preload("res://src/hangout/hot_tub.gd")
 const Facade := preload("res://src/house/facade.gd")
 const Upstairs := preload("res://src/house/upstairs.gd")
 const DiveTower := preload("res://src/hangout/dive_tower.gd")
+const SecretCellar := preload("res://src/house/secret_cellar.gd")
 
 const NAME := "SAM AND DEAN WORLDWIDE"
 const WALL_T := 0.2
@@ -165,10 +166,12 @@ var pool_blocker: StaticBody3D
 ## The diving tower's two ladders (DiveTower.Ladder: the patio to the 6 ft deck, the deck to the
 ## 20 ft platform).
 var ladders: Array = []
-## The facade's carving, which "Facade detail" off hides: its merged marble and accent meshes
+## The facade's carving, which "Facade, cellar" off hides: its merged marble and accent meshes
 ## (columns, pilasters, mouldings, cornices, the pediment, the fan over the door) and the
 ## balusters (roof, balcony, niches), leaving the flat stone skin with its arches and the doorway.
 var facade_detail: Array = []
+## The secret room's books and bottles (secret_cellar.gd), which the same switch hides.
+var cellar_detail: Array = []
 ## The Debug page's "Live art" off: every artwork shows its baked still, even in its room.
 var art_still := false
 var _t := 0.0
@@ -1310,7 +1313,7 @@ func _lounge() -> void:
 ## wall and this room's own both have the opening (SECRET_DOOR), and a wooden lining 1 cm proud
 ## of both hides their cut ends. Everything here is on its own visual layer, VIS_SECRET, lit only
 ## by its own lamp: no light shows through the walls either way. Its guest is secret_guest.gd
-## (made by secret_room.gd).
+## (made by secret_room.gd); its library and wine cellar walls are secret_cellar.gd.
 func _secret_room() -> void:
 	Kit.vis_layers = Kit.VIS_SECRET
 	var floor_m := Kit.tmat(Color("5a3a26"), "planks", 0.5, 0.45)
@@ -1339,6 +1342,8 @@ func _secret_room() -> void:
 	Kit.add_cylinder(self, 0.22, 0.24, lamp + Vector3(0, -0.64, 0), Kit.mat(Color(1.0, 0.85, 0.6), 0.9, 0.0, 1.5), 0, 0.09, 20)
 	var light := Kit.omni(self, lamp + Vector3(0, -0.85, 0), Color(1.0, 0.82, 0.6), 1.3, 9.0)
 	light.light_cull_mask = Kit.VIS_SECRET
+	# A library on the west wall, a wine and whisky cellar on the east.
+	cellar_detail = SecretCellar.build(self, _wood(Color("4a2c1b"), 0.5), brass)
 	Kit.vis_layers = Kit.VIS_INDOOR
 
 

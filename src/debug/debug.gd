@@ -25,7 +25,7 @@ const SWITCHES := [
 	["pool", "Pool water"],
 	["splashes", "Splashes"],   # off: pool.gd makes no spray (the splash is still heard)
 	["art", "Live art"],
-	["facade", "Facade detail"],
+	["facade", "Facade, cellar"],   # also the secret room's books and bottles
 	["msaa", "MSAA"],   # not on/off: steps through MSAA_LEVELS (cycle_msaa)
 	["culling", "Room culling"],
 ]
@@ -211,7 +211,7 @@ func _targets(key: String) -> Array:
 		"pool":
 			return main.mansion.pool_nodes
 		"facade":
-			return main.mansion.facade_detail
+			return main.mansion.facade_detail + main.mansion.cellar_detail
 		"bartenders":
 			var out := []
 			for k: String in ["bt", "bt2"]:

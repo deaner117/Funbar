@@ -34,7 +34,7 @@ as a separate app).
 | Game Room | north, z -19..-7 | air hockey, Connect Four, arcade cabinets, bar with stools/bottles |
 | Gym | east, x 7..21 | basketball hoop, ball rack, scoreboard, bleachers |
 | Lounge | west, x -21..-7 | recessed stone **fireplace with a real fire**, sofas, bookshelves full of books (the middle one is the secret room's door), card table, **jukebox** |
-| Secret Room | x -21..-14, z -17..-7, 3.6 m high, behind the lounge's middle bookshelf and the games room's bar wall | empty for now; the bookshelf opens with code 69420 typed in the two-tone book (`secret_room.gd`, history item 24); a little marble temple front in its back wall leads to the stair tower |
+| Secret Room | x -21..-14, z -17..-7, 3.6 m high, behind the lounge's middle bookshelf and the games room's bar wall | a library on its west wall and a wine and whisky cellar on its east (`secret_cellar.gd`, history item 38), and a guest (`secret_guest.gd`, item 37); the bookshelf opens with code 69420 typed in the two-tone book (`secret_room.gd`, history item 24); a little marble temple front in its back wall leads to the stair tower |
 | Stair Tower | round, centre x -17.5, z -19.7, inside radius 2.4 m, behind the secret room | a stone spiral staircase (34 steps, 668 degrees, walked as a smooth ramp) up 6.2 m to the upper hallway (`upstairs.gd`, history item 25) |
 | Upper Hall | floor at y 6.2, over the lounge (x -18.7..-16.3, z -17.5..4.6) and along the Grand Hall's south side (to x 1.6, z 4.6..7) | a long hallway with a red runner, lamps, pictures and plants, ending in the arch onto the balcony and a sky panel set into its end wall |
 | Balcony | over the patio door, x -2.2..2.2, z 7.38..9.58, y 6.2, on stone brackets | two Adirondack chairs looking out at the cornhole, angled toward each other, a **hookah** between them you can smoke (`hookah.gd`) |
@@ -110,6 +110,8 @@ src/house/         The building and its grounds
                    ramp)
   secret_room.gd   The secret room's bookshelf door, the two-tone book and its keypad, EXIT
                    (module sr)
+  secret_cellar.gd The secret room's long walls (static, called by mansion._secret_room): a
+                   library with a ladder (west) and wine racks and whisky cases (east)
   illusions.gd     The optical-illusion artworks, drawn by one shader, and their plaques
   sky.gd           The sky (prefix "sky"): nine choices on a lectern on the patio, each setting
                    the background, the sun or moon and the ambient light; panoramas load on a
@@ -157,6 +159,9 @@ src/characters/    The people who live here (all from models/, see CREDITS.md)
   secret_guest.gd  A guest standing in the secret room (models/npcobserver, a Character
                    Creator rig) playing the model's own posing clip, drawn and animated only
                    while the room can be seen; made by secret_room.gd; local only
+  guest_outfit.gd  The secret room guest's miniskirt, suit jacket and glasses: built in code
+                   round her body, skinned to her skeleton, fitted on a worker thread; every
+                   size and colour on the Tune page ("Guest outfit")
   gaze.gd          Where an NPC looks: newcomers first, then people, other guests and spots in
                    turn
 
@@ -700,11 +705,13 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   - Splashes: the pool's splash spray (`pool.gd`). Not hidden but never made: with it off a
     splash makes no particles (it's still heard). Local, like the rest.
   - Live art: every optical-illusion painting shows its baked still (`mansion.art_still`).
-  - Facade detail: the facade's carving (`mansion.facade_detail`: the merged meshes in
-    `Facade.marble` and `Facade.accent` outside the back wall, and the balusters' MultiMesh),
-    about 82k triangles and 5 draw calls, the most of anything outside. The flat stone skin with
-    its arches, the doorway and the lettering stay. The balcony's floor and railing are part of
-    the marble, so they go too (the chairs float; the floor still holds you).
+  - Facade, cellar (key `facade`; it was "Facade detail"): the facade's carving
+    (`mansion.facade_detail`: the merged meshes in `Facade.marble` and `Facade.accent` outside
+    the back wall, and the balusters' MultiMesh), about 82k triangles and 5 draw calls, the most
+    of anything outside. The flat stone skin with its arches, the doorway and the lettering stay.
+    The balcony's floor and railing are part of the marble, so they go too (the chairs float;
+    the floor still holds you). It also hides the secret room's books and bottles
+    (`mansion.cellar_detail`, about 90k triangles in 2 draw calls; history item 38).
   - MSAA: not on/off but a level the button steps through, OFF, 2x, 4x, 8x
     (`Debug.MSAA_LEVELS`, the viewport's `msaa_3d`; `debug.set_msaa`, `cycle_msaa`). Saved as
     `msaa_choice`, only when it isn't the project's (the older `msaa_level` was saved every time
@@ -1941,6 +1948,55 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      inside with it shut, and from the stair tower. Not yet measured on the headset: her face
      meshes keep their blend shapes, so check the cost of the skinning with the perf overlay in
      the room, Multiplayer on and off.
+38. **The guest's outfit, and the secret room's library and cellar (2026-12-08, branch
+   `secret-room-guest`)**. The owner asked for a miniskirt, a suit jacket and glasses on her,
+   "like a professional business person or librarian", with control over them from the Tune
+   page and ready to move with her through the poses and animations to come; and for the room
+   to be lined with a wall-to-wall bookshelf on one long wall and a wine and whisky cellar on
+   the other, bottles lying in racks as they're kept, or in glass display cases.
+   - **The outfit** (`guest_outfit.gd`, made by `secret_guest.gd`): built in code in her bind
+     pose and skinned to her own skeleton (each vertex weighted like the nearest 6 vertices of
+     the skin it covers: the skirt her hips and legs, the jacket her body, the sleeves her arms),
+     so it follows her clip, any bone posed later and any new clip with nothing to do per frame.
+     The skirt and jacket are rings that follow her convex outline at each height plus an ease,
+     straightened up and down between her fullest points (fully for the skirt, "Jacket: boxy"
+     for the jacket); the skirt flares; the jacket stays outside the skirt, opens in a V from its
+     single button (its edge solved by bisection: a fixed-point guess oscillated and left holes)
+     and a little below it, with lapels and a collar that tapers into them. Her arm mesh covers
+     her shoulders and the top of her chest, so the jacket's outline takes in its vertices near
+     the shoulder (`PART_SHOULDER`), and each sleeve starts in along the collarbone (a yoke) so
+     the shoulder tops are covered. Rings take in her skin a ring's spacing above and below (else
+     the straight fabric between two rings cut into the slopes). The glasses ride her head bone
+     alone; their temples follow the side of her head. One mesh with one shader for the cloth
+     and the frame (vertex colour green picks skirt, jacket or frame colour), the lenses a
+     second, faint see-through one: 2 draw calls, about 10,500 triangles. Every size, position
+     and colour is on the Tune page under "Guest outfit" (`look` and `TUNE`; on/off at 0/1);
+     colours change at once, shapes refit on a `WorkerThreadPool` task (about 0.25 s on the PC)
+     and swap in when done, so neither startup nor a slider hitches; `--shots` and tests dress
+     her at once. Gotcha found on the way: a `PackedInt32Array` taken out of a Dictionary is a
+     copy, so appending to it there did nothing (the lookups came back empty and every vertex
+     went to the head bone).
+   - **The library** (`secret_cellar.gd`, west wall): 11 bays, 9 rows of books (about 1,900, one
+     MultiMesh of a box with only its spine, top and sides: 8 triangles each), now and then a gap
+     or a pile lying flat, a cornice, a brass rail and a library ladder (its foot is solid).
+   - **The cellar** (east wall), south to north: rack, case, rack, case, rack. The racks are
+     cubbies up to 2.3 m with a wine bottle in nearly every one, neck out and tilted up 4 to 7
+     degrees (less on the top row), in dark green, brown and black glass with coloured foils
+     (some clear, white or rosé), and big bottles standing on two shelves above. The cases are
+     cupboards with stone tops under glass: four glass shelves of spirits in four shapes (tall,
+     square, decanter, gourd), each with its label, cap and its spirit to a random level,
+     backlit by an emissive panel (no extra lamp). Every bottle is in one static mesh with one
+     shader (vertex colours; UV.x says glass, label or foil): about 75,000 triangles, 1 draw
+     call. The glass panes are one see-through MultiMesh.
+   - **Cost and switches**: the woodwork merges with the room (per material); the walls add 9
+     draw calls in all when in view. Books and bottles go with the Debug page's "Facade, cellar"
+     switch (`mansion.cellar_detail`; the button was "Facade detail"). From the lounge with the
+     shelf shut nothing new is drawn (the new pieces count as culled); with it open, 9 more draw
+     calls. `--zfight` still lists the same 54. New views: `secret_library`, `secret_ladder`,
+     `secret_cellar`, `secret_case`, `secret_rack`.
+   - Noticed, not changed: looking east from inside the secret room draws about 290 draw calls of
+     things beyond its east wall (`secret_cellar` view: 293 with the cellar left out), against 36
+     looking west. Worth a look with room_cull and the perf overlay on the headset.
 
 ---
 

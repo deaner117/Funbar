@@ -59,7 +59,7 @@ GitHub account you're using is his.
   "OpenXR was requested but failed to start" alert on the owner's screen.
 - In the headset, menu > Debug has a refresh rate choice (72/90/120 Hz, not saved), a performance monitor (fps, draw calls, CPU/GPU ms, render
   size, a 10 s graph) and switches that turn costly things off on that headset only (fires,
-  smoke, lights, guests, splashes, facade detail, MSAA off/2x/4x/8x...; `debug.gd`, `perf_overlay.gd`,
+  smoke, lights, guests, splashes, facade and cellar detail, MSAA off/2x/4x/8x...; `debug.gd`, `perf_overlay.gd`,
   docs/HANDOFF.md section 5).
   They hide things with `visibility_range_begin` and light distance fade, never `layers` or
   `visible`; give a new costly feature a switch (a group or list `debug.gd` reads).
