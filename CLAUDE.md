@@ -31,8 +31,8 @@ GitHub account you're using is his.
   and nine skies to
   pick from on the patio (or from a panel in the upstairs hallway).
 - **Stack**: Godot 4.7.2 (GDScript), OpenXR plus the Meta vendors plugin, mobile renderer, Jolt.
-  Everything is generated in code except the bartender, the hot tub guests, the hands and the
-  sky panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
+  Everything is generated in code except the bartender, the hot tub guests, the secret room's
+  guest, the hands and the sky panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
 - **Code layout**: the scripts are in `src/` by part: `core/` (main, kit, net, voice,
   room_cull), `player/`, `ui/`, `debug/`, `house/`, `hangout/`, `characters/`, `games/` and
   `games/arcade/` (docs/HANDOFF.md section 2 lists every file). Scripts preload each other by

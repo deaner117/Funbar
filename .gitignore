@@ -12,3 +12,7 @@ local.env
 
 # The downloaded skybox models (100+ MB); the game uses the panoramas taken out of them.
 models/skies/source/
+
+# The secret room guest's model as downloaded (107 MB, over GitHub's file limit); the one in use
+# is the same without its 592 morph targets that move nothing (docs/HANDOFF.md history item 37).
+models/npcobserver/source/

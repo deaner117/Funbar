@@ -154,6 +154,9 @@ src/characters/    The people who live here (all from models/, see CREDITS.md)
                    the water; extends hot_tub_guest.gd; local only
   hot_tub_bather.gd  A guest on a bench (models/hottub4, a Mixamo rig): bikini painted on, one
                    arm on the lip; extends hot_tub_sitter.gd; local only
+  secret_guest.gd  A guest standing in the secret room (models/npcobserver, a Character
+                   Creator rig) playing the model's own posing clip, drawn and animated only
+                   while the room can be seen; made by secret_room.gd; local only
   gaze.gd          Where an NPC looks: newcomers first, then people, other guests and spots in
                    turn
 
@@ -170,8 +173,9 @@ src/games/arcade/  The arcade machines
 art/               The app icon and make_icon.gd, which draws it
 fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
 music/             The jukebox's songs
-models/            The bartender, the hot tub guests, the hands and the skies (see CREDITS.md)
-models/strip_import.gd  Import script for the three guest models: drops the parts they never
+models/            The bartender, the hot tub guests, the secret room's guest (npcobserver),
+                   the hands and the skies (see CREDITS.md)
+models/strip_import.gd  Import script for the guest models: drops the parts they never
                    show, so they aren't in the APK (history item 28)
 models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thumbs.jpg;
                    source/ (not in git) keeps the downloaded GLBs they came from
@@ -1897,6 +1901,46 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    Checked by loading every script and rendering every `--shots` view against the shots from
    before the move. Other branches that add `preload` lines need the new paths when they are
    merged (the paused `detect-test`).
+37. **A guest in the secret room (2026-12-08, branch `secret-room-guest`)**. The owner added a
+   Character Creator model, `models/npcobserver/character_model_1k.glb` (Sketchfab, CC-BY 4.0,
+   see CREDITS.md), and asked for her in the secret room only, there only once it's opened and
+   gone again once you're out of sight of its door. They mean to animate her beyond her own
+   clip, so she keeps every bone, part and working blend shape. `secret_guest.gd`, made by
+   `secret_room.gd` at `GUEST_POS`, in the west half facing the doorway.
+   - **What the model has**: 21 skinned meshes (about 55,000 triangles; teeth and tongue
+     included), a 102-bone rig, 1k textures, 148 facial blend shapes on most meshes and one
+     22.5 s clip (1,569 tracks): a standing routine of weight shifts, a turn side-on with a look
+     back over the shoulder, arms out and a stretch overhead, wandering up to about 25 cm. None
+     of the clip's blend shape tracks moves (the face holds still, every shape at 0.06 or less),
+     her mouth stays shut, and 92 of its bone tracks hold their bone at rest.
+   - **The model file**: as downloaded it was 107 MB, over GitHub's 100 MB file limit. 592 of
+     its 1,399 morph targets move nothing (every delta zero: most of the body, arm, leg and nail
+     meshes' 148), so a node script rewrote the GLB without them (69 MB): the same model, with
+     each kept target named `morph_<n>` by its original number (`mesh.extras.targetNames`), so a
+     shape has the same name on every mesh it moves (16/17 shut the eyes, 66/67 smile, 118, 119
+     and 127 part the lips, as on the teal tub guest). The download is kept, out of git, in
+     `models/npcobserver/source/` (with a `.gdignore`, so Godot skips it).
+   - **At import** (`models/strip_import.gd`, named in her .import): only the clip's tracks that
+     never change go (all its blend shape tracks and the bone tracks at rest), 76 bone tracks
+     left; left in, they'd pin her face and those bones every frame, so code couldn't move them.
+     Her imported scene is 27 MB (it was 46 MB). Her textures' .import files were set to VRAM
+     compression like the guests' (they were lossless, about 4 MB each in memory).
+   - **In game**: 21 draw calls; hair, lashes and lace alpha-scissored with alpha-to-coverage
+     (they were blended with a depth pre-pass: two draws each), the opaque parts back-face
+     culled, no shadows, all on `VIS_SECRET` (the room's lamp lights her). The clip is advanced
+     by hand only while her body is on a layer (room_cull hides the secret room while the
+     bookshelf is shut or out of line with your head) and the Debug page's "Multiplayer" switch
+     (the tub guests') is on; that switch hides her too. It's two copies of the clip,
+     crossfading 0.8 s at each loop (it ends 6 cm and a few degrees off its start). To animate
+     her further, set her blend shapes, or pose bones after `_ap.advance` in `_process`. In
+     `--shots` she stands still at the clip's start, so culling-on and `--nocull` shots match
+     (new view: `secret_guest`). An invisible post (`LAYER_BLOCKER`) keeps you from walking
+     through her.
+   - Checked with a scratch script: hidden and still from the lounge with the shelf shut and
+     from the Grand Hall, and with Multiplayer off; shown and moving with the shelf open, from
+     inside with it shut, and from the stair tower. Not yet measured on the headset: her face
+     meshes keep their blend shapes, so check the cost of the skinning with the perf overlay in
+     the room, Multiplayer on and off.
 
 ---
 

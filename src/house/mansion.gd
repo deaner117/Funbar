@@ -1309,7 +1309,8 @@ func _lounge() -> void:
 ## games room's bar wall (secret_room.gd builds the bookshelf door and its book). The lounge's
 ## wall and this room's own both have the opening (SECRET_DOOR), and a wooden lining 1 cm proud
 ## of both hides their cut ends. Everything here is on its own visual layer, VIS_SECRET, lit only
-## by its own lamp: no light shows through the walls either way. Empty for now.
+## by its own lamp: no light shows through the walls either way. Its guest is secret_guest.gd
+## (made by secret_room.gd).
 func _secret_room() -> void:
 	Kit.vis_layers = Kit.VIS_SECRET
 	var floor_m := Kit.tmat(Color("5a3a26"), "planks", 0.5, 0.45)

@@ -184,6 +184,9 @@ func _apply(key: String) -> void:
 		"guests":
 			if main.modules.has("ht"):
 				main.modules["ht"].set_debug_hidden(not v)
+			# The secret room's guest too (her clip stands still while she's hidden).
+			if main.modules.has("sr") and main.modules["sr"].guest and main.modules["sr"].guest.visual():
+				_mark_tree(main.modules["sr"].guest.visual(), key, not v)
 		"tub_refract":
 			if main.modules.has("ht"):
 				main.modules["ht"].no_refract = not v

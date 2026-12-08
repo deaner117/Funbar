@@ -1474,6 +1474,7 @@ static func shot_views() -> Array:
 		["secret_open", Vector3(-16.4, 0, -3.0), 0.0, -0.05],
 		["secret_room", Vector3(-17.0, 0, -7.9), 0.15, -0.05],
 		["secret_room_back", Vector3(-17.5, 0, -15.8), PI, -0.05],
+		["secret_guest", Vector3(-17.8, 0, -9.6), 0.38, -0.15],
 		["secret_exit", Vector3(-15.6, 0, -8.4), PI + 0.25, -0.15],
 		["lights", Vector3(0, 0, 9.0), PI, 0.45],
 		["fireplace", Vector3(-17.5, 0, 0.8), PI / 2 + 0.2, -0.3],
@@ -1700,7 +1701,7 @@ func _take_shots(dir: String) -> void:
 			modules["ht"].guest3.start_fidget(shot.get_slice("_", 2), 1.0)
 			await get_tree().create_timer(2.0 if shot == "tub_sitter_lean" else 1.0).timeout
 		if shot.begins_with("secret_"):
-			modules["sr"].demo("cracked" if shot.begins_with("secret_cracked") else "open" if shot in ["secret_open", "secret_room", "secret_room_back"] else "shut")
+			modules["sr"].demo("cracked" if shot.begins_with("secret_cracked") else "open" if shot in ["secret_open", "secret_room", "secret_room_back", "secret_guest"] else "shut")
 			if shot == "secret_book_open":
 				modules["sr"].demo_book(camera.global_transform, "694")
 			await get_tree().create_timer(0.6).timeout

@@ -12,6 +12,8 @@ extends Node3D
 ## The room itself is mansion.gd's (_secret_room); the opening behind the shelf is covered by its
 ## back panel, which runs 3 mm off the wall and 5 cm past the opening on each side, so nothing
 ## shows until it opens. room_cull.gd hides the room while the door is shut (is_open()).
+## A guest stands in the room (secret_guest.gd, `guest`), drawn and animated only while the room
+## can be seen.
 ##
 ## Networking: the code is typed on one headset, which sends `sr_unlock`; whoever holds the door
 ## streams `sr_a` (angle, held) at 20 Hz, and so does whoever let it go while it swings on;
@@ -23,8 +25,13 @@ const ArcadeKit := preload("res://src/games/arcade/arcade_kit.gd")
 const Button3D := preload("res://src/ui/button3d.gd")
 const Props := preload("res://src/hangout/props.gd")
 const Mansion := preload("res://src/house/mansion.gd")
+const SecretGuest := preload("res://src/characters/secret_guest.gd")
 
 const CODE := "69420"
+## The guest's spot: in the west half, off the walk from the bookshelf to the stair tower's door,
+## facing the bookshelf's doorway (so she's the first thing you see as it opens).
+const GUEST_POS := Vector3(-18.6, 0, -11.6)
+const GUEST_YAW := 0.3727   # atan2(1.8, 4.6): toward the doorway's middle, (-16.8, -7)
 ## The book: thickness (x), height (y), depth (z, spine at +z); cover board thickness.
 const W := 0.05
 const H := 0.30
@@ -73,6 +80,7 @@ var props: Node
 var door: Door
 var shelf: Node3D
 var book: Node   # the Prop, once main has added it (set_book)
+var guest: SecretGuest
 var unlocked := false
 ## How far open, in radians (0 shut).
 var angle := 0.0
@@ -130,6 +138,11 @@ func setup(anchor: Array, props_module: Node) -> void:
 	_hiss = ArcadeKit.player3d(shelf, Vector3(0.9, 1.5, -0.2), _hiss_stream(), -2.0)
 	_clunk = ArcadeKit.player3d(shelf, Vector3(0.9, 1.0, -0.2), ArcadeKit.sfx("hit"), -10.0)
 	_build_exit()
+	# Built before room_cull sorts the visuals, so it puts her in this room.
+	guest = SecretGuest.new()
+	guest.main = main
+	add_child(guest)
+	guest.setup(GUEST_POS, GUEST_YAW)
 	_isolate_lights.call_deferred()
 
 

@@ -76,6 +76,14 @@ licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/lice
 Changed here: one of the 15 copies is used, a bikini is painted onto her skin, the hair
 material is re-set, and she is posed in code.
 
+## The secret room guest (res://models/npcobserver)
+
+"Topless sexy girl with Heels" by patromes (https://sketchfab.com/patromes),
+https://sketchfab.com/3d-models/topless-sexy-girl-with-heels-093a921a847b47759bf84373f187dd00,
+licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/).
+Changed here: the morph targets that move nothing are left out of the file, the animation's
+tracks that never change are dropped, and the hair, lash and underwear materials are re-set.
+
 ## Hands (res://models/hands/xrtools)
 
 `hand_l.gltf` and `hand_r.gltf` are the full-detail hand models from Godot XR Tools
