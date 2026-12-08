@@ -18,6 +18,11 @@ history, the gotchas and what's next. This file is the short version.
 - **Stack**: Godot 4.7.2 (GDScript), OpenXR plus the Meta vendors plugin, mobile renderer, Jolt.
   Everything is generated in code except the bartender, the hot tub guests, the hands and the
   sky panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
+- **Code layout**: the scripts are in `src/` by part: `core/` (main, kit, net, voice,
+  room_cull), `player/`, `ui/`, `debug/`, `house/`, `hangout/`, `characters/`, `games/` and
+  `games/arcade/` (docs/HANDOFF.md section 2 lists every file). Scripts preload each other by
+  path, so when you move or add one, move its `.uid` with it (`git mv`) and fix every
+  `res://src/...` path to it.
 - **Names**: the app is "Sam and Dean Worldwide", but the folder, scripts and Android package
   are still `hangout-mansion` / `com.homebrew.hangoutmansion` on purpose.
 

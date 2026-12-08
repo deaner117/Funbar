@@ -47,99 +47,146 @@ North is -z and east is +x. The floor is at y = 0 everywhere; the lawn is at y =
 
 ## 2. Repository layout
 
+The game's code is under `src/`, a folder per part of the game. Each script's `.uid` file sits
+beside it (Godot's ID for it; move them together, with `git mv`). Scripts load each other by
+path (`preload("res://src/...")`), so a script that moves needs every path to it changed.
+
 ```
-main.gd            Orchestrator: XR start, player rig (origin/camera/hands/body), movement,
+project.godot, main.tscn (just a Node3D with src/core/main.gd), export_presets.cfg,
+openxr_action_map.tres
+
+src/core/          The frame of the game
+  main.gd          Orchestrator: XR start, player rig (origin/camera/hands/body), movement,
                    menu, settings, networking, routing messages to modules, desktop screenshots
-main.tscn          Just a Node3D with main.gd
-mansion.gd         Builds every room, the patio, pool, string lights and grounds. Exposes
-                   spawns, anchors (where games/props go), rooms (for "where's my friend"),
-                   structure (nodes hidden in passthrough mode)
-facade.gd          The back of the house: a Greek temple front (columns, arches, pediment) and the
-                   balcony over the patio door (BALCONY_Y, BALCONY_D, its brackets and balustrade)
-secret_room.gd     The secret room's bookshelf door, the two-tone book and its keypad, EXIT (module sr)
-upstairs.gd        The stair tower, the upper hallway and the balcony's chairs and colliders, all
-                   static; floor_at() says how high the floor is under you (the spiral's ramp)
-hookah.gd          The hookah on the balcony (module hk): the hose's mouthpiece is a grabbable,
-                   held to your mouth it bubbles, and taken away you breathe out smoke
-pool.gd            The pool's splashes (module pl): jump in and everyone sees spray and hears
-                   it; the underwater tint over your eyes. The pool's floor (deep end and
-                   ladder ramp) is mansion.gd's pool_floor(); swimming and climbing are main's
-dive_tower.gd      The diving tower at the pool's deep end: the 6 ft deck and springboard, the
-                   20 ft platform, railings, and the two Ladder grabbables you climb by hand
-fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
-kit.gd             Static helpers: layers, cached materials/meshes, add_box/rbox/cylinder/
+  kit.gd           Static helpers: layers, cached materials/meshes, add_box/rbox/cylinder/
                    sphere/label/omni, rounded-box mesh, tube mesh, catenary, MultiMesh,
-                   procedural textures (tex/tmat), halo glow material, transform packing
-fire.gd            A fire: logs with a glowing-ember shader, coal bed, GPU particle flames
-                   (core and tongues), embers, spark bursts, smoke, flickering light, ground
-                   glow, procedural crackle. heat_at(), contains(), stoke(), set_fuel(); hands
-                   in it get sparks and haptics
-firewood.gd        Firewood made from a seed: rounds, halves, thirds and quarters of many
-                   sizes (mesh, convex shape, how it lies on a rack) and the one shared burn
-                   shader (instance uniforms: burning, charred, ashen)
-props.gd           Throwable props and their fixtures (BBQ, cooler, woodpile, marshmallow
-                   stand, cornhole boards) plus all their interactions (see section 5)
-hand.gd            The local XRController3D: grab/release, trigger presses via laser, throw
+                   procedural textures (tex/tmat), halo glow material, transform packing, the
+                   safe lighting (no black squares on the Quest)
+  net.gd           WebSocket client with reconnect/backoff, JSON + binary messages
+  voice.gd         Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamGenerator on
+                   each avatar's head
+  room_cull.gd     Hides what's in rooms you can't see into (only through lined-up doorways)
+
+src/player/        You and your friends
+  hand.gd          The local XRController3D: grab/release, trigger presses via laser, throw
                    velocity, haptics; shows a HandModel whose fingers follow grip/trigger. With
                    the controller down, the tracked bare hand: gestures stand in for trigger,
                    grip, stick and menu (trigger_value/grip_value/stick_value)
-hand_model.gd      The skinned XR Tools hand (models/hands/xrtools, CC0) on the 26-joint OpenXR
-                   skeleton, one flat skin colour, ending at the wrist in a capped band in the player's
-                   colour. Posed by set_curl (controllers), pose_from_joints (tracking) or
-                   apply_finger_code (a friend's tracking)
-avatar.gd          A remote friend: head + visor, torso, two HandModels (finger curls or bones
+  hand_model.gd    The skinned XR Tools hand (models/hands/xrtools, CC0) on the 26-joint OpenXR
+                   skeleton, one flat skin colour, ending at the wrist in a capped band in the
+                   player's colour. Posed by set_curl (controllers), pose_from_joints (tracking)
+                   or apply_finger_code (a friend's tracking)
+  avatar.gd        A remote friend: head + visor, torso, two HandModels (finger curls or bones
                    from the network), name tag, voice player
-air_hockey.gd, connect_four.gd, basketball.gd, jukebox.gd   The games (jukebox also drives the
-                   speakers round the house, in zones, and syncs each zone's volume and mute)
-zone_control.gd    One row of zone controls (name, Vol -, level bar, Vol +, Mute), used on the
-                   speakers, the jukebox, the games room's wall plate and the menu's Music page
-menu.gd            Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
+
+src/ui/            The menu and the laser widgets
+  menu.gd          Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
                    colour), Music (songs, Prev/Play/Next, every zone's volume), Settings
-                   (turning, speed, mute, passthrough, eye height, hand moving), Debug (performance monitor,
-                   render scale, switches that turn costly things off), Tune (sliders)
-tune.gd            Live tuning: scripts offer numbers (main.tune.add) for the Tune page's
-                   sliders, to find values on the headset without rebuilding; not saved
-slider3d.gd        Laser-draggable 3D slider (hand.gd drags it while the trigger is held)
-debug.gd           The Debug page's switches (fires, smoke, lights, guests, MSAA...): local to
+                   (turning, speed, mute, passthrough, eye height, hand moving), Debug
+                   (performance monitor, render scale, switches that turn costly things off),
+                   Tune (sliders)
+  button3d.gd      Laser-pressable 3D button
+  slider3d.gd      Laser-draggable 3D slider (hand.gd drags it while the trigger is held)
+  zone_control.gd  One row of zone controls (name, Vol -, level bar, Vol +, Mute), used on the
+                   speakers, the jukebox, the games room's wall plate and the menu's Music page
+
+src/debug/         Tools for finding what costs frames, and tuning on the headset
+  debug.gd         The Debug page's switches (fires, smoke, lights, guests, MSAA...): local to
                    this headset, saved, hide things without touching layers or visible
-perf_overlay.gd    The performance monitor: a head-locked readout of fps, draw calls, CPU/GPU
+  perf_overlay.gd  The performance monitor: a head-locked readout of fps, draw calls, CPU/GPU
                    ms and render resolution, with a 10 s graph
-button3d.gd        Laser-pressable 3D button
-sky.gd             The sky (prefix "sky"): nine choices on a lectern on the patio, each setting the
-                   background, the sun or moon and the ambient light; panoramas load on a thread
+  tune.gd          Live tuning: scripts offer numbers (main.tune.add) for the Tune page's
+                   sliders, to find values on the headset without rebuilding; not saved
+
+src/house/         The building and its grounds
+  mansion.gd       Builds every room, the patio, pool, string lights and grounds. Exposes
+                   spawns, anchors (where games/props go), rooms (for "where's my friend"),
+                   structure (nodes hidden in passthrough mode)
+  facade.gd        The back of the house: a Greek temple front (columns, arches, pediment) and
+                   the balcony over the patio door (BALCONY_Y, BALCONY_D, its brackets and
+                   balustrade)
+  upstairs.gd      The stair tower, the upper hallway and the balcony's chairs and colliders,
+                   all static; floor_at() says how high the floor is under you (the spiral's
+                   ramp)
+  secret_room.gd   The secret room's bookshelf door, the two-tone book and its keypad, EXIT
+                   (module sr)
+  illusions.gd     The optical-illusion artworks, drawn by one shader, and their plaques
+  sky.gd           The sky (prefix "sky"): nine choices on a lectern on the patio, each setting
+                   the background, the sun or moon and the ambient light; panoramas load on a
+                   thread
+  furniture.gd     The chairs you can grab and move; they stay where you leave them ("fu_")
+
+src/hangout/       Things to do that aren't games
+  props.gd         Throwable props and their fixtures (BBQ, cooler, woodpile, marshmallow
+                   stand, cornhole boards) plus all their interactions (see section 5)
+  firewood.gd      Firewood made from a seed: rounds, halves, thirds and quarters of many
+                   sizes (mesh, convex shape, how it lies on a rack) and the one shared burn
+                   shader (instance uniforms: burning, charred, ashen)
+  fire.gd          A fire: logs with a glowing-ember shader, coal bed, GPU particle flames
+                   (core and tongues), embers, spark bursts, smoke, flickering light, ground
+                   glow, procedural crackle. heat_at(), contains(), stoke(), set_fuel(); hands
+                   in it get sparks and haptics
+  jukebox.gd       The jukebox, and the speakers round the house in zones (each zone's volume
+                   and mute synced)
+  hookah.gd        The hookah on the balcony (module hk): the hose's mouthpiece is a grabbable,
+                   held to your mouth it bubbles, and taken away you breathe out smoke
+  pool.gd          The pool's splashes (module pl): jump in and everyone sees spray and hears
+                   it; the underwater tint over your eyes. The pool's floor (deep end and
+                   ladder ramp) is mansion.gd's pool_floor(); swimming and climbing are main's
+  dive_tower.gd    The diving tower at the pool's deep end: the 6 ft deck and springboard, the
+                   20 ft platform, railings, and the two Ladder grabbables you climb by hand
+  hot_tub.gd       The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop:
+                   main lowers your view by it), water (refracting only while you're in it),
+                   steam, LED strips, bubbling sound, a solid lip, a swim-up bar (bar_anchor/
+                   bar_config feed a second Bartender, prefix "bt2") with a sunken pit you can
+                   walk down into from the lawn, tiki torches, two kegs and cardboard boxes
+                   hiding the GUESTS button; "ht_" messages
+
+src/characters/    The people who live here (all from models/, see CREDITS.md)
+  bartender.gd     The bartender (models/bartender, a Rocketbox rig) at the arcade bar, and a
+                   second one at the swim-up bar: looks at whoever is nearest, greets people by
+                   name and serves drinks
+  hot_tub_guest.gd A realistic guest sitting in the hot tub (models/hottub1, a Character
+                   Creator rig): dressed for the tub and posed in code like the bartender;
+                   looks at the nearest person; her face plays the model's own clip, blinks
+                   and smiles at you; local only
+  hot_tub_sitter.gd  A second guest (models/hottub3) sitting on the tub's lip with her feet in
+                   the water; extends hot_tub_guest.gd; local only
+  hot_tub_bather.gd  A guest on a bench (models/hottub4, a Mixamo rig): bikini painted on, one
+                   arm on the lip; extends hot_tub_sitter.gd; local only
+  gaze.gd          Where an NPC looks: newcomers first, then people, other guests and spots in
+                   turn
+
+src/games/         The games
+  air_hockey.gd, connect_four.gd, basketball.gd
+  gym.gd           The gym's LED scoreboard you run from a scorer's table, and its gravity panel
+src/games/arcade/  The arcade machines
+  arcade_kit.gd    Shared pieces: cabinets with lit marquees, CRT-style SubViewport screens,
+                   synthesized sound effects
+  skeeball.gd      Alley-roll lanes        hoops.gd    Hoop Fever (basketball shooter)
+  gallery.gd       Star Ranch Shootout     pinball.gd  Cosmic Carnival (pinball)
+  maze.gd          Neon Nibbler (maze)     racer.gd    Turbo Streak (sit-down racer)
+
+art/               The app icon and make_icon.gd, which draws it
+fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
+music/             The jukebox's songs
+models/            The bartender, the hot tub guests, the hands and the skies (see CREDITS.md)
 models/strip_import.gd  Import script for the three guest models: drops the parts they never
                    show, so they aren't in the APK (history item 28)
 models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thumbs.jpg;
                    source/ (not in git) keeps the downloaded GLBs they came from
-room_cull.gd       Hides what's in rooms you can't see into (only through lined-up doorways)
-hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop: main lowers your view by it),
-                   water (refracting only while you're in it), steam, LED strips, bubbling sound, a solid lip, a swim-up bar
-                   (bar_anchor/bar_config feed a second Bartender, prefix "bt2") with a sunken pit you can walk down
-                   into from the lawn, tiki torches, two kegs and cardboard boxes hiding the GUESTS button; "ht_" messages
-hot_tub_guest.gd   A realistic guest sitting in the hot tub (models/hottub1, a Character Creator rig): dressed
-                   for the tub and posed in code like the bartender; looks at the nearest person; her face plays
-                   the model's own clip, blinks and smiles at you; local only
-hot_tub_bather.gd  A guest on a bench (models/hottub4, a Mixamo rig): bikini painted on, one arm on the lip;
-                   extends hot_tub_sitter.gd; local only
-hot_tub_sitter.gd  A third guest (models/hottub3) sitting on the tub's lip with her feet in the water;
-                   extends hot_tub_guest.gd; local only
-gaze.gd            Where an NPC looks: newcomers first, then people, other guests and spots in turn
-net.gd             WebSocket client with reconnect/backoff, JSON + binary messages
-voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamGenerator on
-                   each avatar's head
-server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
                    local relay; 249 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
+server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
+addons/godotopenxrvendors/   Godot OpenXR Vendors plugin 5.1.0 (Meta loader); committed
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
 deploy.ps1         Installs and launches on the Quest over USB or Wi-Fi adb (-Build, -Log, -Wifi)
 screenshot.ps1     Takes a screenshot inside the headset (Oculus metacam) and pulls it
 vrstats.ps1        Streams the Quest runtime's own numbers (VrApi log) each second: fps,
                    stale frames, GPU busy and ms, CPU and GPU clock levels, foveation, and
                    SF, dynamic resolution's scale (-Csv to save a run)
-addons/godotopenxrvendors/   Godot OpenXR Vendors plugin 5.1.0 (Meta loader); committed
-openxr_action_map.tres, export_presets.cfg, project.godot
 ```
 
 Ignored and not in git: `.godot/`, `android/` (the Gradle build template is reinstalled by
@@ -1842,6 +1889,14 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    - Docs and comments: main.gd's header (rooms, skies, every command-line flag), this file's
      check count, the imported art, the hand moving setting, avatar.gd's hands, a misplaced
      comment in hot_tub.gd.
+35. **Scripts sorted into folders (2026-12-08, branch `reorganize-files`)**. The owner found all
+   the scripts in one folder hard to look through. They moved (with their `.uid` files, by
+   `git mv`, so `git log --follow` keeps their history) into `src/`, a folder per part of the
+   game (section 2). Names unchanged. Every `preload` path, `main.tscn` and the tests were
+   updated; assets, tests, the PowerShell scripts and the project files stay where they were.
+   Checked by loading every script and rendering every `--shots` view against the shots from
+   before the move. Other branches that add `preload` lines need the new paths when they are
+   merged (the paused `detect-test`).
 
 ---
 
