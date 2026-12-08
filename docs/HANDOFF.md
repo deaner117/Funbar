@@ -60,6 +60,8 @@ upstairs.gd        The stair tower, the upper hallway and the balcony's chairs a
                    static; floor_at() says how high the floor is under you (the spiral's ramp)
 hookah.gd          The hookah on the balcony (module hk): the hose's mouthpiece is a grabbable,
                    held to your mouth it bubbles, and taken away you breathe out smoke
+pool.gd            The pool's splashes (module pl): jump in and everyone sees spray and hears
+                   it. The pool's floor and ladder are mansion.gd's pool_floor()
 fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
 kit.gd             Static helpers: layers, cached materials/meshes, add_box/rbox/cylinder/
                    sphere/label/omni, rounded-box mesh, tube mesh, catenary, MultiMesh,
@@ -120,7 +122,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 214 checks across every system
+                   local relay; 231 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -250,7 +252,7 @@ it. The startup log prints what it read (`local.env: ...`). A clean checkout has
 whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`214 passed, 0 failed`):
+`231 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -275,14 +277,16 @@ menu (Home page) and press Join.
   fell back to a head-relative space. Settings also has Lower / Standing / Higher eye-height
   buttons.
 - A floating `CharacterBody3D` follows the head. It collides with `LAYER_STRUCTURE` and
-  `LAYER_BLOCKER` (the invisible box that stops you walking into the pool). When it is blocked,
+  `LAYER_BLOCKER` (the invisible box that stops you walking into the pool; `main._pool_gate`
+  turns it off while you're in the air, in the pool or not yet clear of it). When it is blocked,
   the origin shifts back. The left stick walks (relative to where you look); the right stick
   snap- or smooth-turns around the camera.
 - `travel(room)` / `place_at()` teleport. The spawn is the Grand Hall at (0, 0, 4).
 - **Floors above the ground** (the spiral stairs, the upper hallway, the balcony): the body
   stays level and `main.floor_level` is the height of your feet. Each physics tick
   `main._vertical()` works it out from `_base_floor(body xz, floor_level)`, which is
-  `Upstairs.floor_at` plus the hot tub's `floor_drop` there: in the tower, a smooth ramp
+  `Upstairs.floor_at` plus the hot tub's `floor_drop` and `Mansion.pool_floor` there (the
+  pool's floor, and its ladder's ramp: see Pool in section 5): in the tower, a smooth ramp
   through the middle of each tread (`ramp`, on the highest turn at most 0.3 m above your feet,
   so a jump or a fall never lands on the turn overhead); out of the tower the top floor if
   you're upstairs and over its floor (`over_upper`: the hallway, or the balcony inside its
@@ -299,7 +303,10 @@ menu (Home page) and press Join.
   furniture: the hallway's and the tower's ceilings got colliders for it). You land on the
   highest support under the body: the floor, or a top on `Kit.LAYER_STAND` found by a ray
   down from your feet's last height (the Game Room's bar and high tables, the hot tub's
-  counter, the balcony's railing). Only LAYER_STAND, not the structure layer: invisible
+  counter, the balcony's railing, the air hockey table, the lounge's card table, the patio's
+  umbrella table, the loungers and up their backrests, the cornhole boards; `Kit.add_stand`
+  makes one). On your feet the ray looks 5 cm above them plus however far the body moved that
+  tick (`_stride`), so you stay on a slope up to 45° at any speed. Only LAYER_STAND, not the structure layer: invisible
   blockers there have tops nothing should land on (the facade's columns' are 4 m up). The
   body walks through furniture, so you can stand in the bar and jump straight up onto it. On
   the floor, a floor dropping less than `STEP_DOWN` 0.25 m in a tick is followed (stairs, the
@@ -512,6 +519,19 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   tiled, with a dark waterline band, underwater lights and an omni light. The water plane uses
   `WATER_SHADER` (moving normals, fresnel alpha, sparkles). There is also a ladder and two
   bobbing floats (`_process`).
+- **Getting in and out of the pool** (history item 31): `pool_blocker` stops you walking in,
+  but `main._pool_gate` turns it off while you're in the air, so a jump (off the edge, a
+  lounger, the balcony) takes you in: `Mansion.pool_floor` puts the floor at `POOL_FLOOR`
+  -1.3 m (eyes just over the water), the water slows the fall to `WATER_SINK` 1.5 m/s, and
+  `pool.gd` splashes for everyone (`pl_s`, bigger the faster you hit). In the water you can't
+  jump (`main._in_pool`) and the basin's walls keep you in, but between the ladder's rails
+  `pool_floor` is a ramp (eased, from `LADDER_FOOT` 0.9 m into the pool to `LADDER_TOP` 0.5 m
+  out on the coping), so walking at the ladder climbs out, and walking down it from the
+  coping takes you in (no splash). The blocker stays off until you're clear of it, so it never
+  shoves you. The body's capsule starts 0.4 m over your feet and so reaches under the ground
+  as you climb: the west wall's collider has a gap at the ladder, and the paving's and the
+  ground's colliders a notch (`ladder_notch`; props still land there on a furniture-layer
+  collider).
 - Pass `--shots` and check the screenshots after layout changes. Coordinates are easy to get
   wrong.
 
@@ -594,6 +614,8 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   - Tub refraction: the see-through water even on the deck (`hot_tub.no_refract`), so no
     screen read.
   - Pool water: the water plane, the floats and the underwater light (`mansion.pool_nodes`).
+  - Splashes: the pool's splash spray (`pool.gd`). Not hidden but never made: with it off a
+    splash makes no particles (it's still heard). Local, like the rest.
   - Live art: every optical-illusion painting shows its baked still (`mansion.art_still`).
   - Facade detail: the facade's carving (`mansion.facade_detail`: the merged meshes in
     `Facade.marble` and `Facade.accent` outside the back wall, and the balusters' MultiMesh),
@@ -1539,6 +1561,37 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      down to the patio in one smooth fall; stopping under the hallway's ceiling.
    - **Not yet tried on the headset**: how the jump and the 6 m fall feel (comfort), and
      whether 1.35 m is too floaty or too much. The constants are at the top of main.gd.
+31. **More to jump on, and into the pool (2026-12-08, branch `jump`)**. The owner wanted to
+    jump onto the cornhole boards, the patio table and loungers, the card table and the air
+    hockey table, to jump into the pool and climb out by its ladder; a diving board with its
+    own ladder is next. See "Jumping and falling" and "Getting in and out of the pool" in
+    section 5.
+   - **New tops** (`Kit.add_stand`, which `_stand_disc` now uses): the air hockey table (0.8 m,
+     the whole table), the card table (0.75 m), the patio's umbrella table (0.76 m; standing on
+     it your head is in the umbrella), each lounger's pad (0.42 m) and its 37° backrest, and
+     each cornhole board (on the board node, so it slopes with it). A bare-hand jump gesture
+     isn't wanted.
+   - **Slopes**: the feet ray looked 5 cm up, so a quick step up the backrest (more than 5 cm
+     rise in a tick) dropped you through it. It now also looks up by the tick's stride.
+   - **The pool**: `Mansion.pool_floor`, `pool_blocker` and `main._pool_gate`, the ladder's
+     ramp and the collider gap and notch for it, water slowing the fall, no jumping in the
+     water, and `pool.gd` (module `pl`): a crown of white spray, drops and foam (GPU
+     particles, made per splash and freed) and a synthesized splash. A splash is sent by the
+     one who jumps in.
+   - New screenshot views: `pool_in` (standing in the pool facing the ladder), `pool_splash`,
+     `on_lounger`, `on_air_hockey`, `on_cornhole`.
+   - The test has 231 checks (17 new): onto each new top, up the backrest and off, onto a
+     cornhole board and up its slope; the pool's blocker stops a walk in, a jump takes you in
+     and to its floor with the water slowing you, a splash Bob sees too, Bob seeing you
+     standing in the water, no jumping out, the wall holding you, up the ladder and out in an
+     even climb, the blocker back once you're out, and walking in down the ladder; the Debug
+     page's Splashes off (no spray or particles for Alice, Bob still sees it) and back on.
+   - **Debug switch "Splashes"**: off, `pool.gd` makes no spray at all (`spray_on()` reads
+     `debug.on["splashes"]`; no particles are made, rather than hidden), but the splash is
+     still heard. The Debug page's switches now fill a 5 x 3 grid.
+   - **Not yet tried on the headset**: how the ramp up the ladder feels (it's a walk up a 45°
+     slope, not a climb with your hands), the splash's look and sound, and the view with your
+     eyes 0.3 m over the water.
 
 ---
 
@@ -1623,8 +1676,10 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - **Upstairs**: the hallway has no rooms off it yet; doors off its run south (over the lounge)
   or a room over the Grand Hall's south side would fit. A new room up there needs a culling
   room (level 1) in `room_cull.setup()` and its own lamps on VIS_UPPER.
-- **Jumping** (history item 30) has no bare-hand gesture yet; and more things could get a
-  `Kit.LAYER_STAND` top (the patio tables, the cornhole boards, the lounge's card table).
+- **A diving board / platform by the pool** (next, after history item 31): a ladder up to it
+  and a jump off into the water. The pool's ramp-style ladder won't do for a tall one; a
+  climb by grabbing its rungs (or a ramp up the ladder's face) needs deciding. The splash
+  (`pool.gd`) already scales with how fast you hit the water.
 - The cornhole score is only announced, not kept. A scoreboard like basketball's would help.
 - Possibly a forearm or sleeve to the elbow, and a more human avatar body for friends (still a
   capsule and a head sphere).

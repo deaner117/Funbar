@@ -31,6 +31,14 @@ const DOOR_H := 3.0
 const POOL := Rect2(2, 11, 6, 8)   # x, z, width, length
 const WATER_Y := -0.12
 const POOL_FLOOR := -1.3
+## The ladder on the pool's west side (its rails 0.5 m apart round z LADDER_Z). You walk in and
+## out between its rails: a ramp (pool_floor) from the coping, LADDER_TOP west of the pool's
+## edge, down to the pool's floor LADDER_FOOT east of it.
+const LADDER_Z := 13.0
+const LADDER_HALF := 0.35   # the ramp's half width (full height); it blends to the sides over 0.1 m
+const LADDER_TOP := 0.5
+const LADDER_FOOT := 0.9
+const POOL_EDGE := 0.15     # the blocker round the pool (pool_blocker) reaches this far past its edge
 const PATIO_GAP := 2.2   # half-width of the opening from the patio down to the lawn
 ## The opening behind the lounge's middle bookshelf into the secret room: (centre x, width,
 ## height). The bookshelf (secret_room.gd) covers it, with 5 cm to spare each side.
@@ -146,6 +154,9 @@ var _floats: Array[Node3D] = []
 ## lights; the pool's water, floats and underwater light.
 var string_lights: Array = []
 var pool_nodes: Array = []
+## The invisible wall round the pool that stops you walking in. main turns it off while you're
+## in the air (so you can jump in) or in the pool, and back on once you're clear of it.
+var pool_blocker: StaticBody3D
 ## The facade's carving, which "Facade detail" off hides: its merged marble and accent meshes
 ## (columns, pilasters, mouldings, cornices, the pediment, the fan over the door) and the
 ## balusters (roof, balcony, niches), leaving the flat stone skin with its arches and the doorway.
@@ -434,8 +445,28 @@ func _pivot(pos: Vector3, yaw: float) -> Node3D:
 	return n
 
 
+## How far the floor at p (x, z) is below the ground for the pool: POOL_FLOOR in it, 0 round it,
+## and between the ladder's rails a ramp from the coping down to the pool's floor (eased at both
+## ends), so walking that way takes you in or out.
+static func pool_floor(p: Vector2) -> float:
+	var h := POOL_FLOOR if POOL.has_point(p) else 0.0
+	var dz := absf(p.y - LADDER_Z)
+	var x0 := POOL.position.x - LADDER_TOP
+	var x1 := POOL.position.x + LADDER_FOOT
+	if dz < LADDER_HALF + 0.1 and p.x > x0 and p.x < x1:
+		var ramp := POOL_FLOOR * smoothstep(x0, x1, p.x)
+		h = lerpf(h, ramp, 1.0 - smoothstep(LADDER_HALF, LADDER_HALF + 0.1, dz))
+	return h
+
+
+## Where the paving and the ground under it have no collider for your body, at the pool's ladder
+## (x, z): climbing out, it reaches under the ground (the capsule starts 0.4 m over your feet).
+static func ladder_notch() -> Rect2:
+	return Rect2(POOL.position.x - LADDER_TOP - 0.25, LADDER_Z - LADDER_HALF - 0.1, LADDER_TOP + 0.25, 2.0 * LADDER_HALF + 0.2)
+
+
 ## An invisible collider (furniture layer, so balls and props bounce off it).
-func _collider(parent: Node3D, size: Vector3, pos: Vector3, layer := Kit.LAYER_FURNITURE) -> void:
+func _collider(parent: Node3D, size: Vector3, pos: Vector3, layer := Kit.LAYER_FURNITURE) -> StaticBody3D:
 	var b := StaticBody3D.new()
 	b.collision_layer = layer
 	b.collision_mask = 0
@@ -446,22 +477,13 @@ func _collider(parent: Node3D, size: Vector3, pos: Vector3, layer := Kit.LAYER_F
 	cs.shape = shape
 	b.add_child(cs)
 	parent.add_child(b)
+	return b
 
 
 ## An invisible disc you can stand on (Kit.LAYER_STAND: only main's feet ray sees it), its top at
-## top_y: a round table jumped onto. Boxes use _collider(..., Kit.LAYER_STAND).
+## top_y: a round table jumped onto. Boxes use Kit.add_stand.
 func _stand_disc(center: Vector3, radius: float, top_y: float) -> void:
-	var b := StaticBody3D.new()
-	b.collision_layer = Kit.LAYER_STAND
-	b.collision_mask = 0
-	b.position = Vector3(center.x, top_y - 0.02, center.z)
-	var cs := CollisionShape3D.new()
-	var shape := CylinderShape3D.new()
-	shape.radius = radius
-	shape.height = 0.04
-	cs.shape = shape
-	b.add_child(cs)
-	add_child(b)
+	Kit.add_stand(self, Vector3(0, 0.04, 0), Vector3(center.x, top_y, center.z), Vector3.ZERO, radius)
 
 
 func _wood(color := Color("3b2618"), rough := 0.45) -> Material:
@@ -1255,6 +1277,7 @@ func _lounge() -> void:
 	# Card table with chairs, lamps, plants.
 	var table_pos := Vector3(-11.5, 0, -4.0)
 	_table(table_pos, Vector3(1.2, 0.75, 1.2), Kit.tmat(Color("1f5a3a"), "fabric", 6.0, 0.95), shelf)
+	Kit.add_stand(self, Vector3(1.2, 0.04, 1.2), table_pos + Vector3(0, 0.75, 0))   # jump up and stand on it
 	# Its chairs can be pulled out and moved (furniture.gd builds them).
 	for a: float in [0.0, PI / 2, PI, -PI / 2]:
 		var out := Vector3(sin(a), 0, cos(a))
@@ -1314,7 +1337,14 @@ func _patio() -> void:
 	var pz0 := POOL.position.y
 	var pz1 := POOL.end.y
 	for r: Array in [[-10.0, px0, 7.0, 21.0], [px1, 10.0, 7.0, 21.0], [px0, px1, 7.0, pz0], [px0, px1, pz1, 21.0]]:
-		_s(Kit.add_box(self, Vector3(r[1] - r[0], 0.1, r[3] - r[2]), Vector3((r[0] + r[1]) / 2.0, -0.05, (r[2] + r[3]) / 2.0), pavers, Kit.LAYER_STRUCTURE))
+		var west: bool = r[1] == px0
+		_s(Kit.add_box(self, Vector3(r[1] - r[0], 0.1, r[3] - r[2]), Vector3((r[0] + r[1]) / 2.0, -0.05, (r[2] + r[3]) / 2.0), pavers, 0 if west else Kit.LAYER_STRUCTURE))
+	# West of the pool the paving's edge is cut away at the ladder (ladder_notch), and the ground's
+	# under it; props still land there (the furniture layer).
+	var notch := ladder_notch()
+	for r: Rect2 in Kit.cut_rects([Rect2(-10.0, 7.0, px0 + 10.0, 14.0)], notch):
+		_collider(self, Vector3(r.size.x, 0.1, r.size.y), Vector3(r.get_center().x, -0.05, r.get_center().y), Kit.LAYER_STRUCTURE)
+	_collider(self, Vector3(notch.size.x, 0.1, notch.size.y), Vector3(notch.get_center().x, -0.05, notch.get_center().y))
 	_railing()
 	# The house's back wall seen from outside: a Greek temple front (facade.gd) in front of the
 	# old wall, which is now the dark stone at the back of its arches. The door frame sits in
@@ -1360,6 +1390,7 @@ func _patio() -> void:
 	var table_pos := Vector3(-7.3, 0, 9.7)
 	var teak := _wood(Color("8a5a35"), 0.6)
 	Kit.add_cylinder(self, 0.55, 0.04, table_pos + Vector3(0, 0.74, 0), teak, Kit.LAYER_FURNITURE, -1.0, 28)
+	_stand_disc(table_pos, 0.55, 0.76)   # jump up and stand on it
 	Kit.add_cylinder(self, 0.05, 0.72, table_pos + Vector3(0, 0.36, 0), teak, 0, 0.04, 10)
 	Kit.add_cylinder(self, 0.3, 0.04, table_pos + Vector3(0, 0.02, 0), teak, 0, 0.25, 16)
 	_umbrella(table_pos, Color("1f6f8b"))
@@ -1410,6 +1441,9 @@ func _lounger(pos: Vector3, yaw: float, towel := false) -> void:
 		for i in 3:
 			Kit.add_box(p, Vector3(0.49, 0.017, 0.06), Vector3(0, 0.434, 0.05 + i * 0.25), Kit.mat(Color("e05a47"), 0.9))
 	_collider(p, Vector3(0.7, 0.45, 1.9), Vector3(0, 0.22, 0))
+	# Jump up and stand on it: the flat pad, and up the raised backrest.
+	Kit.add_stand(p, Vector3(0.68, 0.04, 1.3), Vector3(0, 0.42, 0.3))
+	Kit.add_stand(p, Vector3(0.62, 0.04, 0.7), Vector3(0, 0.55, -0.6) + Basis(Vector3.RIGHT, 0.65) * Vector3(0, 0.04, 0), Vector3(0.65, 0, 0))
 
 
 ## The patio railing: glass panels between slim posts, with a handrail on top, round three
@@ -1467,7 +1501,12 @@ func _pool() -> void:
 	_s(Kit.add_box(self, Vector3(w, 0.1, l), c + Vector3(0, POOL_FLOOR - 0.05, 0), tile, Kit.LAYER_STRUCTURE))
 	for side: Array in [[Vector3(w + 0.2, depth, 0.1), Vector3(0, -depth / 2.0, -l / 2.0 - 0.05)], [Vector3(w + 0.2, depth, 0.1), Vector3(0, -depth / 2.0, l / 2.0 + 0.05)],
 			[Vector3(0.1, depth, l), Vector3(-w / 2.0 - 0.05, -depth / 2.0, 0)], [Vector3(0.1, depth, l), Vector3(w / 2.0 + 0.05, -depth / 2.0, 0)]]:
-		_s(Kit.add_box(self, side[0], c + side[1], tile, Kit.LAYER_STRUCTURE))
+		var west: bool = side[1].x < 0.0
+		_s(Kit.add_box(self, side[0], c + side[1], tile, 0 if west else Kit.LAYER_STRUCTURE))
+	# The west wall stops you but for a gap at the ladder, where its ramp takes you up and out.
+	var gap := Vector2(LADDER_Z - LADDER_HALF - 0.1, LADDER_Z + LADDER_HALF + 0.1)
+	for zr: Vector2 in [Vector2(POOL.position.y, gap.x), Vector2(gap.y, POOL.end.y)]:
+		_collider(self, Vector3(0.1, depth, zr.y - zr.x), Vector3(POOL.position.x - 0.05, -depth / 2.0, (zr.x + zr.y) / 2.0), Kit.LAYER_STRUCTURE)
 	for side: Array in [[Vector3(w, 0.15, 0.01), Vector3(0, -0.1, -l / 2.0 + 0.005)], [Vector3(w, 0.15, 0.01), Vector3(0, -0.1, l / 2.0 - 0.005)],
 			[Vector3(0.01, 0.15, l), Vector3(-w / 2.0 + 0.005, -0.1, 0)], [Vector3(0.01, 0.15, l), Vector3(w / 2.0 - 0.005, -0.1, 0)]]:
 		_s(Kit.add_box(self, side[0], c + side[1], band))
@@ -1501,8 +1540,8 @@ func _pool() -> void:
 	for side: Array in [[Vector3(w + 0.7, 0.07, 0.35), Vector3(0, 0.035, -l / 2.0 - 0.175)], [Vector3(w + 0.7, 0.07, 0.35), Vector3(0, 0.035, l / 2.0 + 0.175)],
 			[Vector3(0.35, 0.07, l), Vector3(-w / 2.0 - 0.175, 0.035, 0)], [Vector3(0.35, 0.07, l), Vector3(w / 2.0 + 0.175, 0.035, 0)]]:
 		Kit.add_rbox(self, side[0], c + side[1], coping, 0.03, Kit.LAYER_FURNITURE)
-	# You can't walk into the pool.
-	_collider(self, Vector3(w + 0.3, 2.0, l + 0.3), c + Vector3(0, 1.0, 0), Kit.LAYER_BLOCKER)
+	# You can't walk into the pool (but you can jump in, and walk in down the ladder: main.gd).
+	pool_blocker = _collider(self, Vector3(w + 2.0 * POOL_EDGE, 2.0, l + 2.0 * POOL_EDGE), c + Vector3(0, 1.0, 0), Kit.LAYER_BLOCKER)
 	# Ladder on the west side: two bent rails and three treads. Each rail is one smooth tube (like
 	# the hot tub's handrails): up from a flange on the coping, over in an arch, down into the water.
 	var steel := Kit.mat(Color(0.97, 0.97, 0.98), 0.2, 0.95)   # polished steel, near white so it doesn't read dark
@@ -1637,9 +1676,14 @@ func _grounds() -> void:
 	var pieces: Array = [Rect2(-80, -50, 160, 160)]
 	for hole: Rect2 in [POOL, deck_world]:
 		pieces = Kit.cut_rects(pieces, hole)
+	var notch := ladder_notch()
 	for r: Rect2 in pieces:
 		var mid := r.get_center()
-		_s(Kit.add_box(self, Vector3(r.size.x, 0.1, r.size.y), Vector3(mid.x, -0.1, mid.y), grass, Kit.LAYER_STRUCTURE))
+		var cut := r.intersects(notch)
+		_s(Kit.add_box(self, Vector3(r.size.x, 0.1, r.size.y), Vector3(mid.x, -0.1, mid.y), grass, 0 if cut else Kit.LAYER_STRUCTURE))
+		if cut:   # the piece under the pool's ladder: its collider has the paving's notch too
+			for c: Rect2 in Kit.cut_rects([r], notch):
+				_collider(self, Vector3(c.size.x, 0.1, c.size.y), Vector3(c.get_center().x, -0.1, c.get_center().y), Kit.LAYER_STRUCTURE)
 	# Trees: trunks and leafy crowns of several overlapping balls, all MultiMeshes.
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7

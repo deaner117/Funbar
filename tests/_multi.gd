@@ -12,6 +12,7 @@ const Kit := preload("res://kit.gd")
 const Upstairs := preload("res://upstairs.gd")
 const HandModel := preload("res://hand_model.gd")
 const Facade := preload("res://facade.gd")
+const Mansion := preload("res://mansion.gd")
 
 var server := "ws://127.0.0.1:8787"
 var passed := 0
@@ -165,6 +166,29 @@ func _test_jump(a: Main, b: Main) -> void:
 	await _walk(a, Vector2(2.6, -16.0))
 	await _wait(0.8)
 	check(a.floor_level == 0.0, "jump: off the table, back on the floor")
+	# More tops: the air hockey table, the lounge's card table, the patio's umbrella table, a
+	# lounger (and up its backrest) and a cornhole board (it slopes).
+	for t: Array in [["the air hockey table", Vector3(-6.5, 0, -13.0), 0.8], ["the lounge's card table", Vector3(-11.5, 0, -4.0), 0.75],
+			["the patio's umbrella table", Vector3(-7.1, 0, 9.7), 0.76], ["a lounger by the pool", Vector3(1.05, 0, 14.65), 0.42]]:
+		a.place_at(t[1], 0.0)
+		await _wait(0.2)
+		await _hop(a)
+		check(absf(a.floor_level - t[2]) < 0.005 and not a.airborne(), "jump: onto %s (%.3f m)" % [t[0], a.floor_level])
+	await _walk(a, Vector2(0.15, 14.65))   # west, up the lounger's backrest
+	var back := a.floor_level
+	await _walk(a, Vector2(-0.6, 14.65))
+	await _wait(0.8)
+	check(back > 0.6 and back < 0.85 and a.floor_level == 0.0, "jump: up the lounger's backrest (%.2f m) and off its end" % back)
+	var board: Node3D = a.modules["pr"]._boards[0]
+	var at_board := board.global_position
+	a.place_at(Vector3(at_board.x, 0, at_board.z), 0.0)
+	await _wait(0.2)
+	await _hop(a)
+	var board_top := board.to_global(Vector3(0, 0.0125, 0)).y
+	var low := a.floor_level
+	await _walk(a, Vector2(at_board.x, at_board.z - 0.4))   # toward its raised end
+	check(absf(low - board_top) < 0.01 and a.floor_level > low + 0.05 and not a.airborne(),
+		"jump: onto a cornhole board (%.3f m) and up its slope (%.3f m)" % [low, a.floor_level])
 
 	# The hot tub's swim-up counter: from the water, a jump at it lands her on top. She can't
 	# walk off it into the bartender's pit, and stepping off the front puts her back in the tub.
@@ -226,8 +250,59 @@ func _test_jump(a: Main, b: Main) -> void:
 			break
 	check(eye <= Upstairs.CEIL - a.HEAD_ROOM + 0.005 and eye > Upstairs.CEIL - 0.5 and a.floor_level == top,
 		"jump: in the upper hallway her eyes stop %.2f m under the ceiling" % (Upstairs.CEIL - eye))
+	await _test_pool(a, b)
 	a.place_at(Vector3(0, 0, 2.0), 0.0)   # where _test_debug takes its culling baseline
 	await _wait(0.3)
+
+
+## The pool: you can't walk in, but you can jump in (a splash everyone sees, and the water slows
+## the fall), walk about in it but not jump out, and climb out (or walk in) by the ladder.
+func _test_pool(a: Main, b: Main) -> void:
+	var edge := Mansion.POOL.position.x
+	var lz := Mansion.LADDER_Z
+	a.place_at(Vector3(edge - 0.8, 0, 16.0), -PI / 2.0)   # facing east, at the pool's west side
+	await _wait(0.3)
+	await _walk(a, Vector2(edge + 1.0, 16.0))
+	check(a.floor_level == 0.0 and a.camera.global_position.x < edge - 0.3, "pool: Alice can't walk in (stopped at x %.2f)" % a.camera.global_position.x)
+	var seen_a: int = a.modules["pl"].splashes
+	var seen_b: int = b.modules["pl"].splashes
+	var feet := await _hop(a, Vector2(0.03, 0), 45)
+	var fastest_in := 0.0
+	for i in range(1, feet.size()):
+		if feet[i] < Mansion.WATER_Y - 0.4:
+			fastest_in = maxf(fastest_in, (feet[i - 1] - feet[i]) * Engine.physics_ticks_per_second)
+	await _wait(0.4)
+	check(absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005 and not a.airborne() and a.camera.global_position.x > edge + 0.2
+		and fastest_in < 5.0,
+		"pool: a jump takes her in, down to its floor (%.2f m; the water slows her to %.1f m/s)" % [a.floor_level, fastest_in])
+	check(a.modules["pl"].splashes == seen_a + 1 and b.modules["pl"].splashes == seen_b + 1 and b.modules["pl"].last_k > 0.1,
+		"pool: a splash, and Bob sees it too (strength %.2f)" % b.modules["pl"].last_k)
+	await _wait(0.4)
+	var bh: float = b.avatars[a.my_slot].head_position().y
+	check(absf(bh - (Mansion.POOL_FLOOR + 1.6)) < 0.05, "pool: Bob sees her standing in the water (head %.2f m)" % bh)
+	a.jump()
+	for i in 20:
+		await physics_frame
+	check(not a.airborne() and absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005, "pool: she can't jump out")
+	await _walk(a, Vector2(edge - 1.0, 16.0))
+	check(a.camera.global_position.x > edge + 0.15 and absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005, "pool: its wall keeps her in (x %.2f)" % a.camera.global_position.x)
+	# Out by the ladder: up between its rails, an even climb, onto the coping and clear.
+	await _walk(a, Vector2(edge + 1.4, lz))
+	var climb := await _walk(a, Vector2(edge - 0.9, lz))
+	var even := true
+	for i in range(1, climb.size()):
+		even = even and climb[i] >= climb[i - 1] - 0.0001
+	check(a.floor_level == 0.0 and not a.airborne() and a.camera.global_position.x < edge - 0.6 and even and climb.size() > 10,
+		"pool: up the ladder and out (%d steps, x %.2f)" % [climb.size(), a.camera.global_position.x])
+	# Out again, the wall round the pool is back.
+	await _walk(a, Vector2(edge - 0.9, 16.0))
+	await _walk(a, Vector2(edge + 1.0, 16.0))
+	check(a.floor_level == 0.0 and a.camera.global_position.x < edge - 0.3, "pool: once out, she can't walk back in but by the ladder")
+	# In down the ladder: no splash for walking in.
+	await _walk(a, Vector2(edge - 0.9, lz))
+	seen_a = a.modules["pl"].splashes
+	await _walk(a, Vector2(edge + 1.6, lz))
+	check(absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005 and a.modules["pl"].splashes == seen_a, "pool: she walks back in down the ladder")
 
 
 ## Hand tracking with the controllers down, fed from fake trackers: friends see the fingers,
@@ -476,6 +551,22 @@ func _test_debug(a: Main, b: Main) -> void:
 	check(aht.guest.visible and aht.guest3.visible and aht.guest.process_mode == Node.PROCESS_MODE_INHERIT and none_hidden.call(bartender_meshes)
 		and none_hidden.call(_visuals(a.mansion.pool_nodes)) and aht._water.material_override == aht._water_mats[1] and a.get_viewport().msaa_3d == msaa_was,
 		"debug: all back on: guests, bartenders, pool, refraction and MSAA return")
+	# Splashes off: a splash makes no spray for Alice (no particles at all), she still hears it,
+	# and Bob still sees it; back on, she sees the next one.
+	var apl: Node = a.modules["pl"]
+	var bpl: Node = b.modules["pl"]
+	var count_particles := func(m: Main) -> int: return m.find_children("*", "GPUParticles3D", true, false).size()
+	dbg.set_switch("splashes", false)
+	var parts_before: int = count_particles.call(a)
+	var a_sprays: int = apl.sprays
+	var b_sprays: int = bpl.sprays
+	apl.enter(Vector3(5.0, Mansion.WATER_Y, 15.0), 6.0)
+	await _wait(0.5)
+	check(apl.sprays == a_sprays and count_particles.call(a) == parts_before and apl._snd.playing and bpl.sprays == b_sprays + 1,
+		"debug: Splashes off: no spray for Alice (heard, not seen), Bob still sees it")
+	dbg.set_switch("splashes", true)
+	apl.splash(Vector3(5.0, Mansion.WATER_Y, 15.0), 0.5)
+	check(apl.sprays == a_sprays + 1 and count_particles.call(a) > parts_before, "debug: Splashes on: the spray is back")
 	# The MSAA button steps through the levels: 4x, 8x, off, 2x, 4x.
 	dbg.set_msaa(Viewport.MSAA_4X)   # (the menu is still open on the Debug page)
 	var aa_btn: Node = a.menu._switch_buttons["msaa"]

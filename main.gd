@@ -43,6 +43,7 @@ const HotTub := preload("res://hot_tub.gd")
 const SecretRoom := preload("res://secret_room.gd")
 const Upstairs := preload("res://upstairs.gd")
 const Hookah := preload("res://hookah.gd")
+const Pool := preload("res://pool.gd")
 const RoomCull := preload("res://room_cull.gd")
 const Skies := preload("res://sky.gd")
 const Debug := preload("res://debug.gd")
@@ -63,6 +64,8 @@ const MAX_FALL := 9.0       # m/s: the 6.2 m off the balcony takes about 1 s
 const STEP_DOWN := 0.25     # a floor dropping less than this in a tick is walked down; more, and you fall
 const HEAD_ROOM := 0.15     # a jump stops rising with the eyes this far under a ceiling
 const COYOTE := 0.12        # seconds after walking off an edge that you can still jump
+const WATER_SINK := 1.5     # m/s: in the pool's water you sink no faster than this
+const WATER_DRAG := 30.0    # m/s²: how quickly the water slows a faster fall to that
 
 var colors: Array = [Color("4f8cff"), Color("ff5d5d"), Color("3fcf7a"), Color("ffb02e"),
 	Color("b46bff"), Color("ff6fb5"), Color("2ed6d6"), Color("f2f2f2")]
@@ -86,6 +89,7 @@ var _vy := 0.0           # your vertical speed while in the air
 var _airborne := false
 var _coyote := 0.0       # time left to jump after leaving the floor (COYOTE while on it)
 var _drop := 0.0         # the hot tub's floor under you (HotTub.floor_drop): the view goes down, the body doesn't
+var _stride := 0.0       # how far the body moved this tick (_locomotion): how far up a slope the feet look
 var net: Net
 var voice: Voice
 var menu: Menu
@@ -525,6 +529,11 @@ func _build_games() -> void:
 	add_child(hk)
 	modules["hk"] = hk
 	hk.setup(mansion.anchors["hookah"])
+	# Splashes in the pool (jumping in is _vertical's; its floor and ladder are Mansion.pool_floor).
+	var pl := Pool.new()
+	pl.main = self
+	add_child(pl)
+	modules["pl"] = pl
 
 
 func _request_mic() -> void:
@@ -553,6 +562,7 @@ func _physics_process(delta: float) -> void:
 			_first_spawn()
 	_locomotion(delta)
 	_vertical(delta)
+	_pool_gate(Vector2(body.global_position.x, body.global_position.z))
 	_pose_in -= delta
 	if _pose_in <= 0.0 and has_friends():
 		_pose_in = 1.0 / POSE_HZ
@@ -587,6 +597,7 @@ func trigger(i: int) -> float:
 func _locomotion(delta: float) -> void:
 	var stick := Vector2.ZERO
 	var turn := 0.0
+	_stride = 0.0
 	if controls_captured != null and is_instance_valid(controls_captured):
 		_body_snap = true
 		return
@@ -625,10 +636,12 @@ func _locomotion(delta: float) -> void:
 	if _body_snap or body.global_position.distance_to(target) > 1.0:
 		body.global_position = target
 		_body_snap = false
+	var before := body.global_position
 	body.velocity = (target - body.global_position) / delta + move
 	body.velocity.y = 0.0
 	body.move_and_slide()
 	var after := body.global_position
+	_stride = Vector2(after.x - before.x, after.z - before.z).length()
 	after.y = floor_level - _drop
 	body.global_position = after
 	origin.global_position += Vector3(after.x - cam.x, 0.0, after.z - cam.z)
@@ -639,8 +652,8 @@ func _locomotion(delta: float) -> void:
 func jump() -> void:
 	if controls_captured != null and is_instance_valid(controls_captured):
 		return
-	if _coyote <= 0.0:
-		return
+	if _coyote <= 0.0 or _in_pool():
+		return   # in the pool you climb out by its ladder
 	_airborne = true
 	_coyote = 0.0
 	_vy = sqrt(2.0 * GRAVITY * JUMP_HEIGHT)
@@ -661,7 +674,8 @@ func _vertical(delta: float) -> void:
 	var p := Vector2(bp.x, bp.z)
 	var base := _base_floor(p, floor_level)
 	if not _airborne:
-		var s := _support(p, floor_level, base)
+		# Up to a 45° slope (a lounger's backrest) the feet find what's under them, however fast you move.
+		var s := _support(p, floor_level, base, 0.05 + minf(_stride, 0.15))
 		if s >= floor_level - STEP_DOWN:
 			_coyote = COYOTE
 			_set_floor(s)
@@ -671,6 +685,8 @@ func _vertical(delta: float) -> void:
 	_coyote -= delta
 	var v0 := _vy
 	_vy = maxf(_vy - GRAVITY * delta, -MAX_FALL)
+	if _in_pool(p) and _vy < -WATER_SINK:
+		_vy = minf(move_toward(v0, -WATER_SINK, WATER_DRAG * delta), -WATER_SINK)   # the water slows your fall
 	var dy := (v0 + _vy) * 0.5 * delta
 	if dy > 0.0:
 		var room := _head_room(dy)
@@ -686,6 +702,8 @@ func _vertical(delta: float) -> void:
 			_airborne = false
 			_vy = 0.0
 			_coyote = COYOTE
+	if floor_level > Mansion.WATER_Y and f <= Mansion.WATER_Y and Mansion.POOL.has_point(p) and modules.has("pl"):
+		modules["pl"].enter(Vector3(p.x, Mansion.WATER_Y, p.y), -v0)   # in you go: splash
 	_set_floor(f)
 
 
@@ -693,17 +711,36 @@ func _vertical(delta: float) -> void:
 ## (Upstairs.floor_at), lowered by the hot tub's floor where it has one.
 func _base_floor(p: Vector2, cur: float) -> float:
 	_drop = modules["ht"].floor_drop(Vector3(p.x, 0.0, p.y)) if modules.has("ht") else 0.0
-	return Upstairs.floor_at(p, cur) + _drop
+	return Upstairs.floor_at(p, cur) + _drop + Mansion.pool_floor(p)
 
 
-## The highest thing to stand on at p, at or below feet at `feet` (a little above, so you stay
-## on what you're standing on), down to the floor `base`: the floor, or a top made to stand on
-## (Kit.LAYER_STAND: the bars, the high tables, the balcony's railing). Only those: the
+## Whether your feet are in the pool's water (at p, or where the body is).
+func _in_pool(p := Vector2(INF, INF)) -> bool:
+	if p.x == INF:
+		p = Vector2(body.global_position.x, body.global_position.z)
+	return floor_level < Mansion.WATER_Y and Mansion.POOL.has_point(p)
+
+
+## The wall round the pool (Mansion.pool_blocker) stops you walking in, but not jumping in, nor
+## walking about in it or up its ladder and out: it's on only while you're on your feet out of
+## the pool and clear of it (body at p), so it never shoves you.
+func _pool_gate(p: Vector2) -> void:
+	if mansion == null or mansion.pool_blocker == null:
+		return
+	var clear := not Mansion.POOL.grow(Mansion.POOL_EDGE + 0.195).has_point(p)   # the body's 0.2 m round, less a little
+	var on := clear and not _airborne and floor_level > -0.02
+	mansion.pool_blocker.collision_layer = Kit.LAYER_BLOCKER if on else 0
+
+
+## The highest thing to stand on at p, at or below feet at `feet` (up to `reach` above, so you
+## stay on what you're standing on, up a slope too), down to the floor `base`: the floor, or a top
+## made to stand on (Kit.LAYER_STAND: the bars, tables, loungers, cornhole boards, the balcony's
+## railing). Only those: the
 ## structure layer has invisible blockers whose tops are nothing to land on (the facade's are
 ## 4 m high, inside its columns). The body walks through furniture, so standing inside a bar
 ## the ray starts inside its top and misses it.
-func _support(p: Vector2, feet: float, base: float) -> float:
-	var from := feet + 0.05
+func _support(p: Vector2, feet: float, base: float, reach := 0.05) -> float:
+	var from := feet + reach
 	if from <= base:
 		return base
 	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, from, p.y), Vector3(p.x, base, p.y), Kit.LAYER_STAND)
@@ -767,6 +804,7 @@ func place_at(pos: Vector3, yaw: float) -> void:
 	var p := Vector2(pos.x, pos.z)
 	var base := _base_floor(p, pos.y)
 	_set_floor(_support(p, maxf(pos.y, base), base))
+	_pool_gate(p)
 
 
 ## Stands your feet at height f: the world shifts down by the change, the body goes up.
@@ -1210,6 +1248,12 @@ static func shot_views() -> Array:
 		["bbq", Vector3(-3.7, 0, 18.7), PI, -0.6],
 		["pool", Vector3(1.2, 0, 10.0), PI * 0.8, -0.4],
 		["pool_ladder", Vector3(1.0, 0, 11.4), -2.6, -0.45],
+		# Standing in the pool looking at the ladder out, a splash, and on things jumped onto.
+		["pool_in", Vector3(4.5, -1.3, 13.6), PI / 2 - 0.2, -0.15],
+		["pool_splash", Vector3(1.4, 0, 17.5), -0.88, -0.25],
+		["on_lounger", Vector3(0.4, 0.6, 16.9), -PI / 2, -0.35],
+		["on_air_hockey", Vector3(-6.5, 0.8, -12.4), 0.0, -0.5],
+		["on_cornhole", Vector3(0, 0.2, 24.6), PI, -0.3],
 		# The secret room: the bookshelf door shut, the book on it, the book open in your hands
 		# (with a few digits typed), the door cracked open, opened, and the room inside.
 		["secret_shelf", Vector3(-16.8, 0, -3.2), 0.0, 0.0],
@@ -1427,6 +1471,10 @@ func _take_shots(dir: String) -> void:
 			var at: Vector3 = camera.global_transform * Vector3(0.3, -0.05, -1.3)
 			modules["hk"].puff(at, camera.global_transform.basis.x * -1.0, 1.0)
 			await get_tree().create_timer(1.2).timeout
+		if shot == "pool_splash":
+			# A big splash (a jump off the balcony) in front of you.
+			modules["pl"].splash(Vector3(3.3, Mansion.WATER_Y, 15.9), 1.0)
+			await get_tree().create_timer(0.35).timeout
 		if shot == "menu":
 			menu.open_at(camera.global_transform)
 		if shot in ["menu_travel", "menu_settings", "menu_debug"]:
