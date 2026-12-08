@@ -64,8 +64,16 @@ const MAX_FALL := 9.0       # m/s: the 6.2 m off the balcony takes about 1 s
 const STEP_DOWN := 0.25     # a floor dropping less than this in a tick is walked down; more, and you fall
 const HEAD_ROOM := 0.15     # a jump stops rising with the eyes this far under a ceiling
 const COYOTE := 0.12        # seconds after walking off an edge that you can still jump
-const WATER_SINK := 1.5     # m/s: in the pool's water you sink no faster than this
-const WATER_DRAG := 30.0    # m/s²: how quickly the water slows a faster fall to that
+## In the pool's water (_water_v): it slows a plunge (drag as the speed squared: a 9 m/s dive
+## stops about 3 m down), you float back up, and in the deep end you tread water.
+const WATER_DRAG := 0.75    # 1/m
+const BUOYANCY := 4.0       # m/s²: below the surface you float back up...
+const RISE := 1.2           # m/s: ...at most this fast
+const FLOAT_EYES := 0.1     # treading water, your eyes are this far over it
+## Climbing a ladder by hand (climb_grab): the most a hand pulls you in a tick (so a tracking
+## glitch can't fling you), and how near the top your feet must be when you let go to step on.
+const CLIMB_STEP := 0.2
+const MANTLE := 0.4
 
 var colors: Array = [Color("4f8cff"), Color("ff5d5d"), Color("3fcf7a"), Color("ffb02e"),
 	Color("b46bff"), Color("ff6fb5"), Color("2ed6d6"), Color("f2f2f2")]
@@ -90,6 +98,8 @@ var _airborne := false
 var _coyote := 0.0       # time left to jump after leaving the floor (COYOTE while on it)
 var _drop := 0.0         # the hot tub's floor under you (HotTub.floor_drop): the view goes down, the body doesn't
 var _stride := 0.0       # how far the body moved this tick (_locomotion): how far up a slope the feet look
+var _climb: Array = []   # [hand, ladder] for each hand holding a ladder, in the order they took hold: the last one pulls
+var _climb_anchor := Vector3.ZERO   # where the pulling hand holds on (world)
 var net: Net
 var voice: Voice
 var menu: Menu
@@ -608,6 +618,9 @@ func _locomotion(delta: float) -> void:
 		stick = Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 			float(Input.is_physical_key_pressed(KEY_W)) - float(Input.is_physical_key_pressed(KEY_S)))
 		turn = float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
+	if climbing():
+		stick = Vector2.ZERO   # on a ladder your hands move you (and a turn would wrench them off it)
+		turn = 0.0
 	if snap_turn and xr:
 		if absf(turn) > 0.7 and _turn_ready:
 			_turn(-signf(turn) * SNAP_ANGLE)
@@ -670,12 +683,17 @@ func airborne() -> bool:
 ## then. The arc is worked out exactly for the tick's length, so a jump is as high at 72 Hz as
 ## at 120. Landing just stops the fall: nothing moves your head that you didn't move.
 func _vertical(delta: float) -> void:
+	if climbing():
+		_climb_move()
+		return
 	var bp := body.global_position
 	var p := Vector2(bp.x, bp.z)
 	var base := _base_floor(p, floor_level)
+	var water := Mansion.POOL.has_point(p)
+	var fl := _float_feet() if water else -INF   # in deep water you tread water there
 	if not _airborne:
 		# Up to a 45° slope (a lounger's backrest) the feet find what's under them, however fast you move.
-		var s := _support(p, floor_level, base, 0.05 + minf(_stride, 0.15))
+		var s := maxf(_support(p, floor_level, base, 0.05 + minf(_stride, 0.15)), fl)
 		if s >= floor_level - STEP_DOWN:
 			_coyote = COYOTE
 			_set_floor(s)
@@ -684,9 +702,8 @@ func _vertical(delta: float) -> void:
 		_vy = 0.0
 	_coyote -= delta
 	var v0 := _vy
-	_vy = maxf(_vy - GRAVITY * delta, -MAX_FALL)
-	if _in_pool(p) and _vy < -WATER_SINK:
-		_vy = minf(move_toward(v0, -WATER_SINK, WATER_DRAG * delta), -WATER_SINK)   # the water slows your fall
+	var swimming := water and floor_level < Mansion.WATER_Y
+	_vy = _water_v(v0, fl, delta) if swimming else maxf(_vy - GRAVITY * delta, -MAX_FALL)
 	var dy := (v0 + _vy) * 0.5 * delta
 	if dy > 0.0:
 		var room := _head_room(dy)
@@ -702,6 +719,11 @@ func _vertical(delta: float) -> void:
 			_airborne = false
 			_vy = 0.0
 			_coyote = COYOTE
+	elif swimming and _vy >= 0.0 and f >= fl:
+		f = fl   # back up at the surface: treading water
+		_airborne = false
+		_vy = 0.0
+		_coyote = COYOTE
 	if floor_level > Mansion.WATER_Y and f <= Mansion.WATER_Y and Mansion.POOL.has_point(p) and modules.has("pl"):
 		modules["pl"].enter(Vector3(p.x, Mansion.WATER_Y, p.y), -v0)   # in you go: splash
 	_set_floor(f)
@@ -712,6 +734,97 @@ func _vertical(delta: float) -> void:
 func _base_floor(p: Vector2, cur: float) -> float:
 	_drop = modules["ht"].floor_drop(Vector3(p.x, 0.0, p.y)) if modules.has("ht") else 0.0
 	return Upstairs.floor_at(p, cur) + _drop + Mansion.pool_floor(p)
+
+
+## Your vertical speed in the pool's water after a tick, from v: going down, the water slows you
+## (more the faster you go) and, once you're under, lifts you; going up (or stopped), you float
+## to the surface (feet at fl), slowing as you get there.
+func _water_v(v: float, fl: float, delta: float) -> float:
+	if v < 0.0:
+		v = minf(v + WATER_DRAG * v * v * delta, 0.0)
+		if floor_level < fl:
+			v += BUOYANCY * delta
+		return v
+	var gap := fl - floor_level   # (never slower than 0.15 m/s, so it gets there)
+	return move_toward(v, signf(gap) * clampf(absf(gap) * 2.0, 0.15, RISE), BUOYANCY * delta)
+
+
+## Where your feet are treading water: your eyes FLOAT_EYES over it, however tall you are (or
+## however you crouch). Below the pool's floor (the shallow end) you stand on the floor instead.
+func _float_feet() -> float:
+	return Mansion.WATER_Y + FLOAT_EYES - (camera.global_position.y - floor_level)
+
+
+# ---------------------------------------------------------------- climbing ladders
+
+## A hand took hold of a ladder (DiveTower.Ladder.on_grab): it holds you up, and moving it
+## moves you the other way (pull down to climb). The last hand to take hold pulls.
+func climb_grab(hand: Node, ladder: Node) -> bool:
+	var i := _climb_index(hand)
+	if i >= 0:
+		_climb.remove_at(i)
+	_climb.append([hand, ladder])
+	_climb_anchor = hand.grab_point()
+	_airborne = false
+	_vy = 0.0
+	_coyote = 0.0
+	return true
+
+
+## A hand let go of its ladder: the other one (if it holds on) pulls from where it is; with
+## neither, near the top you step onto it, anywhere else you fall.
+func climb_release(hand: Node) -> void:
+	var i := _climb_index(hand)
+	if i < 0:
+		return
+	var ladder: Node = _climb[i][1]
+	var pulling := i == _climb.size() - 1
+	_climb.remove_at(i)
+	if not _climb.is_empty():
+		if pulling:
+			_climb_anchor = _climb[-1][0].grab_point()
+		return
+	var bp := body.global_position
+	var land: Vector3 = ladder.landing
+	if floor_level > ladder.top - MANTLE and Vector2(bp.x, bp.z).distance_to(Vector2(land.x, land.z)) < 1.3:
+		origin.global_position += Vector3(land.x - bp.x, 0.0, land.z - bp.z)   # over the top and onto it
+		_body_snap = true
+		_set_floor(ladder.top)
+		_coyote = COYOTE
+		return
+	_airborne = true   # down you go (at once onto what's under your feet, if anything)
+	_vy = 0.0
+
+
+## Whether a hand holds you on a ladder.
+func climbing() -> bool:
+	return not _climb.is_empty()
+
+
+func _climb_index(hand: Node) -> int:
+	for i in _climb.size():
+		if _climb[i][0] == hand:
+			return i
+	return -1
+
+
+## Each tick on a ladder: the world moves so the pulling hand stays where it took hold (you
+## move, not it). Your feet stop at a floor (the ground, the deck): pushing on down there, the
+## hand slides up the rail instead.
+func _climb_move() -> void:
+	var h: Node = _climb[-1][0]
+	if not is_instance_valid(h):
+		_climb.clear()
+		_airborne = true
+		return
+	var d: Vector3 = (_climb_anchor - (h.grab_point() as Vector3)).limit_length(CLIMB_STEP)
+	origin.global_position += Vector3(d.x, 0.0, d.z)
+	var bp := body.global_position
+	var p := Vector2(bp.x + d.x, bp.z + d.z)
+	var want := floor_level + d.y
+	var f := maxf(want, _support(p, maxf(want, floor_level), _base_floor(p, floor_level)))
+	_climb_anchor.y -= want - f
+	_set_floor(f)
 
 
 ## Whether your feet are in the pool's water (at p, or where the body is).
@@ -799,6 +912,7 @@ func place_at(pos: Vector3, yaw: float) -> void:
 	_airborne = false
 	_vy = 0.0
 	_coyote = COYOTE
+	_climb.clear()   # off any ladder (a hand still closed on it lets go of nothing)
 	# pos.y: about how high to stand: 0 for the ground (or the hot tub's floor there); upstairs
 	# or on the stairs, the floor nearest that; on a bar or a table, its top.
 	var p := Vector2(pos.x, pos.z)
@@ -1254,6 +1368,13 @@ static func shot_views() -> Array:
 		["on_lounger", Vector3(0.4, 0.6, 16.9), -PI / 2, -0.35],
 		["on_air_hockey", Vector3(-6.5, 0.8, -12.4), 0.0, -0.5],
 		["on_cornhole", Vector3(0, 0.2, 24.6), PI, -0.3],
+		# The diving tower: from across the pool, its first ladder, the view down from the top,
+		# on the springboard, and under water in the deep end.
+		["dive_tower", Vector3(0.6, 0, 11.6), -2.62, 0.2],
+		["dive_ladder", Vector3(3.0, 0, 19.7), -PI / 2, 0.25],
+		["dive_top", Vector3(6.8, 6.1, 18.0), 0.0, -0.6],
+		["dive_board", Vector3(4.8, 1.88, 18.6), 0.0, -0.35],
+		["pool_under", Vector3(5.0, 0, 16.5), 0.0, 0.25],
 		# The secret room: the bookshelf door shut, the book on it, the book open in your hands
 		# (with a few digits typed), the door cracked open, opened, and the room inside.
 		["secret_shelf", Vector3(-16.8, 0, -3.2), 0.0, 0.0],
@@ -1475,6 +1596,11 @@ func _take_shots(dir: String) -> void:
 			# A big splash (a jump off the balcony) in front of you.
 			modules["pl"].splash(Vector3(3.3, Mansion.WATER_Y, 15.9), 1.0)
 			await get_tree().create_timer(0.35).timeout
+		if shot == "pool_under":
+			# Under in the deep end, just after a dive, floating back up.
+			_set_floor(-3.4)
+			_airborne = true
+			_vy = 0.0
 		if shot == "menu":
 			menu.open_at(camera.global_transform)
 		if shot in ["menu_travel", "menu_settings", "menu_debug"]:

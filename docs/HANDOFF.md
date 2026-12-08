@@ -61,7 +61,10 @@ upstairs.gd        The stair tower, the upper hallway and the balcony's chairs a
 hookah.gd          The hookah on the balcony (module hk): the hose's mouthpiece is a grabbable,
                    held to your mouth it bubbles, and taken away you breathe out smoke
 pool.gd            The pool's splashes (module pl): jump in and everyone sees spray and hears
-                   it. The pool's floor and ladder are mansion.gd's pool_floor()
+                   it; the underwater tint over your eyes. The pool's floor (deep end and
+                   ladder ramp) is mansion.gd's pool_floor(); swimming and climbing are main's
+dive_tower.gd      The diving tower at the pool's deep end: the 6 ft deck and springboard, the
+                   20 ft platform, railings, and the two Ladder grabbables you climb by hand
 fonts/             Cinzel and Hanalei Fill (OFL, with their licences); Kit.font() loads them
 kit.gd             Static helpers: layers, cached materials/meshes, add_box/rbox/cylinder/
                    sphere/label/omni, rounded-box mesh, tube mesh, catenary, MultiMesh,
@@ -252,7 +255,7 @@ it. The startup log prints what it read (`local.env: ...`). A clean checkout has
 whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`231 passed, 0 failed`):
+`242 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -522,7 +525,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - **Getting in and out of the pool** (history item 31): `pool_blocker` stops you walking in,
   but `main._pool_gate` turns it off while you're in the air, so a jump (off the edge, a
   lounger, the balcony) takes you in: `Mansion.pool_floor` puts the floor at `POOL_FLOOR`
-  -1.3 m (eyes just over the water), the water slows the fall to `WATER_SINK` 1.5 m/s, and
+  -1.3 m in the shallow end, water drag slows the fall, and
   `pool.gd` splashes for everyone (`pl_s`, bigger the faster you hit). In the water you can't
   jump (`main._in_pool`) and the basin's walls keep you in, but between the ladder's rails
   `pool_floor` is a ramp (eased, from `LADDER_FOOT` 0.9 m into the pool to `LADDER_TOP` 0.5 m
@@ -532,6 +535,27 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   as you climb: the west wall's collider has a gap at the ladder, and the paving's and the
   ground's colliders a notch (`ladder_notch`; props still land there on a furniture-layer
   collider).
+- **Deep end and swimming** (history item 32): the basin's floor is -1.3 m to z 13.6, slopes
+  down to `DEEP_FLOOR` -3.8 m by z 15.0 (`DEEP_Z`), and stays there to the south wall. In the
+  water `main._vertical` uses `_water_v`: a fall is slowed by quadratic drag (`WATER_DRAG`),
+  and below the float line you rise back up (`BUOYANCY`, at most `RISE` m/s, never slower than
+  0.15 m/s so you do arrive). The float line (`_float_feet`) puts your eyes `FLOAT_EYES` 0.1 m
+  over the water whatever your height, so in the deep end you tread water and in the shallow
+  end you stand where it's shallower than that. You swim by walking (the stick or roomscale).
+  With your eyes under the water, `pool.gd` puts a tinted sphere round the camera (made the
+  first time, after room_cull's startup sort, so it's never culled).
+- **Diving tower** (`dive_tower.gd`, history item 32), south of the deep end: a concrete
+  plinth with a 6 ft (`LOW` 1.83 m) deck and a springboard reaching over the water, and behind
+  it a pier carrying the 20 ft (`HIGH` 6.1 m) platform, which juts out over the deep end.
+  Railings (structure colliders, 1 m) are open only at the ladders and the front. Each ladder
+  is a `DiveTower.Ladder` grabbable (its `grab_distance` is the nearest rail or rung); its
+  rails bend over the top by `OVER` so there's something to hold as you step off.
+  **Climbing** (`main.climb_grab/climb_release/_climb_move`): grip a ladder and your hand
+  stays put; moving the hand moves you the other way (at most `CLIMB_STEP` 0.2 m a tick), with
+  no gravity, stick or turning while you hold on. Swap hands to go on; let go with your feet
+  within `MANTLE` 0.4 m of the top and near its landing and you step onto it, otherwise you
+  fall. Climbing down works the same way. The tops are LAYER_STAND, so jumping off is an
+  ordinary jump; the splash scales with how fast you hit.
 - Pass `--shots` and check the screenshots after layout changes. Coordinates are easy to get
   wrong.
 
@@ -1561,7 +1585,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      down to the patio in one smooth fall; stopping under the hallway's ceiling.
    - **Not yet tried on the headset**: how the jump and the 6 m fall feel (comfort), and
      whether 1.35 m is too floaty or too much. The constants are at the top of main.gd.
-31. **More to jump on, and into the pool (2026-12-08, branch `jump`)**. The owner wanted to
+31. **More to jump on, and into the pool (2026-12-07, branch `jump`)**. The owner wanted to
     jump onto the cornhole boards, the patio table and loungers, the card table and the air
     hockey table, to jump into the pool and climb out by its ladder; a diving board with its
     own ladder is next. See "Jumping and falling" and "Getting in and out of the pool" in
@@ -1592,6 +1616,25 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    - **Not yet tried on the headset**: how the ramp up the ladder feels (it's a walk up a 45°
      slope, not a climb with your hands), the splash's look and sound, and the view with your
      eyes 0.3 m over the water.
+32. **Diving tower and a deep end (2026-12-07, branch `diving-board`, made from `jump`)**. The
+    owner asked for two heights, 6 ft and 20 ft, a ladder from the ground to the low one and
+    another from it to the high one, climbed by hand, and a deep end you sink into and float
+    up from. See "Deep end and swimming" and "Diving tower" in section 5.
+   - `dive_tower.gd` (new): the tower, springboard, railings and the `Ladder` grabbables.
+   - main.gd: climbing (`_climb`, `_climb_anchor`, `climb_grab`, `climb_release`,
+     `_climb_move`), swimming (`_water_v`, `_float_feet`; `WATER_SINK` is gone).
+   - mansion.gd: the deep end (`DEEP_FLOOR`, `DEEP_Z`, a sloped floor box, walls 3.8 m deep
+     except the shallow north one), lane lines split, the underwater light moved deeper.
+   - pool.gd: the underwater tint.
+   - New screenshot views: `dive_tower`, `dive_ladder`, `dive_top`, `dive_board`, `pool_under`.
+   - The test has 242 checks (11 new): letting go halfway down a ladder drops you, up the low
+     ladder and onto its deck (Bob sees her there), back down, up both ladders to the
+     platform, off it into the deep end (under, then floating with eyes 0.1 m over the water,
+     Bob sees the splash), no jumping out of the water, swimming to the shallow end, and off the
+     springboard.
+   - **Not yet tried on the headset**: the climb (hand speed, `CLIMB_STEP`, the mantle at the
+     top), comfort of the 6 m drop, the sink and float timing (about 4 s from the platform),
+     and the underwater tint.
 
 ---
 
@@ -1676,10 +1719,9 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - **Upstairs**: the hallway has no rooms off it yet; doors off its run south (over the lounge)
   or a room over the Grand Hall's south side would fit. A new room up there needs a culling
   room (level 1) in `room_cull.setup()` and its own lamps on VIS_UPPER.
-- **A diving board / platform by the pool** (next, after history item 31): a ladder up to it
-  and a jump off into the water. The pool's ramp-style ladder won't do for a tall one; a
-  climb by grabbing its rungs (or a ramp up the ladder's face) needs deciding. The splash
-  (`pool.gd`) already scales with how fast you hit the water.
+- **Diving** (history item 32): try the hand-over-hand climb, the 6 m drop and the underwater
+  view on the headset. Ideas: a bounce off the springboard, a slide, swimming strokes with the
+  arms instead of the stick.
 - The cornhole score is only announced, not kept. A scoreboard like basketball's would help.
 - Possibly a forearm or sleeve to the elbow, and a more human avatar body for friends (still a
   capsule and a head sphere).
