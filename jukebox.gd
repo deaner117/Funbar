@@ -662,6 +662,9 @@ func _process(delta: float) -> void:
 	var hue := fmod(_t * 0.05, 1.0)
 	_light.light_color = Color.from_hsv(hue, 0.6, 1.0)
 	_light.light_energy = on * (0.35 + 0.5 * _pulse)
+	# Hidden while silent, not just at zero energy, which the renderer may still count against
+	# the 8-light limit of every mesh in its reach.
+	_light.visible = on > 0.0
 	if on > 0.0:
 		_record.rotation.y -= delta * TAU * 0.75
 	_arm.rotation.y = lerpf(_arm.rotation.y, -0.45 * on, 1.0 - exp(-3.0 * delta))

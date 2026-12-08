@@ -914,13 +914,14 @@ func travel_spot() -> Array:
 	return [global_transform * Vector3(0, 0, Z_FRONT + 0.9), rotation.y]
 
 
-## Whether a point (a head) is over the water, inside the tub's walls.
-## Over the deck the tub sits in (its stairwell and the bar's pit included), and a little past.
+## Whether a point (a head) is over the deck the tub sits in (its stairwell and the bar's pit
+## included), and a little past.
 func head_on_deck(p: Vector3) -> bool:
 	var l := to_local(p)
 	return DECK.grow(0.1).has_point(Vector2(l.x, l.z))
 
 
+## Whether a point (a head) is over the water, inside the tub's walls.
 func head_over_water(p: Vector3) -> bool:
 	var l := to_local(p)
 	if absf(l.x) < STAIR_HALF and l.z > ZC and l.z < Z_FRONT:

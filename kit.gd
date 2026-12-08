@@ -15,6 +15,13 @@ const VIS_ALL := 3
 const VIS_BAR_FILL := 4      # the swim-up bartender: only the fill light under her counter lights this
 const VIS_SECRET := 8        # the secret room: only its own light lights it (secret_room.isolate_lights)
 const VIS_UPPER := 16        # the stair tower and the upstairs hallway: only their own lights light them
+## The ground floor's rooms: what stands inside one of them (and nowhere else) at startup trades
+## VIS_INDOOR for its room's layer, so only that room's lamps light it (main._room_layers).
+const VIS_HALL := 32
+const VIS_GAMES := 64
+const VIS_GYM := 128
+const VIS_LOUNGE := 256
+const VIS_ROOMS := VIS_HALL | VIS_GAMES | VIS_GYM | VIS_LOUNGE
 
 ## Visual layers given to meshes made by the add_* helpers.
 static var vis_layers := VIS_INDOOR
@@ -1115,6 +1122,47 @@ void light() {
 	}
 }
 """
+## Matte built-in materials (rough, not metal: walls, floors, grass, paving, fabric) light up
+## from lamps more cheaply: the diffuse as before, and in place of the GGX highlight (most of
+## SAFE_LIGHT's cost, paid per lamp per pixel) a flat sheen, MATTE_SHEEN times Schlick's Fresnel
+## for the view, which needs no half vector and so can't hit the black squares either. On a
+## rough surface the highlight is a faint broad glow, but it adds about as much light to a dark
+## one as its colour does: with no sheen at all, the dark ceilings and green walls came out
+## visibly darker; 0.075 matched the screenshots best (0.05 to 0.3 tried). The sun keeps the
+## full GGX (it gives the lawn and paving their sheen toward a low sun). Chosen once, when the
+## material enters the tree (_std_shader), so a material whose roughness or metallic code
+## changes later keeps the lighting it started with.
+const MATTE_ROUGH := 0.7
+const MATTE_METAL := 0.1
+const MATTE_SHEEN := 0.075
+const SAFE_LIGHT_MATTE := """
+
+void light() {
+	float ndl = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
+	DIFFUSE_LIGHT += ndl * ATTENUATION * LIGHT_COLOR / PI;
+	if (!LIGHT_IS_DIRECTIONAL) {
+		float fv = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
+		float fv2 = fv * fv;
+		SPECULAR_LIGHT += ndl * ATTENUATION * LIGHT_COLOR * SPECULAR_AMOUNT * (MATTE_SHEEN * (0.04 + 0.96 * fv2 * fv2 * fv));
+	} else if (ndl > 0.0) {
+		vec3 hv = VIEW + LIGHT;
+		float hl = dot(hv, hv);
+		if (hl > 1e-6) {
+			vec3 h = hv * inversesqrt(hl);
+			float a = max(ROUGHNESS * ROUGHNESS, 0.002);
+			float a2 = a * a;
+			float ndh = clamp(dot(NORMAL, h), 0.0, 1.0);
+			float ndv = clamp(dot(NORMAL, VIEW), 1e-4, 1.0);
+			float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+			float d = a2 / (PI * dd * dd);
+			float g = 0.5 / max(mix(2.0 * ndl * ndv, ndl + ndv, a), 1e-4);
+			vec3 f0 = mix(vec3(0.04), ALBEDO, METALLIC);
+			vec3 f = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(LIGHT, h), 0.0, 1.0), 5.0);
+			SPECULAR_LIGHT += ndl * d * g * f * ATTENUATION * LIGHT_COLOR * SPECULAR_AMOUNT;
+		}
+	}
+}
+"""
 static var _lit_fixed := {}
 static var _std_shaders := {}   # feature key -> Shader
 static var _std_done := {}      # instance id -> true: the material draws with a _std_shader
@@ -1239,7 +1287,8 @@ static func _std_shader(b: BaseMaterial3D) -> Shader:
 	var filters := ["filter_nearest", "filter_linear", "filter_nearest_mipmap", "filter_linear_mipmap",
 		"filter_nearest_mipmap_anisotropic", "filter_linear_mipmap_anisotropic"]
 	var filt: String = filters[clampi(b.texture_filter, 0, 5)]
-	var key := "%s|%s|%s|%s|%s|%s|%d|%d|%d|%s" % [tex, tri, world, vc, vc_srgb, em, tr, b.cull_mode, b.depth_draw_mode, filt]
+	var matte := b.roughness >= MATTE_ROUGH and b.metallic <= MATTE_METAL
+	var key := "%s|%s|%s|%s|%s|%s|%d|%d|%d|%s|%s" % [tex, tri, world, vc, vc_srgb, em, tr, b.cull_mode, b.depth_draw_mode, filt, matte]
 	if _std_shaders.has(key):
 		return _std_shaders[key]
 	var rm := "blend_mix, %s, %s" % [["depth_draw_opaque", "depth_draw_always", "depth_draw_never"][b.depth_draw_mode],
@@ -1297,7 +1346,7 @@ static func _std_shader(b: BaseMaterial3D) -> Shader:
 		c += "	ALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold;\n"
 	if OS.get_environment("SAFELIT_DEBUG") != "":
 		c += "	ALBEDO = vec3(1.0, 0.0, 1.0);\n"   # shows which materials draw with these
-	c += "}\n" + SAFE_LIGHT
+	c += "}\n" + (("const float MATTE_SHEEN = %s;\n" % MATTE_SHEEN) + SAFE_LIGHT_MATTE if matte else SAFE_LIGHT)
 	var sh := Shader.new()
 	sh.code = c
 	_std_shaders[key] = sh

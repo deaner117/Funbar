@@ -56,7 +56,7 @@ history, the gotchas and what's next. This file is the short version.
   when you can.
 - Run the multiplayer test after any gameplay or network change, and extend it for new
   features.
-- MSAA 4x is on, and only works with foveation OFF (`openxr/foveation_level=0`, dynamic off):
+- MSAA 2x is on (it was 4x), and only works with foveation OFF (`openxr/foveation_level=0`, dynamic off):
   MSAA with any foveation level made the Quest show a flat grey screen. Don't turn foveation
   back on without turning MSAA off.
 - Keep to 90 fps on the Quest; it is draw-call bound. `Kit.merge_static()` merges the static
@@ -100,6 +100,9 @@ history, the gotchas and what's next. This file is the short version.
   `VIS_INDOOR`. `VIS_BAR_FILL` is the swim-up bartender's own (lit only by her fill light).
   `VIS_SECRET` is the secret room's (lit only by its lamp; `secret_room._isolate_lights` keeps
   every other light off it). `VIS_UPPER` is the stair tower's and the hallway's (lit only by
-  their lamps, the same way).
+  their lamps, the same way). `VIS_HALL`, `VIS_GAMES`, `VIS_GYM`, `VIS_LOUNGE`: at startup
+  `main._room_layers` moves what stands in one ground-floor room from `VIS_INDOOR` to its room's
+  layer, and `main._split_lights` keeps each lamp to its own room (and indoor lamps off the
+  outdoors). Build indoor things on `VIS_INDOOR` as usual.
 - Write files as UTF-8 without a BOM. Use an edit tool, not PowerShell string replace, for
   multi-line edits.

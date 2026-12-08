@@ -1062,7 +1062,10 @@ func _physics_process(delta: float) -> void:
 			b.global_transform = (b.hand.global_transform as Transform3D) * b.hold
 		elif b.owner_slot != me:
 			b.target.origin += b.target_v * delta if not b.remote_held else Vector3.ZERO
-			b.global_transform = b.global_transform.interpolate_with(b.target, 1.0 - exp(-20.0 * delta))
+			# (Most of them sit still: setting the transform of a body already there costs a
+			# physics update each tick for nothing.)
+			if not b.global_transform.is_equal_approx(b.target):
+				b.global_transform = b.global_transform.interpolate_with(b.target, 1.0 - exp(-20.0 * delta))
 		# Heat: cooking, toasting, burning.
 		var hot := 0.0
 		var at := b.tip() if b.kind == "marsh" else b.global_position

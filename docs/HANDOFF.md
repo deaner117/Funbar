@@ -18,10 +18,11 @@ as a separate app).
 
 - Engine: **Godot 4.7.2** (GDScript only, no C#), **OpenXR**, mobile renderer, Jolt physics,
   90 Hz on Quest 3 (main._on_session_begun asks for it; the Debug page can switch to 72 or 120).
-- No scenes or imported art: `main.tscn` is a single node with `main.gd`; **every mesh,
-  material, texture and sound is generated in code** (boxes, rounded boxes, cylinders, tubes,
-  MultiMeshes, procedural noise/pattern textures, synthesized audio). That keeps the repo
-  small and everything editable as text.
+- No scenes, and almost no imported art: `main.tscn` is a single node with `main.gd`; **every
+  mesh, material, texture and sound is generated in code** (boxes, rounded boxes, cylinders,
+  tubes, MultiMeshes, procedural noise/pattern textures, synthesized audio), except the
+  bartender, the hot tub guests, the hands and the sky panoramas (`models/`, see CREDITS.md).
+  That keeps the repo small and everything editable as text.
 - Multiplayer: a tiny **Cloudflare Worker relay** (`server/`), one Durable Object per room code,
   that forwards messages verbatim. All game logic runs in the headsets.
 
@@ -37,7 +38,7 @@ as a separate app).
 | Stair Tower | round, centre x -17.5, z -19.7, inside radius 2.4 m, behind the secret room | a stone spiral staircase (34 steps, 668 degrees, walked as a smooth ramp) up 6.2 m to the upper hallway (`upstairs.gd`, history item 25) |
 | Upper Hall | floor at y 6.2, over the lounge (x -18.7..-16.3, z -17.5..4.6) and along the Grand Hall's south side (to x 1.6, z 4.6..7) | a long hallway with a red runner, lamps, pictures and plants, ending in the arch onto the balcony and a sky panel set into its end wall |
 | Balcony | over the patio door, x -2.2..2.2, z 7.38..9.58, y 6.2, on stone brackets | two Adirondack chairs looking out at the cornhole, angled toward each other, a **hookah** between them you can smoke (`hookah.gd`) |
-| Patio | south, x -10..10, z 7..21 (outdoors, sunset) | sunken **pool** (water shader, ladder, floats), **fire pit** (stone ring, fire, marshmallow stand, woodpile), **gas BBQ** with meat, **drinks cooler**, umbrella tables, loungers, **string lights on wires**, two **outdoor speakers**, a **glass railing** with a 4.4 m opening (`PATIO_GAP`) to the lawn |
+| Patio | south, x -10..10, z 7..21 (outdoors, under one of nine skies) | sunken **pool** (water shader, ladder, floats), **fire pit** (stone ring, fire, marshmallow stand, woodpile), **gas BBQ** with meat, **drinks cooler**, umbrella tables, loungers, **string lights on wires**, two **outdoor speakers**, a **glass railing** with a 4.4 m opening (`PATIO_GAP`) to the lawn |
 | Lawn | south of the patio, through a gap in the railing | **cornhole** (2 boards, red/blue bags), **hot tub** with steps and a **swim-up bar** (second bartender, `bt2`; tiki torches either side, steps down into its pit) on a deck at x 8, z 26 (`hot_tub.gd`), hedges, flowers, trees |
 
 North is -z and east is +x. The floor is at y = 0 everywhere; the lawn is at y = -0.05.
@@ -94,7 +95,7 @@ zone_control.gd    One row of zone controls (name, Vol -, level bar, Vol +, Mute
                    speakers, the jukebox, the games room's wall plate and the menu's Music page
 menu.gd            Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
                    colour), Music (songs, Prev/Play/Next, every zone's volume), Settings
-                   (turning, speed, mute, passthrough, eye height), Debug (performance monitor,
+                   (turning, speed, mute, passthrough, eye height, hand moving), Debug (performance monitor,
                    render scale, switches that turn costly things off), Tune (sliders)
 tune.gd            Live tuning: scripts offer numbers (main.tune.add) for the Tune page's
                    sliders, to find values on the headset without rebuilding; not saved
@@ -128,7 +129,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 231 checks across every system
+                   local relay; 249 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -329,7 +330,11 @@ menu (Home page) and press Join.
   STAND 32 (invisible tops to land on after a jump: only main's feet ray looks at it).
 - Visual: VIS_INDOOR 1, VIS_OUTDOOR 2, VIS_ALL 3, VIS_BAR_FILL 4 (the swim-up bartender),
   VIS_SECRET 8 (the secret room and its temple front), VIS_UPPER 16 (the tower and hallway,
-  lit only by their own lamps). The **sun only lights VIS_OUTDOOR**,
+  lit only by their own lamps), and the ground floor's rooms: VIS_HALL 32, VIS_GAMES 64,
+  VIS_GYM 128, VIS_LOUNGE 256 (`main._room_layers` gives a visual standing in one room, and
+  touching no other, its room's layer in place of VIS_INDOOR at startup; a lamp in a room lights
+  only its own room's layer plus VIS_INDOOR, see `main._split_lights`). Build indoor things on
+  VIS_INDOOR as before: the swap is automatic. The **sun only lights VIS_OUTDOOR**,
   because it has no shadows and would otherwise shine through roofs. Set `Kit.vis_layers`
   before building outdoor things. Things that move between inside and outside (hands, props,
   fire) use VIS_ALL.
@@ -651,7 +656,9 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     the marble, so they go too (the chairs float; the floor still holds you).
   - MSAA: not on/off but a level the button steps through, OFF, 2x, 4x, 8x
     (`Debug.MSAA_LEVELS`, the viewport's `msaa_3d`; `debug.set_msaa`, `cycle_msaa`). Saved as
-    `msaa_level`; on (`set_switch("msaa", true)`) and `reset()` mean the project's 4x. Godot
+    `msaa_choice`, only when it isn't the project's (the older `msaa_level` was saved every time
+    and is ignored); on (`set_switch("msaa", true)`) and `reset()` mean the project's 2x
+    (4x before history item 34). Godot
     drops a level the GPU can't do to the highest it can. In the owner's testing (dynamic
     resolution off) MSAA, the lamps and the hot tub guests were the three things that cost
     frames; everything else was minor.
@@ -1786,6 +1793,55 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      shot; on its own it's right. Not looked into.)
    - **Not yet tried on the headset**: the Hand moving switch, the new fidgets, dragging a slider and the grab
      bar with real hands (the test drives them directly).
+34. **Code review and lossless optimizations (2026-12-08, branch `code-review-dec-8`)**. The
+   owner asked for a top-to-bottom review, and for anything that makes the lights, the hot tub
+   guests, the tub's refraction or MSAA cheaper without changing how things look or work.
+   Measured with scratch scripts on the PC (light census, guest timings, screenshot diffs).
+   - **Lights split indoor / outdoor** (`main._split_lights`): every light was on both the
+     indoor and outdoor layers, so an indoor lamp lit the lawn and the facade through the walls
+     wherever its range reached (for nothing: the walls hide it, and there are no shadows).
+     Each light now keeps only its own side's layer. The lit area summed over every light fell
+     from about 1.68M to 0.77M m², and meshes with more than 8 lights in reach from 49 to 12.
+     The `--shots` views are unchanged, except a faint glow from the hall's chandelier that
+     had reached the balcony through the wall.
+   - **Hot tub guests' hands on the lip** (`hot_tub_guest._on_lip`): a brute-force search
+     (0.005 rad steps, then refining) became an exact solve (the lip is a circle, so where a
+     reach sphere meets it is one `acos`), falling back to the old search (`_on_lip_search`) in
+     the rare case it has no single answer. The guests' scripts went from about 2.7 to 0.9 ms
+     a frame on the PC, the poses the same.
+   - **Buttons sleep**: all ~260 `Button3D`s ran `_process` every frame; now only while hovered
+     or flashing after a press.
+   - **Remote props** skip moving when already at their last received spot; **the jukebox's
+     light** is hidden while it's silent (at zero energy the renderer may still count it
+     against nearby meshes' 8-light limit).
+   - Then four the owner OK'd though they could change the look a little:
+     - **Matte lighting** (`Kit.SAFE_LIGHT_MATTE`, for built-in materials with roughness 0.7 or
+       more and metallic 0.1 or less): from lamps, the diffuse plus a flat sheen (MATTE_SHEEN
+       times Schlick's Fresnel for the view) in place of the GGX highlight; from the sun, the
+       full GGX. Plain diffuse (tried first) left the dark ceilings and green walls visibly
+       darker, and dropping the sun's specular darkened the lawn and paving. With the sheen at
+       0.075 (0.05 to 0.3 tried) the indoor views match the old ones to under 1/255 on average.
+       Also no risk of black squares: the sheen needs no half vector. (Considered: running the
+       full GGX at half precision for these. Not needed once they don't run it for lamps.)
+     - **Each room's own lamps** (`main._room_layers`, `_split_lights`): what stands in one
+       ground-floor room is lit only by that room's lamps (plus anything on VIS_INDOOR: what
+       spans rooms, moves, or is made later). Light-instance pairs 2231 to 1916, lamp light
+       reaching other rooms' things 63,600 to 5,100 m², and meshes with more than 8 lamps in
+       reach 12 to 0. That last fixed the bar: the games room's merged meshes had 13 in reach,
+       the renderer dropped some, and the bar's own warm lamp was among them; it now shows.
+       Otherwise the screenshots barely change (the chandelier no longer lights the far side
+       of a wall).
+     - **MSAA 2x** (was 4x; `project.godot`). The Debug page's level is now saved
+       (`msaa_choice`) only when it isn't the project's, so a headset that never picked one
+       follows the project (the old `msaa_level` was saved every time and is ignored).
+     - **The teal guest's face** is set every other frame (`FACE_EVERY`), its timers still
+       every frame.
+   - The two untracked `.uid` files (`pool.gd.uid`, `dive_tower.gd.uid`) were never in any
+     commit: Godot wrote them on the first project scan after the `jump` and `diving-board`
+     branches had been committed, so they need committing once.
+   - Docs and comments: main.gd's header (rooms, skies, every command-line flag), this file's
+     check count, the imported art, the hand moving setting, avatar.gd's hands, a misplaced
+     comment in hot_tub.gd.
 
 ---
 
@@ -1801,7 +1857,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   GPU particles out of view aren't simulated, so a screenshot view must start a burst after
   the camera is in place (see `fire_pit_sparks` in main.gd). Particle turbulence steers the
   velocity toward its noise, so keep its influence tiny on anything meant to fly far.
-- **Quest rendering**: MSAA 4x is on and needs foveation OFF (level 0, dynamic off); MSAA plus
+- **Quest rendering**: MSAA 2x is on (4x until history item 34) and needs foveation OFF (level 0, dynamic off); MSAA plus
   any foveation gives a grey screen. If the headset
   shows something the desktop doesn't, use `screenshot.ps1` plus the Stats log.
 - **Performance**: the Quest 3 is **draw-call bound**.
@@ -1829,6 +1885,21 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     only from upstairs. A visual's level comes from its height at startup.
   - **Screen-reading shaders** (`hint_screen_texture`) are very costly on the Quest with MSAA
     (about 20 fps). The hot tub water only uses one while your head is over its deck.
+  - **Lights**: the mobile renderer lights each mesh with at most 8 omni lights, and every mesh
+    pays in its fragment shader for each light whose range reaches it (on the layers in the
+    light's `light_cull_mask`). `main._split_lights()` (history item 34) takes the outdoor
+    layer off every light inside the house and the indoor layer off every light outside it, so
+    an indoor lamp's reach doesn't light the lawn through the walls; and a lamp in one of the
+    ground floor's rooms lights only that room's things (`main._room_layers`, the layers above),
+    so none has more than 8 lamps in reach and the renderer drops none. A new light that needs
+    to reach both sides must be made after `_split_lights` runs, or have it skipped. Matte
+    materials take the lamps' light cheaply (`Kit.SAFE_LIGHT_MATTE`: diffuse and a flat sheen in
+    place of the GGX highlight; the sun keeps its GGX). A light
+    switched off at runtime should be hidden (`visible = false`, as the hot tub and the
+    jukebox do), not left at zero energy.
+  - **Per-frame scripts**: menu buttons (`Button3D`) sleep (`set_process(false)`) until a laser
+    hovers or presses them. The hot tub guests' hand-on-the-lip solve is exact
+    (`hot_tub_guest._on_lip`), not a search.
 - **Two worlds in one tree in tests**: `tests/_multi.gd` runs two Mains with `own_world_3d`, so
   `get_tree().get_nodes_in_group(...)` returns nodes from both players. Filter with
   `main.is_ancestor_of(node)` or compare `get_world_3d()`.
