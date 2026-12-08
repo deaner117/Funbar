@@ -448,6 +448,22 @@ func _collider(parent: Node3D, size: Vector3, pos: Vector3, layer := Kit.LAYER_F
 	parent.add_child(b)
 
 
+## An invisible disc you can stand on (Kit.LAYER_STAND: only main's feet ray sees it), its top at
+## top_y: a round table jumped onto. Boxes use _collider(..., Kit.LAYER_STAND).
+func _stand_disc(center: Vector3, radius: float, top_y: float) -> void:
+	var b := StaticBody3D.new()
+	b.collision_layer = Kit.LAYER_STAND
+	b.collision_mask = 0
+	b.position = Vector3(center.x, top_y - 0.02, center.z)
+	var cs := CollisionShape3D.new()
+	var shape := CylinderShape3D.new()
+	shape.radius = radius
+	shape.height = 0.04
+	cs.shape = shape
+	b.add_child(cs)
+	add_child(b)
+
+
 func _wood(color := Color("3b2618"), rough := 0.45) -> Material:
 	return Kit.tmat(color, "grain", 2.0, rough)
 
@@ -928,6 +944,7 @@ func _game_room() -> void:
 		Kit.add_cylinder(self, 0.3, 0.03, c + Vector3(0, 0.015, 0), chrome, 0, 0.26, 24)
 		Kit.add_cylinder(self, 0.04, 1.05, c + Vector3(0, 0.55, 0), chrome, Kit.LAYER_FURNITURE, -1.0, 12)
 		Kit.add_cylinder(self, 0.4, 0.04, c + Vector3(0, 1.08, 0), top, Kit.LAYER_FURNITURE, -1.0, 32)
+		_stand_disc(c, 0.4, 1.1)   # jump up and stand on it
 		var ring := MeshInstance3D.new()
 		var tm := TorusMesh.new()
 		tm.inner_radius = 0.392
@@ -989,6 +1006,7 @@ func _bar() -> void:
 		Kit.add_cylinder(self, 0.012, 0.2, Vector3(front_x + 0.1, 0.22, z0 + 0.5 + i * 1.4), chrome, 0, -1.0, 6, Vector3(0, 0, PI / 2))
 	var granite := Kit.tmat(Color(0.12, 0.12, 0.14), "pavers", 3.0, 0.12)
 	Kit.add_rbox(self, Vector3(0.8, 0.06, length + 0.1), Vector3(front_x - 0.28, 1.08, zc), granite, 0.025)
+	_collider(self, Vector3(0.8, 0.04, length + 0.1), Vector3(front_x - 0.28, 1.09, zc), Kit.LAYER_STAND)   # to jump up and stand on
 	# Beer taps and a tray of glasses.
 	for i in 4:
 		var tz := z0 + 0.6 + i * 0.3

@@ -77,6 +77,159 @@ func _walk(m: Main, to: Vector2) -> PackedFloat32Array:
 	return floors
 
 
+## Jumps m (as A or X does, unless press is false) while moving its head by `step` (x, z) each
+## physics tick for `ticks` ticks, then waits for it to land. Returns its feet's height each tick.
+func _hop(m: Main, step := Vector2.ZERO, ticks := 0, press := true) -> PackedFloat32Array:
+	if press:
+		m.jump()
+	var feet := PackedFloat32Array()
+	for i in 900:
+		if i < ticks:
+			m.origin.global_position += Vector3(step.x, 0, step.y)
+		await physics_frame
+		feet.append(m.floor_level)
+		if i >= ticks and not m.airborne():
+			break
+	return feet
+
+
+## Jumping (A or X; Space on the laptop): as high at every refresh rate, seen by friends, up
+## onto the Game Room's bar and high tables and the hot tub's swim-up counter (standing and
+## walking on them, stepping off), over the balcony's railing down to the patio, and never up
+## through a ceiling.
+func _test_jump(a: Main, b: Main) -> void:
+	b.place_at(Vector3(0, 0, 4.0), 0.0)
+	a.place_at(Vector3(2.0, 0, 3.0), 0.0)
+	await _wait(0.3)
+	var tps := Engine.physics_ticks_per_second
+	var apex := []
+	var air := []
+	for hz: int in [72, 90, 120]:
+		Engine.physics_ticks_per_second = hz
+		await physics_frame
+		var feet := await _hop(a)
+		apex.append(Array(feet).max())
+		air.append(feet.size() / float(hz))
+	Engine.physics_ticks_per_second = tps
+	var want_air: float = 2.0 * sqrt(2.0 * a.GRAVITY * a.JUMP_HEIGHT) / a.GRAVITY
+	var even := true
+	for i in 3:
+		even = even and absf(apex[i] - a.JUMP_HEIGHT) < 0.01 and absf(air[i] - want_air) < 0.04
+	check(even and a.floor_level == 0.0 and not a.airborne(),
+		"jump: %.2f m up and back down in %.2f s, the same at 72, 90 and 120 Hz (%.3f/%.3f/%.3f m, %.2f/%.2f/%.2f s)" % [a.JUMP_HEIGHT, want_air,
+			apex[0], apex[1], apex[2], air[0], air[1], air[2]])
+	# The A button jumps; Bob sees Alice go up; a second press in the air does nothing.
+	a.hands[1]._on_button_pressed("ax_button")
+	var seen := 0.0
+	var top_feet := 0.0
+	for i in 200:
+		await physics_frame
+		if i == 25:
+			a.jump()
+		seen = maxf(seen, b.avatars[a.my_slot].head_position().y)
+		top_feet = maxf(top_feet, a.floor_level)
+		if i > 30 and not a.airborne():
+			break
+	check(top_feet > a.JUMP_HEIGHT - 0.01 and top_feet < a.JUMP_HEIGHT + 0.01 and seen > 1.6 + a.JUMP_HEIGHT - 0.25 and a.floor_level == 0.0,
+		"jump: A jumps (feet %.2f m up, no double jump), Bob sees Alice's head %.2f m up" % [top_feet, seen])
+	a.controls_captured = a.modules["pb"]
+	a.jump()
+	await physics_frame
+	await physics_frame
+	check(not a.airborne() and a.floor_level == 0.0, "jump: not while an arcade machine has the controls")
+	a.controls_captured = null
+
+	# The Game Room's bar (its top 1.11 m up): a running jump from the stools lands on it.
+	var bar_top := 1.11
+	a.place_at(Vector3(-11.0, 0, -16.6), PI / 2.0)   # facing west, at the bar
+	await _wait(0.3)
+	await _hop(a, Vector2(-0.025, 0), 40)
+	var ac := a.camera.global_position
+	check(absf(a.floor_level - bar_top) < 0.005 and not a.airborne() and ac.x < -11.8 and ac.x > -12.6,
+		"jump: Alice jumps up onto the Game Room's bar (feet %.3f m up at x %.2f)" % [a.floor_level, ac.x])
+	await _wait(0.6)
+	var bh: float = b.avatars[a.my_slot].head_position().y
+	await _walk(a, Vector2(-12.2, -19.0))
+	check(absf(a.floor_level - bar_top) < 0.005 and absf(bh - bar_top - 1.6) < 0.05,
+		"jump: she walks along the bar top, and Bob sees her standing up there (head %.2f m)" % bh)
+	var fall_from := a.floor_level
+	await _walk(a, Vector2(-10.8, -19.0))
+	await _wait(0.8)
+	check(a.floor_level == 0.0 and not a.airborne() and fall_from > 1.0, "jump: off the bar's front, she drops to the floor")
+	# A high table (top 1.1 m): straight up (the body walks through furniture, so from inside
+	# it) and down off it.
+	a.place_at(Vector3(2.6, 0, -17.2), 0.0)
+	await _wait(0.3)
+	await _hop(a)
+	check(absf(a.floor_level - 1.1) < 0.005, "jump: onto a high table in the Game Room (%.3f m)" % a.floor_level)
+	await _walk(a, Vector2(2.6, -16.0))
+	await _wait(0.8)
+	check(a.floor_level == 0.0, "jump: off the table, back on the floor")
+
+	# The hot tub's swim-up counter: from the water, a jump at it lands her on top. She can't
+	# walk off it into the bartender's pit, and stepping off the front puts her back in the tub.
+	var aht: Node = a.modules["ht"]
+	var to_bar: Vector3 = aht.global_transform.basis * Vector3(0, 0, -1)
+	var at_bar: Vector3 = aht.global_transform * Vector3(0.2, 0, aht.Z_BACK + 0.35)
+	var in_tub: float = aht.FLOOR_Y - aht.GROUND
+	a.place_at(Vector3(at_bar.x, 0, at_bar.z), aht.rotation.y)
+	await _wait(0.3)
+	await _walk(a, Vector2(at_bar.x + to_bar.x * 0.4, at_bar.z + to_bar.z * 0.4))
+	var l: Vector3 = aht.to_local(a.camera.global_position)
+	check(absf(a.floor_level - in_tub) < 0.005 and l.z > aht.Z_BACK + 0.15, "jump: wading, the counter stops Alice (%.2f from it)" % (l.z - aht.Z_BACK))
+	await _hop(a, Vector2(to_bar.x, to_bar.z) * 0.02, 30)
+	var counter_y: float = aht.global_position.y + aht.COUNTER_TOP
+	l = aht.to_local(a.camera.global_position)
+	check(absf(a.floor_level - counter_y) < 0.005 and l.z < aht.COUNTER_Z.y and l.z > aht.COUNTER_Z.x + 0.1,
+		"jump: out of the water up onto the tiki bar's counter (feet %.2f m, %.2f m over the tub's floor)" % [a.floor_level, a.floor_level - in_tub])
+	var pit: Vector3 = aht.global_transform * Vector3(0.2, 0, aht.Z_BACK - 0.8)
+	await _walk(a, Vector2(pit.x, pit.z))
+	l = aht.to_local(a.camera.global_position)
+	check(absf(a.floor_level - counter_y) < 0.005 and l.z > aht.COUNTER_Z.x + 0.15, "jump: she can't walk off the counter into the bartender's pit")
+	await _walk(a, Vector2(at_bar.x, at_bar.z))
+	await _wait(0.8)
+	check(absf(a.floor_level - in_tub) < 0.005 and absf(a.origin.position.y - in_tub) < 0.01 and not a.airborne(),
+		"jump: off the counter's front, back down into the water")
+
+	# Over the balcony's railing: it stops her walking, a jump clears it and she falls to the
+	# patio: up once, then down, never faster than MAX_FALL, and still on landing.
+	var top: float = Upstairs.TOP
+	var rail_z: float = Facade.Z_IN + Facade.BALCONY_D - 0.2
+	a.place_at(Vector3(0.0, top, 9.0), PI)
+	await _wait(0.3)
+	await _walk(a, Vector2(0.0, 10.5))
+	check(a.camera.global_position.z < rail_z - 0.15 and a.floor_level == top, "jump: on the balcony, its railing stops Alice")
+	var feet := await _hop(a, Vector2(0, 0.025), 50)
+	var peak := 0
+	for i in feet.size():
+		if feet[i] > feet[peak]:
+			peak = i
+	var smooth := true
+	var fastest := 0.0
+	for i in range(peak + 1, feet.size()):
+		smooth = smooth and feet[i] <= feet[i - 1]
+		fastest = maxf(fastest, (feet[i - 1] - feet[i]) * Engine.physics_ticks_per_second)
+	var landed := a.floor_level
+	await _wait(0.3)
+	check(landed == 0.0 and a.floor_level == 0.0 and a.camera.global_position.z > rail_z + 0.2 and smooth and fastest <= a.MAX_FALL + 0.01
+		and feet.size() / float(Engine.physics_ticks_per_second) < 1.8,
+		"jump: over the balcony's railing and down to the patio (%.2f s in the air, at most %.1f m/s, landed at z %.2f)" % [feet.size() / float(Engine.physics_ticks_per_second), fastest, a.camera.global_position.z])
+	# Under the upstairs hallway's ceiling (3 m up) the jump stops short of it.
+	a.place_at(Vector3(-17.5, top, -5.0), 0.0)
+	await _wait(0.3)
+	var eye := 0.0
+	a.jump()
+	for i in 200:
+		await physics_frame
+		eye = maxf(eye, a.camera.global_position.y)
+		if i > 5 and not a.airborne():
+			break
+	check(eye <= Upstairs.CEIL - a.HEAD_ROOM + 0.005 and eye > Upstairs.CEIL - 0.5 and a.floor_level == top,
+		"jump: in the upper hallway her eyes stop %.2f m under the ceiling" % (Upstairs.CEIL - eye))
+	a.place_at(Vector3(0, 0, 2.0), 0.0)   # where _test_debug takes its culling baseline
+	await _wait(0.3)
+
+
 ## Hand tracking with the controllers down, fed from fake trackers: friends see the fingers,
 ## a pinch is the trigger, a fist the grip, a pinch-drag walks and turns, the left palm to the
 ## face and a pinch opens the menu, and losing the hand goes back to the controller pose.
@@ -1605,6 +1758,7 @@ func _run() -> void:
 	a.place_at(Vector3(0, 0, 2.0), 0.0)
 	await _wait(0.3)
 
+	await _test_jump(a, b)
 	await _test_debug(a, b)
 
 	# Bob leaves.

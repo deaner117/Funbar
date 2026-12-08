@@ -10,8 +10,9 @@ extends Node3D
 ## voice chat and the games go through the relay server (server/src/index.js).
 ##
 ## Movement: left stick walks (relative to where you look), right stick snap- or smooth-turns;
-## you can also walk around physically. Walls stop you. The menu (Y / menu button) has the room
-## code, quick travel between rooms, your name and colour, and settings.
+## you can also walk around physically. Walls stop you. A or X jumps (onto the bars and the high
+## tables, over the balcony's railing). The menu (Y / menu button) has the room code, quick
+## travel between rooms, your name and colour, and settings.
 ##
 ## Command line (after `--`), mostly for testing on the laptop:
 ##   --server=ws://127.0.0.1:8787  --room=1234  --name=Bot  --shots=<dir>  --solo
@@ -55,6 +56,13 @@ const LOCAL_ENV := "res://local.env"
 const POSE_HZ := 15.0
 const SPEEDS := [1.3, 2.2, 3.4]
 const SNAP_ANGLE := PI / 6
+## Jumping (A or X; Space on the laptop) and falling: see _vertical().
+const JUMP_HEIGHT := 1.35   # up onto the bars and high tables (1.11 m) and over the balcony's railing
+const GRAVITY := 13.0       # a bit more than real: a quicker hop and a shorter fall
+const MAX_FALL := 9.0       # m/s: the 6.2 m off the balcony takes about 1 s
+const STEP_DOWN := 0.25     # a floor dropping less than this in a tick is walked down; more, and you fall
+const HEAD_ROOM := 0.15     # a jump stops rising with the eyes this far under a ceiling
+const COYOTE := 0.12        # seconds after walking off an edge that you can still jump
 
 var colors: Array = [Color("4f8cff"), Color("ff5d5d"), Color("3fcf7a"), Color("ffb02e"),
 	Color("b46bff"), Color("ff6fb5"), Color("2ed6d6"), Color("f2f2f2")]
@@ -70,9 +78,14 @@ var origin: XROrigin3D
 var camera: XRCamera3D
 var hands: Array = []
 var body: CharacterBody3D
-## How high the floor under you is (0 but on the stairs and upstairs: upstairs.gd). The world
-## is shifted down by this much, and the body stands on it.
+## How high your feet are: the floor under you (0 on the ground, the stairs' ramp and upstairs
+## from upstairs.gd, the hot tub's floor), the top of something you jumped onto, or mid-jump.
+## The world is shifted down by this much; the body stands on it (but for the tub's drop).
 var floor_level := 0.0
+var _vy := 0.0           # your vertical speed while in the air
+var _airborne := false
+var _coyote := 0.0       # time left to jump after leaving the floor (COYOTE while on it)
+var _drop := 0.0         # the hot tub's floor under you (HotTub.floor_drop): the view goes down, the body doesn't
 var net: Net
 var voice: Voice
 var menu: Menu
@@ -267,7 +280,7 @@ func _parse_args() -> void:
 func _start_xr() -> bool:
 	xr_interface = XRServer.find_interface("OpenXR") as OpenXRInterface
 	if xr_interface == null or not xr_interface.is_initialized():
-		print("OpenXR is not running: desktop mode (WASD + mouse).")
+		print("OpenXR is not running: desktop mode (WASD + mouse, Space jumps).")
 		return false
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	get_viewport().use_xr = true
@@ -377,6 +390,7 @@ func _build_rig() -> void:
 		h.visible = xr
 		origin.add_child(h)
 		h.menu_pressed.connect(toggle_menu)
+		h.jump_pressed.connect(jump)
 		hands.append(h)
 	body = CharacterBody3D.new()
 	body.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING
@@ -538,8 +552,7 @@ func _physics_process(delta: float) -> void:
 			_spawned = true
 			_first_spawn()
 	_locomotion(delta)
-	var bp := body.global_position
-	_set_floor(Upstairs.floor_at(Vector2(bp.x, bp.z), floor_level))
+	_vertical(delta)
 	_pose_in -= delta
 	if _pose_in <= 0.0 and has_friends():
 		_pose_in = 1.0 / POSE_HZ
@@ -608,7 +621,7 @@ func _locomotion(delta: float) -> void:
 	# The body follows the head on the floor; walls stop it, and the world is shifted back by
 	# however much it was stopped, so you can't walk (or lean) through walls.
 	var cam := camera.global_position
-	var target := Vector3(cam.x, floor_level, cam.z)
+	var target := Vector3(cam.x, floor_level - _drop, cam.z)
 	if _body_snap or body.global_position.distance_to(target) > 1.0:
 		body.global_position = target
 		_body_snap = false
@@ -616,9 +629,99 @@ func _locomotion(delta: float) -> void:
 	body.velocity.y = 0.0
 	body.move_and_slide()
 	var after := body.global_position
-	after.y = floor_level
+	after.y = floor_level - _drop
 	body.global_position = after
 	origin.global_position += Vector3(after.x - cam.x, 0.0, after.z - cam.z)
+
+
+## A or X (Space on the laptop): jump, if you're standing on something (or only just stepped
+## off it). Not while an arcade machine has the controls.
+func jump() -> void:
+	if controls_captured != null and is_instance_valid(controls_captured):
+		return
+	if _coyote <= 0.0:
+		return
+	_airborne = true
+	_coyote = 0.0
+	_vy = sqrt(2.0 * GRAVITY * JUMP_HEIGHT)
+
+
+## Whether you're in the air (jumping or falling).
+func airborne() -> bool:
+	return _airborne
+
+
+## Your feet each tick. On the floor they follow it: the stairs' ramp, the hot tub's steps, the
+## top of the bar you're on. If it drops away (you walk off the bar or over the balcony's
+## railing) or you jump, you're in the air: gravity takes you down onto whatever is below you
+## then. The arc is worked out exactly for the tick's length, so a jump is as high at 72 Hz as
+## at 120. Landing just stops the fall: nothing moves your head that you didn't move.
+func _vertical(delta: float) -> void:
+	var bp := body.global_position
+	var p := Vector2(bp.x, bp.z)
+	var base := _base_floor(p, floor_level)
+	if not _airborne:
+		var s := _support(p, floor_level, base)
+		if s >= floor_level - STEP_DOWN:
+			_coyote = COYOTE
+			_set_floor(s)
+			return
+		_airborne = true   # stepped off an edge
+		_vy = 0.0
+	_coyote -= delta
+	var v0 := _vy
+	_vy = maxf(_vy - GRAVITY * delta, -MAX_FALL)
+	var dy := (v0 + _vy) * 0.5 * delta
+	if dy > 0.0:
+		var room := _head_room(dy)
+		if room < dy:
+			dy = maxf(room, 0.0)
+			_vy = minf(_vy, 0.0)
+	var f := floor_level + dy
+	# From the feet's old height down: whatever they went past this tick is under them.
+	var s := _support(p, floor_level, base)
+	if f <= s:
+		f = s
+		if _vy <= 0.0:
+			_airborne = false
+			_vy = 0.0
+			_coyote = COYOTE
+	_set_floor(f)
+
+
+## The floor at p (x, z) for feet at `cur`: the ground, the stairs' ramp or upstairs
+## (Upstairs.floor_at), lowered by the hot tub's floor where it has one.
+func _base_floor(p: Vector2, cur: float) -> float:
+	_drop = modules["ht"].floor_drop(Vector3(p.x, 0.0, p.y)) if modules.has("ht") else 0.0
+	return Upstairs.floor_at(p, cur) + _drop
+
+
+## The highest thing to stand on at p, at or below feet at `feet` (a little above, so you stay
+## on what you're standing on), down to the floor `base`: the floor, or a top made to stand on
+## (Kit.LAYER_STAND: the bars, the high tables, the balcony's railing). Only those: the
+## structure layer has invisible blockers whose tops are nothing to land on (the facade's are
+## 4 m high, inside its columns). The body walks through furniture, so standing inside a bar
+## the ray starts inside its top and misses it.
+func _support(p: Vector2, feet: float, base: float) -> float:
+	var from := feet + 0.05
+	if from <= base:
+		return base
+	var q := PhysicsRayQueryParameters3D.create(Vector3(p.x, from, p.y), Vector3(p.x, base, p.y), Kit.LAYER_STAND)
+	var hit := body.get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty() or (hit["normal"] as Vector3).y < 0.7:
+		return base
+	return maxf(base, (hit["position"] as Vector3).y)
+
+
+## How far (up to dy) your head can rise before the eyes come within HEAD_ROOM of what's above
+## them: a ceiling, the turn of the spiral stair overhead, an umbrella.
+func _head_room(dy: float) -> float:
+	var eye := camera.global_position
+	var q := PhysicsRayQueryParameters3D.create(eye, eye + Vector3(0, dy + HEAD_ROOM, 0), Kit.LAYER_STRUCTURE | Kit.LAYER_FURNITURE)
+	var hit := body.get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		return dy
+	return (hit["position"] as Vector3).y - eye.y - HEAD_ROOM
 
 
 func _turn(angle: float) -> void:
@@ -633,13 +736,15 @@ func _turn(angle: float) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if xr or test_mode:
 		return
-	# Desktop mode: click to capture the mouse, Esc to release, M for the menu.
+	# Desktop mode: click to capture the mouse, Esc to release, M for the menu, Space to jump.
 	if event is InputEventMouseButton and event.pressed:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	elif event is InputEventKey and event.pressed and event.physical_keycode == KEY_ESCAPE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event is InputEventKey and event.pressed and event.physical_keycode == KEY_M:
 		toggle_menu()
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_SPACE:
+		jump()
 	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_turn(-event.relative.x * 0.003)
 		_pitch = clampf(_pitch - event.relative.y * 0.003, -1.4, 1.4)
@@ -654,17 +759,22 @@ func place_at(pos: Vector3, yaw: float) -> void:
 	var cam := camera.global_position
 	origin.global_position += Vector3(pos.x - cam.x, 0.0, pos.z - cam.z)
 	_body_snap = true
-	# pos.y: the floor there (0 for the ground; upstairs or on the stairs, about that high).
-	_set_floor(Upstairs.floor_at(Vector2(pos.x, pos.z), pos.y) if pos.y > 0.5 else 0.0)
+	_airborne = false
+	_vy = 0.0
+	_coyote = COYOTE
+	# pos.y: about how high to stand: 0 for the ground (or the hot tub's floor there); upstairs
+	# or on the stairs, the floor nearest that; on a bar or a table, its top.
+	var p := Vector2(pos.x, pos.z)
+	var base := _base_floor(p, pos.y)
+	_set_floor(_support(p, maxf(pos.y, base), base))
 
 
-## Stands you on a floor at height f: the world shifts down by the change, the body goes up.
+## Stands your feet at height f: the world shifts down by the change, the body goes up.
 func _set_floor(f: float) -> void:
-	if f == floor_level:
-		return
-	origin.position.y += f - floor_level
-	floor_level = f
-	body.global_position.y = f
+	if f != floor_level:
+		origin.position.y += f - floor_level
+		floor_level = f
+	body.global_position.y = f - _drop
 
 
 func travel(room: String) -> void:
@@ -752,8 +862,8 @@ func travel_to_friend() -> void:
 	for i in 8:
 		var a := face_yaw + i * TAU / 8.0
 		var spot := their + Vector3(-sin(a), 0.0, -cos(a)) * 1.2
-		spot.y = fl + 1.0
-		var from := Vector3(their.x, fl + 1.0, their.z)
+		spot.y = fl + 0.6   # under the balcony's railing (0.84 m)
+		var from := Vector3(their.x, fl + 0.6, their.z)
 		var q := PhysicsRayQueryParameters3D.create(from, spot + (spot - from).normalized() * 0.3, Kit.LAYER_STRUCTURE)
 		if space.intersect_ray(q).is_empty():
 			var look := their - spot
@@ -1238,6 +1348,11 @@ static func shot_views() -> Array:
 		["balcony_from_patio", Vector3(-2.2, 0, 11.6), -0.2, 0.48],
 		["balcony_from_lawn", Vector3(0, 0, 24.0), 0.0, 0.12],
 		["upper_sky_panel", Vector3(-0.6, 6.2, 5.79), -PI / 2, -0.12],
+		# Jumped up onto things (a view's y: stand on what's at about that height there).
+		["jump_bar", Vector3(-12.2, 1.11, -20.0), PI, -0.3],
+		["jump_table", Vector3(2.6, 1.1, -17.2), PI / 2 + 0.4, -0.45],
+		["jump_tiki", Vector3(9.25, 0.48, 26.2), PI / 2, -0.35],
+		["jump_rail", Vector3(0, 7.04, 9.96), PI, -0.75],
 	]
 
 

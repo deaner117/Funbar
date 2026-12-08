@@ -103,7 +103,7 @@ models/strip_import.gd  Import script for the three guest models: drops the part
 models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thumbs.jpg;
                    source/ (not in git) keeps the downloaded GLBs they came from
 room_cull.gd       Hides what's in rooms you can't see into (only through lined-up doorways)
-hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop lowers your view),
+hot_tub.gd         The lawn hot tub: sunken cedar tub with steps you walk into (floor_drop: main lowers your view by it),
                    water (refracting only while you're in it), steam, LED strips, bubbling sound, a solid lip, a swim-up bar
                    (bar_anchor/bar_config feed a second Bartender, prefix "bt2") with a sunken pit you can walk down
                    into from the lawn, tiki torches, two kegs and cardboard boxes hiding the GUESTS button; "ht_" messages
@@ -120,7 +120,7 @@ voice.gd           Mic capture -> 16 kHz mu-law packets -> relay -> AudioStreamG
                    each avatar's head
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 199 checks across every system
+                   local relay; 214 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 build.ps1          Exports build/HangoutMansion.apk (debug-signed)
@@ -170,8 +170,8 @@ adb logcat -d -s godot            # the app prints "Stats: fps, draw calls, ..."
 .\vrstats.ps1 [-Csv run.csv]      # the runtime's fps, stale frames, GPU, dynamic resolution scale
 ```
 
-**Desktop (laptop) mode** has no XR. Use WASD and the mouse (click to capture), Q/E to turn and
-M for the menu:
+**Desktop (laptop) mode** has no XR. Use WASD and the mouse (click to capture), Q/E to turn,
+Space to jump and M for the menu:
 ```powershell
 tools\Godot_v4.7.2-stable_win64.exe --xr-mode off --path . -- --solo
 ```
@@ -250,7 +250,7 @@ it. The startup log prints what it read (`local.env: ...`). A clean checkout has
 whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`199 passed, 0 failed`):
+`214 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -280,18 +280,40 @@ menu (Home page) and press Join.
   snap- or smooth-turns around the camera.
 - `travel(room)` / `place_at()` teleport. The spawn is the Grand Hall at (0, 0, 4).
 - **Floors above the ground** (the spiral stairs, the upper hallway, the balcony): the body
-  stays level and `main.floor_level` is the height of the floor you're on. Each physics tick
-  `Upstairs.floor_at(body xz, floor_level)` gives it: in the tower, a smooth ramp through the
-  middle of each tread (`ramp`, on whichever turn is nearest your current height);
-  elsewhere the top floor if you're upstairs, else 0. `_set_floor` raises the origin (and the body) by the change, the
-  way the hot tub's `floor_drop` lowers you. `place_at(pos)` with pos.y over 0.5 puts you
-  on the floor nearest that height there (0 otherwise), and `travel_to_friend` lands you on
-  your friend's floor. There's no gravity: the balcony's rails and the hallway's walls stop
-  the body, so the only way up or down is the stairs (or travelling).
+  stays level and `main.floor_level` is the height of your feet. Each physics tick
+  `main._vertical()` works it out from `_base_floor(body xz, floor_level)`, which is
+  `Upstairs.floor_at` plus the hot tub's `floor_drop` there: in the tower, a smooth ramp
+  through the middle of each tread (`ramp`, on the highest turn at most 0.3 m above your feet,
+  so a jump or a fall never lands on the turn overhead); out of the tower the top floor if
+  you're upstairs and over its floor (`over_upper`: the hallway, or the balcony inside its
+  railing), else 0. `_set_floor` raises the origin (and the body) by the change. The body
+  stands at `floor_level - _drop` (the tub's drop lowers only the view, as it always did).
+  `place_at(pos)` stands you on the floor nearest pos.y there, or on a top at about that
+  height (a bar: `jump_*` shots), and `travel_to_friend` lands you on your friend's floor.
+- **Jumping and falling** (history item 30): A or X (`Hand.jump_pressed`, from the
+  `ax_button` action) or Space on the laptop calls `main.jump()`: an upward speed for
+  `JUMP_HEIGHT` 1.35 m under `GRAVITY` 13 m/s² (0.91 s in the air on the flat), unless an arcade
+  machine has the controls. In the air `_vertical` moves your feet along the exact arc for the
+  tick's length (so it's the same at 72, 90 and 120 Hz), falls at most `MAX_FALL` 9 m/s, and
+  stops rising with the eyes `HEAD_ROOM` under a ceiling (a ray up against structure and
+  furniture: the hallway's and the tower's ceilings got colliders for it). You land on the
+  highest support under the body: the floor, or a top on `Kit.LAYER_STAND` found by a ray
+  down from your feet's last height (the Game Room's bar and high tables, the hot tub's
+  counter, the balcony's railing). Only LAYER_STAND, not the structure layer: invisible
+  blockers there have tops nothing should land on (the facade's columns' are 4 m up). The
+  body walks through furniture, so you can stand in the bar and jump straight up onto it. On
+  the floor, a floor dropping less than `STEP_DOWN` 0.25 m in a tick is followed (stairs, the
+  tub's steps); more (off the bar, over the railing) and you fall. Landing only stops the
+  fall: no dip or bounce, nothing moves your head that you didn't. You can still jump for
+  `COYOTE` 0.12 s after walking off an edge. Friends see it through the pose sync (the head
+  is the camera's global transform). The body is a capsule from 0.4 to 1.6 m over your feet,
+  so anything a jump lifts its bottom over (the balcony's railing colliders are now as high as
+  its handrail, 0.84 m) can be crossed in the air.
 
 ### Layers (kit.gd)
 - Physics: STRUCTURE 1 (walls and floors; the body collides), FURNITURE 2 (balls and props
-  bounce), BALL 4 (balls and props), UI 8 (laser buttons), BLOCKER 16 (the body only).
+  bounce), BALL 4 (balls and props), UI 8 (laser buttons), BLOCKER 16 (the body only),
+  STAND 32 (invisible tops to land on after a jump: only main's feet ray looks at it).
 - Visual: VIS_INDOOR 1, VIS_OUTDOOR 2, VIS_ALL 3, VIS_BAR_FILL 4 (the swim-up bartender),
   VIS_SECRET 8 (the secret room and its temple front), VIS_UPPER 16 (the tower and hallway,
   lit only by their own lamps). The **sun only lights VIS_OUTDOOR**,
@@ -1478,6 +1500,45 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      the scale to 0.6-0.7: the clocks were already maxed. Godot can ask for faster clocks
      (`OpenXRInterface.set_cpu_level` / `set_gpu_level`, XR_EXT_performance_settings), but
      with the GPU at 5 there's no more to give; it might matter with dynamic resolution off.
+30. **Jumping (2026-12-07, branch `jump`)**. The owner wanted A / X to jump, high enough to
+    get up on the Game Room's bar and tables and the hot tub's bar, and over the balcony's
+    railing to drop down to the patio. See "Jumping and falling" in section 5.
+   - **Vertical motion moved into main**: `_vertical()` each tick replaces the plain
+     `_set_floor(Upstairs.floor_at(...))`, and `floor_level` became your feet's height (the hot
+     tub's drop included). The hot tub no longer moves the origin itself (its
+     `_physics_process` and `_applied` are gone): main adds `floor_drop()` to the floor, so a
+     jump into or out of the tub follows one smooth arc instead of the tub's step happening
+     mid-air. The body still stands at the old height in the tub (`floor_level - _drop`), so
+     the tub's blockers work as before.
+   - **What you can stand on**: new `Kit.LAYER_STAND` (32), seen only by main's ray down. Tops
+     on it: the Game Room's bar (1.11 m, `mansion._bar`), its three high tables (1.10 m discs,
+     `_stand_disc`), the swim-up counter (`hot_tub._build_bar`, 0.48 m over the lawn, 1.1 m over
+     the tub's floor) and the balcony's railing (its colliders are on STRUCTURE and STAND).
+     Other furniture (sofas, the arcade cabinets, the air hockey table) is still walked through.
+   - **The balcony**: its railing's colliders were 1.4 m high; now 0.84 m, the handrail's
+     height (`Upstairs.RAIL_H`), so a jump clears them. `Upstairs.floor_at` used to give the
+     top floor anywhere once you were up there; now only over the hallway or the balcony
+     inside its railing (`over_upper`, `BALCONY_RECT`), so past the railing you fall the 6.2 m
+     to the patio (about 1 s, at most 9 m/s; a jump over the railing is 1.6 s in the air, up and down). `travel_to_friend`'s wall check moved from
+     1 m to 0.6 m over the floor so it still sees the lower railing.
+   - **The swim-up counter**: the blocker under it was 2.5 m high, filling the space you'd
+     stand in. Now it stops 0.4 m over the counter (the body of someone standing on it clears
+     it, someone in the water doesn't), and a 4 cm one, 2.5 m high, runs along the pit side so
+     nobody walks off the counter into the bartender's pit (people in the pit reach 4 cm less
+     far over the counter).
+   - **Ceilings**: the hallway's and the tower's ceilings got structure colliders so a jump
+     up there stops with the eyes 15 cm under them (the hallway is 3 m high; the jump would
+     have put your eyes at 2.95 m). Thrown props now bounce off them too.
+   - New screenshot views: `jump_bar`, `jump_table`, `jump_tiki`, `jump_rail` (standing on
+     each). A view's y now also stands you on a top at about that height.
+   - The test has 214 checks (15 new): the jump's height and time the same at 72, 90 and 120 Hz;
+     A jumps, Bob sees Alice go up, no second jump in the air, none while an arcade machine has
+     the controls; a running jump onto the bar, walking along it, Bob seeing her up there,
+     dropping off its front; onto a high table and off; from the water onto the tiki counter,
+     not into the pit, back into the water; stopped by the balcony's railing, then over it and
+     down to the patio in one smooth fall; stopping under the hallway's ceiling.
+   - **Not yet tried on the headset**: how the jump and the 6 m fall feel (comfort), and
+     whether 1.35 m is too floaty or too much. The constants are at the top of main.gd.
 
 ---
 
@@ -1562,6 +1623,8 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - **Upstairs**: the hallway has no rooms off it yet; doors off its run south (over the lounge)
   or a room over the Grand Hall's south side would fit. A new room up there needs a culling
   room (level 1) in `room_cull.setup()` and its own lamps on VIS_UPPER.
+- **Jumping** (history item 30) has no bare-hand gesture yet; and more things could get a
+  `Kit.LAYER_STAND` top (the patio tables, the cornhole boards, the lounge's card table).
 - The cornhole score is only announced, not kept. A scoreboard like basketball's would help.
 - Possibly a forearm or sleeve to the elbow, and a more human avatar body for friends (still a
   capsule and a head sphere).

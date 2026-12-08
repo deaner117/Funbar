@@ -7,6 +7,7 @@ const LAYER_FURNITURE := 2   # tables, sofas, hoop: balls bounce off these
 const LAYER_BALL := 4
 const LAYER_UI := 8          # buttons the hand lasers can press
 const LAYER_BLOCKER := 16    # invisible: stops the player's body only (e.g. walking into the pool)
+const LAYER_STAND := 32      # invisible tops you can land on and stand on (bars, high tables): main's feet ray only
 
 const VIS_INDOOR := 1
 const VIS_OUTDOOR := 2       # the sun only lights this visual layer (it has no shadows)
