@@ -1,5 +1,5 @@
 extends Node3D
-## A friend in the mansion: head (with visor), body, two gloves and a name tag, moved smoothly
+## A friend in the mansion: head (with visor), body, two skinned hands and a name tag, moved smoothly
 ## toward the poses they send (~15 a second). Their voice plays from `voice_player` on the head.
 
 const Kit := preload("res://kit.gd")
@@ -39,8 +39,7 @@ func _ready() -> void:
 	head = Node3D.new()
 	add_child(head)
 	_mesh(head, Kit.sphere_mesh(0.115, 20), _mat, Vector3(0, 0, 0.02))
-	var visor := _mesh(head, Kit.box_mesh(Vector3(0.19, 0.075, 0.08)), _visor_mat, Vector3(0, 0.01, -0.07))
-	visor.scale = Vector3(1, 1, 1)
+	_mesh(head, Kit.box_mesh(Vector3(0.19, 0.075, 0.08)), _visor_mat, Vector3(0, 0.01, -0.07))
 	_torso = _mesh(self, null, _mat, Vector3.ZERO)
 	var cap := CapsuleMesh.new()
 	cap.radius = 0.17

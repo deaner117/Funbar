@@ -61,12 +61,14 @@ func get_text() -> String:
 ## Called every physics frame a laser is on it.
 func hover() -> void:
 	_hover_frame = Engine.get_physics_frames()
+	set_process(true)
 
 
 func press() -> bool:
 	if not enabled or not is_visible_in_tree():
 		return false
 	_flash = 0.12
+	set_process(true)
 	_refresh()
 	if on_press.is_valid():
 		on_press.call()
@@ -78,12 +80,20 @@ func _notification(what: int) -> void:
 		collision_layer = Kit.LAYER_UI if is_visible_in_tree() else 0
 
 
+## Idle buttons (hundreds of them) don't process: hover() and press() wake one up, and it goes
+## back to sleep once the laser has left and the press's flash is over.
+func _ready() -> void:
+	set_process(false)
+
+
 func _process(delta: float) -> void:
 	var h := Engine.get_physics_frames() - _hover_frame <= 2
 	if h != _hovered or _flash > 0.0:
 		_hovered = h
 		_flash = maxf(_flash - delta, 0.0)
 		_refresh()
+	if not _hovered and _flash <= 0.0:
+		set_process(false)
 
 
 func _refresh() -> void:

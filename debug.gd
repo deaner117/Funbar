@@ -49,7 +49,8 @@ var render_scale := 1.0
 ## The headset's refresh rate (Hz), or 0 without one (the desktop).
 var refresh_rate := 0.0
 ## The anti-aliasing now (a Viewport.MSAA_* value; on["msaa"] is whether it's anything but off)
-## and the project's own (4x), which reset() goes back to. Saved as "msaa_level".
+## and the project's own (2x), which reset() goes back to. Saved as "msaa_choice", only when it
+## isn't the project's (main.save_settings).
 var msaa: int = Viewport.MSAA_DISABLED
 var msaa_default: int = Viewport.MSAA_DISABLED
 
@@ -61,15 +62,15 @@ func _init() -> void:
 
 ## After the world, the games and the room culling are built: applies the switches saved off.
 func setup(saved: Dictionary) -> void:
-	msaa_default = main.get_viewport().msaa_3d   # the project's 4x on the headset and desktop
+	msaa_default = main.get_viewport().msaa_3d   # the project's 2x on the headset and desktop
 	if main.xr and main.xr_interface:
 		refresh_rate = main.xr_interface.display_refresh_rate
 	for k: String in on:
 		if saved.has(k):
 			on[k] = bool(saved[k])
 	msaa = msaa_default
-	if saved.has("msaa_level"):
-		msaa = clampi(int(saved["msaa_level"]), 0, MSAA_LEVELS.size() - 1)
+	if saved.has("msaa_choice"):
+		msaa = clampi(int(saved["msaa_choice"]), 0, MSAA_LEVELS.size() - 1)
 	elif not on["msaa"]:   # saved before the levels: just on or off
 		msaa = Viewport.MSAA_DISABLED
 	on["msaa"] = msaa != Viewport.MSAA_DISABLED

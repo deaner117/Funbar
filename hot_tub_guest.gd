@@ -550,7 +550,43 @@ func _rotate(b: int, q: Quaternion) -> void:
 
 ## A point on the lip (radius r, height y above its top) on her side s (-1 left, +1 right)
 ## that is reach from p, going on round the tub from angle a0. Returns [point, angle].
+## The lip is a circle, so this is worked out exactly: the points reach from p are where
+## cos(a - phi) = c0 (two at most); out of reach (|c0| > 1) the nearest is the point straight
+## toward p (or away, if reach is past the far side). If not exactly one answer is on her side
+## and within 1.2 rad of a0, _on_lip_search looks for the nearest instead. (The search alone
+## took about 0.27 ms a call on the desktop, four calls a frame for the teal guest.)
 func _on_lip(p: Vector3, reach: float, s: float, a0: float, r: float, y: float) -> Array:
+	var l: Vector3 = _tub.global_transform.affine_inverse() * p
+	var qx := l.x
+	var qz := l.z - float(_tub.ZC)
+	var h := float(_tub.LIP_TOP) + y - l.y
+	var rho := sqrt(qx * qx + qz * qz)
+	if rho > 1e-6:
+		var c0 := (r * r + rho * rho + h * h - reach * reach) / (2.0 * r * rho)
+		var phi := atan2(qx, qz)
+		var tries: Array[float] = []
+		if c0 > 1.0:
+			tries = [phi]          # can't reach the lip: its nearest point
+		elif c0 < -1.0:
+			tries = [phi + PI]     # reaches past it: its farthest
+		else:
+			tries = [phi - acos(c0), phi + acos(c0)]
+		var side := global_basis.x * s
+		var found: Array = []
+		for a in tries:
+			a += TAU * roundf((a0 - a) / TAU)
+			if a >= a0 - 1.2 and a < a0 + 1.2:
+				var q: Vector3 = _tub.lip_point(a, r, y)
+				if (q - p).dot(side) > 0.02:
+					found.append([q, a])
+		if found.size() == 1:
+			return found[0]
+	return _on_lip_search(p, reach, s, a0, r, y)
+
+
+## _on_lip by searching round the lip in 0.005 rad steps, then refining between the steps
+## either side of the best: for when there's no exact answer (out of reach) or two.
+func _on_lip_search(p: Vector3, reach: float, s: float, a0: float, r: float, y: float) -> Array:
 	var side := global_basis.x * s
 	var best: Array = [_tub.lip_point(a0, r, y), a0]
 	var err := INF
@@ -698,6 +734,8 @@ func _hug(w: float, s: float) -> void:
 ## skin of her body, arms and legs has the same shapes but they don't move it.
 const FACE_MESHES := ["Skin_Head", "Eyelash", "Brow", "Tearline", "Eye_Occlusion"]
 const FACE_RANGE := 6.0          # beyond this (m) her face holds still
+## Her face's shapes are set once every this many frames (see _face_update).
+const FACE_EVERY := 2
 const BLINK := [16, 17]          # head shapes: eyes shut, left and right
 const SMILE := [66, 67]          # head shapes: mouth corners up
 const SMILE_W := 0.25            # (set on the headset; past about 0.6 a dark patch shows on her cheeks)
@@ -725,6 +763,7 @@ var _head_mesh: MeshInstance3D
 var _smiles := []                # [mesh, shape, track]: lift the corners of her mouth
 var _mouth := []                 # [mesh, shape, track]: part her lips (MOUTH)
 var _face_t := 0.0
+var _face_n := 0
 var _blink_t := -1.0             # time into a blink (< 0: none under way)
 var _blink_wait := 2.0
 var _smile_w := 0.0
@@ -842,6 +881,12 @@ func _face_update(delta: float) -> void:
 	# A soft smile for whoever she's looking at.
 	_smile_w = move_toward(_smile_w, SMILE_W if _gaze._person != null else 0.0, delta * 0.5)
 	if main and main.camera and main.camera.global_position.distance_to(global_position) > FACE_RANGE:
+		return
+	# The shapes are set every FACE_EVERY frames (45 a second at 90 Hz, plenty for a face; the
+	# timers above still run every frame): it halves the CPU this takes, and the GPU's blend
+	# shape work, which redoes only when a value changes.
+	_face_n += 1
+	if _face_n % FACE_EVERY != 0:
 		return
 	for e: Array in _face:
 		(e[0] as MeshInstance3D).set_blend_shape_value(e[1], _clip.blend_shape_track_interpolate(e[2], _face_t))

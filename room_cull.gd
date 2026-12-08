@@ -23,8 +23,9 @@ extends Node
 ##
 ## Hiding sets a mesh, label or particle system's `layers` to 0 (the camera draws nothing on no
 ## layers), so it changes nothing else: scripts, physics and syncing carry on, and `visible`
-## stays the game's to use. Lights are never hidden: they have no shadows, so a room's lights
-## shine a little through the walls into the next room, and hiding one would change its look.
+## stays the game's to use. Lights are never hidden: they have no shadows, and though a room's
+## lamps no longer light the next room's own things (main._room_layers), they still light what
+## spans rooms (merged walls, the hall's floor) and what moves, so hiding one would change looks.
 ## Things you can pick up are never hidden, and visuals made after setup() are left alone.
 
 const Mansion := preload("res://mansion.gd")

@@ -2,10 +2,12 @@ extends Node3D
 ## Sam and Dean Worldwide (project folder / package still "hangout-mansion"): a virtual mansion
 ## for friends in different places to hang out in together.
 ##
-## Rooms: Grand Hall (sofas, a throwable cake), Game Room (air hockey, Connect Four), Gym
-## (basketball), Lounge (fireplace, jukebox, card table), Patio (outdoors at sunset: pool, fire
-## pit with marshmallows and firewood, BBQ, drinks cooler, string lights, speakers), Lawn
-## (cornhole, hot tub). Throwable props and their interactions live in props.gd.
+## Rooms: Grand Hall (sofas, a throwable cake), Game Room (air hockey, Connect Four, the arcade), Gym
+## (basketball), Lounge (fireplace, jukebox, card table, the secret room behind a bookshelf, up
+## its stair tower to the hallway and balcony), Patio (outdoors under a choice of nine skies:
+## pool and diving tower, fire pit with marshmallows and firewood, BBQ, drinks cooler, string
+## lights, speakers), Lawn (cornhole, hot tub). Throwable props and their
+## interactions live in props.gd.
 ## Everyone who enters the same room code shares the mansion: avatars (head, body, hands),
 ## voice chat and the games go through the relay server (server/src/index.js).
 ##
@@ -15,7 +17,8 @@ extends Node3D
 ## travel between rooms, your name and colour, and settings.
 ##
 ## Command line (after `--`), mostly for testing on the laptop:
-##   --server=ws://127.0.0.1:8787  --room=1234  --name=Bot  --shots=<dir>  --solo
+##   --server=ws://127.0.0.1:8787  --room=1234  --name=Bot  --solo  --voice (mic on the PC)
+##   --shots=<dir> (--only=<view>,<view> for some)  --nocull  --bench  --zfight (read by kit.gd)
 
 const Kit := preload("res://kit.gd")
 const Mansion := preload("res://mansion.gd")
@@ -193,12 +196,15 @@ func _ready() -> void:
 		Kit.report_coplanar()
 		get_tree().quit.call_deferred()
 		return
+	# Before the culling saves everyone's layers.
+	_room_layers()
 	# Don't draw the closed-off rooms when they can't be seen (--nocull turns this off).
 	if not args.has("nocull"):
 		room_cull = RoomCull.new()
 		room_cull.main = self
 		add_child(room_cull)
 		room_cull.setup(mansion, modules)
+	_split_lights()
 	menu = Menu.new()
 	menu.main = self
 	add_child(menu)
@@ -550,6 +556,73 @@ func _build_games() -> void:
 	pl.main = self
 	add_child(pl)
 	modules["pl"] = pl
+
+
+## Lamps indoors light only indoor things (Kit.VIS_INDOOR) and lights outdoors only outdoor
+## things, as the sun already does. Lights cast no shadows, so before this a lamp in the hall lit
+## the patio's floor and the balcony through the back wall, and the Quest paid for every such
+## pair: each mesh runs its fragment shader once per light in reach (at most 8 on the mobile
+## renderer; the big merged floors had up to 23 in reach). This halves the lit area times lights
+## (desktop census: 1.68M to 0.77M m²) and leaves the screenshots as they were but for that faint
+## leak. Things on both layers (hands, props, fires: VIS_ALL) still take both. Lights already
+## kept to one layer (the gym's, the secret room's, upstairs, the swim-up bar's fill) are left
+## as they are. Run after everything that makes lights at startup is built.
+##
+## Then the rooms (_room_layers): a lamp in one of the ground floor's rooms lights that room's own
+## layer and VIS_INDOOR (what spans rooms, or moves: props, hands, things made later), not the
+## other rooms' layers; a lamp anywhere else indoors lights every room's, as before; and one
+## outdoors lights none of them. So the hall's chandelier no longer lights the gym's side of its
+## wall, nor the floor just through a doorway.
+func _split_lights() -> void:
+	for l: Node in find_children("*", "Light3D", true, false):
+		var o := l as Light3D
+		if o is DirectionalLight3D:
+			continue
+		var both := Kit.VIS_INDOOR | Kit.VIS_OUTDOOR
+		var room: String = mansion.room_at(o.global_position)
+		if (o.light_cull_mask & both) == both:
+			var outdoors := room in ["Patio", "Lawn", "the grounds"]
+			o.light_cull_mask &= ~(Kit.VIS_INDOOR if outdoors else Kit.VIS_OUTDOOR)
+		if o.light_cull_mask & Kit.VIS_INDOOR == 0:
+			o.light_cull_mask &= ~Kit.VIS_ROOMS
+		elif ROOM_LAYERS.has(room):
+			o.light_cull_mask = (o.light_cull_mask & ~Kit.VIS_ROOMS) | int(ROOM_LAYERS[room])
+		else:
+			o.light_cull_mask |= Kit.VIS_ROOMS
+
+
+## The ground floor's rooms (mansion.rooms) and their layers.
+const ROOM_LAYERS := {"Grand Hall": Kit.VIS_HALL, "Game Room": Kit.VIS_GAMES, "Gym": Kit.VIS_GYM,
+	"Lounge": Kit.VIS_LOUNGE}
+
+
+## Gives each visual of the mansion and the modules that stands inside one of the ground floor's
+## rooms, touching no other room's floor plan, that room's layer in place of VIS_INDOOR, so only
+## its own lamps light it (see _split_lights). Things you can pick up are left out (they move from
+## room to room), and so is anything made later. Run once, before room_cull.setup saves layers.
+func _room_layers() -> void:
+	var stack: Array[Node] = [mansion]
+	for k: String in modules:
+		stack.append(modules[k])
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n.is_in_group("grabbable"):
+			continue
+		stack.append_array(n.get_children())
+		var vi := n as GeometryInstance3D
+		if vi == null or vi.layers & Kit.VIS_INDOOR == 0:
+			continue
+		var box := vi.global_transform * vi.get_aabb()
+		var foot := Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
+		var home := ""
+		for rn: String in mansion.rooms:
+			if (mansion.rooms[rn] as Rect2).intersects(foot):
+				if home != "":
+					home = ""   # in two rooms: lit by both, as before
+					break
+				home = rn
+		if ROOM_LAYERS.has(home):
+			vi.layers = (vi.layers & ~Kit.VIS_INDOOR) | int(ROOM_LAYERS[home])
 
 
 func _request_mic() -> void:
@@ -1160,8 +1233,14 @@ func save_settings() -> void:
 	for k: String in sw:
 		if k != "perf_monitor":
 			cfg.set_value("debug", k, sw[k])
-	if debug:
-		cfg.set_value("debug", "msaa_level", debug.msaa)
+	# Only a level picked on the Debug page, so a headset that never changed it follows the
+	# project's (it was saved every time as "msaa_level", which kept 4x after the project's went
+	# to 2x; that key is now ignored).
+	# (Before the Debug page exists, the loop above wrote back what was read.)
+	if debug and debug.msaa != debug.msaa_default:
+		cfg.set_value("debug", "msaa_choice", debug.msaa)
+	if cfg.has_section_key("debug", "msaa_level"):
+		cfg.erase_section_key("debug", "msaa_level")
 	cfg.save(SETTINGS_FILE)
 
 
