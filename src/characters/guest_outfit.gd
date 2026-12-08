@@ -1,54 +1,66 @@
 extends Node
-## The secret room guest's clothes (secret_guest.gd makes it): a miniskirt, a suit jacket with
-## long sleeves, one button and lapels, and glasses. All of it is built in code round her own
-## body and skinned to her own skeleton, so it moves with her through her clip and through any
-## pose or animation added later, with no work of its own per frame.
+## The secret room guest's clothes (secret_guest.gd makes it): a fitted long-sleeved shirt, a
+## miniskirt and glasses. All of it is built in code round her own body and skinned to her own
+## skeleton, so it moves with her through her clip and through any pose or animation added
+## later, with no work of its own per frame.
 ##
-## How it fits: the skirt and the jacket are rings of fabric. At each height a ring follows the
-## convex outline of her body there plus an ease (so it bridges hollows as cloth does instead of
-## dipping into them), and up and down each side it runs straight between her fullest points
-## (the skirt fully, the jacket as much as "Jacket boxy" says, so it can still take in at the
-## waist). The skirt flares toward its hem; the jacket stays outside the skirt where they
-## overlap, opens in a V from its button up to the collar, and a little below the button too.
-## Each sleeve is rings round her arm's bones, fitted to her arm the same way. Each vertex of
-## the cloth is skinned like the nearest few vertices of her own skin (K_NEAR of them, closer
-## ones counting more), from the part of her it covers: the skirt from her hips and legs, the
-## jacket from her body, the sleeves from her arms. The glasses follow her head bone alone,
-## their temples fitted along the sides of her head.
+## The fabric is sheer: how see-through each garment is and how open its net is (a diamond
+## mesh, from none to fishnet) are on the Tune page, as are every size and colour.
+##
+## How it fits:
+## - The shirt is her own skin, lifted off it: the triangles of her body and arm meshes, cut
+##   cleanly along its hem, neckline and cuffs, moved out along their normals by its ease. Each
+##   of its vertices keeps the bones and weights of the skin under it, so it follows her exactly.
+##   "Shirt: stretch" pulls it straight across the hollows (between and under her breasts, down
+##   her spine) instead of into them, toward her convex outline at each height.
+## - The skirt is rings of fabric. At each height a ring follows the convex outline of her hips
+##   and legs plus an ease, and up and down each side it runs straight between her fullest
+##   points; it flares toward its hem. Each vertex is skinned like the nearest few vertices of
+##   her skin (K_NEAR of them, closer ones counting more), so it swings with both thighs.
+## - The glasses follow her head bone alone, their temples fitted along the sides of her head.
+##   Their lenses' shape (square to round), how far the frame goes round them (none to all the
+##   way) and their size and place are on the Tune page.
 ##
 ## Settings: every number in look, on the menu's Tune page under "Guest outfit" (see TUNE). The
-## colours change at once; the shapes rebuild on the next frame (a short hitch while you drag
-## one). "Skirt", "Jacket" and "Glasses" at 0 leave that piece off. Nothing is saved: once the
-## values are settled, write them into look.
+## colours, see-through and net change at once; the shapes refit on a worker thread and swap in
+## when done. "Shirt", "Skirt" and "Glasses" at 0 leave that piece off. Nothing is saved: once
+## the values are settled, write them into look.
 ##
-## Cost: the skirt, jacket and glasses frame are one mesh with one material (2 draw calls with
-## the lenses, which are a second, faintly see-through one), about 5,000 triangles, skinned on
-## the GPU with the rest of her. Built once at startup (and again only when a shape is tuned).
+## Cost: 3 draw calls: the shirt and skirt in one see-through mesh (back faces culled, so one
+## layer of blending over her), the glasses' frame, and their lenses (faint, see-through).
+## About 9,000 triangles, skinned on the GPU with the rest of her; a refit takes about 0.2 s
+## on a worker thread (PC).
 
 const Kit := preload("res://src/core/kit.gd")
 
 ## Every setting (bind-pose metres, her mesh's own frame: y up from her soles, +z her front).
 var look := {
+	"shirt": 1.0,
+	"shirt_hem": 1.1,        # tucked into the skirt (its top is skirt_top)
+	"neck_depth": 0.11,      # how far the neckline dips in front, from the base of her neck
+	"neck_width": 0.075,     # the neckline's half-width
+	"neck_round": 0.6,       # 0 a V, 1 a scoop
+	"sleeve_len": 0.5,       # shoulder to cuff (the wrist is at about 0.52)
+	"shirt_ease": 0.003,     # how far it stands off her skin
+	"shirt_stretch": 0.6,    # 0 into every hollow, 1 straight across them
+	"shirt_opacity": 0.55,
+	"shirt_net": 0.0,        # 0 solid fabric, toward 1 a net that's mostly holes
+	"shirt_h": 0.1, "shirt_s": 0.04, "shirt_v": 0.95,
 	"skirt": 1.0,
 	"skirt_top": 1.14,       # the waistband's top
 	"skirt_len": 0.31,       # waistband to hem
-	"skirt_flare": 0.035,    # extra width at the hem (A-line)
-	"skirt_ease": 0.007,     # how far it stands off her skin
+	"skirt_flare": 0.02,     # extra width at the hem (A-line)
+	"skirt_ease": 0.004,
+	"skirt_opacity": 0.92,
+	"skirt_net": 0.0,
 	"skirt_h": 0.62, "skirt_s": 0.14, "skirt_v": 0.17,
-	"jacket": 1.0,
-	"jacket_hem": 0.99,
-	"jacket_button": 1.2,    # where the V starts
-	"jacket_v": 0.07,        # the V's half-width at the collar (it narrows straight down to the button)
-	"jacket_open": 14.0,     # how far it opens below the button, at the hem (degrees)
-	"jacket_boxy": 0.55,     # 0 follows her waist in, 1 falls straight from bust to hips
-	"jacket_ease": 0.013,
-	"lapel": 0.04,           # lapel width
-	"sleeve_len": 0.5,       # shoulder to cuff (the wrist is at about 0.52)
-	"jacket_h": 0.62, "jacket_s": 0.14, "jacket_v_col": 0.22,
+	"net_size": 70.0,        # net cells per metre (both garments)
 	"glasses": 1.0,
 	"lens_w": 0.05,
 	"lens_h": 0.031,
 	"lens_apart": 0.064,     # between the lenses' centres
+	"lens_round": 0.45,      # 0 square, 1 oval
+	"rim_cover": 1.0,        # how far round the lenses the frame goes: 1 all round, 0.5 the top half, 0 rimless
 	"cat_eye": 0.5,          # how far the outer top corners sweep up
 	"glasses_up": 0.0,
 	"glasses_fwd": 0.0,
@@ -58,7 +70,22 @@ var look := {
 }
 ## The Tune page's entries: [key, label, low, high, step].
 const TUNE := [
+	["shirt", "Shirt (0 off, 1 on)", 0.0, 1.0, 1.0],
+	["shirt_opacity", "Shirt: opacity (0 clear)", 0.0, 1.0, 0.02],
+	["shirt_net", "Shirt: net holes", 0.0, 0.95, 0.02],
+	["shirt_hem", "Shirt: hem height (m)", 0.95, 1.35, 0.005],
+	["neck_depth", "Shirt: neckline depth (m)", 0.0, 0.25, 0.005],
+	["neck_width", "Shirt: neckline width (m)", 0.03, 0.14, 0.005],
+	["neck_round", "Shirt: neckline (0 V, 1 scoop)", 0.0, 1.0, 0.05],
+	["sleeve_len", "Shirt: sleeve length (m)", 0.0, 0.52, 0.01],
+	["shirt_ease", "Shirt: ease (m)", 0.001, 0.02, 0.001],
+	["shirt_stretch", "Shirt: stretch over hollows", 0.0, 1.0, 0.05],
+	["shirt_h", "Shirt: hue", 0.0, 1.0, 0.01],
+	["shirt_s", "Shirt: saturation", 0.0, 1.0, 0.01],
+	["shirt_v", "Shirt: brightness", 0.0, 1.0, 0.01],
 	["skirt", "Skirt (0 off, 1 on)", 0.0, 1.0, 1.0],
+	["skirt_opacity", "Skirt: opacity (0 clear)", 0.0, 1.0, 0.02],
+	["skirt_net", "Skirt: net holes", 0.0, 0.95, 0.02],
 	["skirt_top", "Skirt: waistband height (m)", 0.98, 1.28, 0.005],
 	["skirt_len", "Skirt: length (m)", 0.12, 0.6, 0.005],
 	["skirt_flare", "Skirt: flare at hem (m)", -0.03, 0.15, 0.005],
@@ -66,19 +93,10 @@ const TUNE := [
 	["skirt_h", "Skirt: hue", 0.0, 1.0, 0.01],
 	["skirt_s", "Skirt: saturation", 0.0, 1.0, 0.01],
 	["skirt_v", "Skirt: brightness", 0.0, 1.0, 0.01],
-	["jacket", "Jacket (0 off, 1 on)", 0.0, 1.0, 1.0],
-	["jacket_hem", "Jacket: hem height (m)", 0.85, 1.25, 0.005],
-	["jacket_button", "Jacket: button height (m)", 1.05, 1.45, 0.005],
-	["jacket_v", "Jacket: V width at collar (m)", 0.0, 0.14, 0.005],
-	["jacket_open", "Jacket: open below button (deg)", 0.0, 45.0, 1.0],
-	["jacket_boxy", "Jacket: boxy (0 waisted)", 0.0, 1.0, 0.05],
-	["jacket_ease", "Jacket: ease (m)", 0.004, 0.04, 0.001],
-	["lapel", "Jacket: lapel width (m)", 0.0, 0.08, 0.005],
-	["sleeve_len", "Jacket: sleeve length (m)", 0.06, 0.56, 0.01],
-	["jacket_h", "Jacket: hue", 0.0, 1.0, 0.01],
-	["jacket_s", "Jacket: saturation", 0.0, 1.0, 0.01],
-	["jacket_v_col", "Jacket: brightness", 0.0, 1.0, 0.01],
+	["net_size", "Net: cells per metre", 15.0, 250.0, 5.0],
 	["glasses", "Glasses (0 off, 1 on)", 0.0, 1.0, 1.0],
+	["lens_round", "Glasses: roundness (0 square)", 0.0, 1.0, 0.05],
+	["rim_cover", "Glasses: frame round lens (1 all)", 0.0, 1.0, 0.05],
 	["lens_w", "Glasses: lens width (m)", 0.03, 0.07, 0.001],
 	["lens_h", "Glasses: lens height (m)", 0.015, 0.05, 0.001],
 	["lens_apart", "Glasses: lens spacing (m)", 0.05, 0.08, 0.001],
@@ -91,8 +109,9 @@ const TUNE := [
 	["frame_v", "Glasses: frame brightness", 0.0, 1.0, 0.01],
 	["lens_alpha", "Glasses: lens tint", 0.0, 0.6, 0.02],
 ]
-## Settings that only recolour (no rebuild).
-const COLOUR_KEYS := ["skirt_h", "skirt_s", "skirt_v", "jacket_h", "jacket_s", "jacket_v_col",
+## Settings that only change the materials (no refit).
+const COLOUR_KEYS := ["shirt_h", "shirt_s", "shirt_v", "shirt_opacity", "shirt_net",
+	"skirt_h", "skirt_s", "skirt_v", "skirt_opacity", "skirt_net", "net_size",
 	"frame_h", "frame_s", "frame_v", "lens_alpha"]
 
 ## Her meshes, by what they cover (a bit each, so the cloth can say whose skin it follows).
@@ -101,48 +120,65 @@ const PART_ARM := 2
 const PART_LEG := 4
 const PART_UNDER := 8
 const PART_HEAD := 16
-## Her arm mesh's vertices over her shoulder and the top of her chest (not yet along the arm):
-## the jacket's body covers these too.
-const PART_SHOULDER := 32
-const SHOULDER_ALONG := 0.06
 const PARTS := {"Std_Skin_Body": PART_BODY, "Std_Skin_Arm": PART_ARM, "Std_Skin_Leg": PART_LEG,
 	"Underwear_Bottoms": PART_UNDER, "Std_Skin_Head": PART_HEAD}
-## Skinned like the nearest this many vertices of her skin.
+## A vertex that carries its own bones and weights (the shirt's).
+const OWN_WEIGHTS := 255
+## The skirt is skinned like the nearest this many vertices of her skin.
 const K_NEAR := 6
 ## The outline is measured at this many angles round her (0: her front, +z; then toward +x).
 const COLS := 96
-## Vertices round the skirt and jacket, and round each sleeve.
+## Vertices round the skirt.
 const SIDES := 48
-const SLEEVE_SIDES := 16
-## Ring spacing up and down (m), and along the sleeves.
+## Ring spacing up and down (m).
 const RING := 0.015
-## The jacket's top, at the base of her neck (m), and the collar's height above it.
-const NECK_TOP := 1.55
-const COLLAR := 0.022
-## Shading kept in the vertex colours' red (folds and seams); green says which piece it is.
+## The neckline: its height at the back of her neck and its top in front (before it dips).
+const NECK_TOP := 1.555
+const NECK_FRONT := 1.535
+## Out past this (|x|, m) the shirt covers her shoulders up to its top: the sides of its neckline.
+const NECK_SIDE := 0.068
+## The net's pattern runs round her body at about this radius (m; how a shirt's angle round
+## her turns into metres), and round her arms at ARM_R.
+const BODY_R := 0.16
+const ARM_R := 0.045
+## Which garment a vertex is (the vertex colour's green); its shading is the red.
 const ID_SKIRT := 0.0
-const ID_JACKET := 0.5
-const ID_FRAME := 1.0
+const ID_SHIRT := 0.5
+## The see-through things draw in this order (render_priority): her lace, then the outfit and
+## the lenses, then her hair and lashes (secret_guest.gd sets hers).
+const UNDER_PRIORITY := 0
+const CLOTH_PRIORITY := 1
+const OVER_PRIORITY := 2
 
 const CLOTH_SHADER := """
 shader_type spatial;
-render_mode cull_disabled;
+render_mode blend_mix, cull_back, depth_draw_opaque;
 
 uniform vec3 skirt_col : source_color;
-uniform vec3 jacket_col : source_color;
-uniform vec3 frame_col : source_color;
+uniform vec3 shirt_col : source_color;
+uniform float skirt_alpha = 1.0;
+uniform float shirt_alpha = 1.0;
+uniform float skirt_net = 0.0;
+uniform float shirt_net = 0.0;
+uniform float net_size = 70.0;
 uniform sampler2D weave : filter_linear_mipmap, repeat_enable;
 
 void fragment() {
-	float id = COLOR.g;
-	vec3 c = id < 0.25 ? skirt_col : (id < 0.75 ? jacket_col : frame_col);
-	float cloth = id < 0.75 ? 1.0 : 0.0;
-	// A fine weave (UV is in metres), and a darker lining inside.
-	float w = texture(weave, UV * vec2(9.0, 9.0)).r * 0.6 + texture(weave, UV * 31.0).r * 0.4;
-	c *= mix(1.0, 0.78 + 0.3 * w, cloth);
-	c *= COLOR.r * (FRONT_FACING ? 1.0 : mix(1.0, 0.55, cloth));
-	ALBEDO = c;
-	ROUGHNESS = mix(0.3, 0.82, cloth);
+	bool skirt = COLOR.g < 0.25;
+	float hole = skirt ? skirt_net : shirt_net;
+	// A diamond net (UV is in metres): in each cell a hole of hole times its size.
+	vec2 q = UV * net_size;
+	q = vec2(q.x + q.y, q.x - q.y) * 0.70710678;
+	vec2 cell = abs(fract(q) - 0.5) * 2.0;
+	float d = max(cell.x, cell.y);
+	float aa = fwidth(d);
+	float open = hole > 0.001 ? 1.0 - smoothstep(hole - aa, hole + aa, d) : 0.0;
+	// Further off, where a cell is a pixel or two, its average (no shimmer).
+	open = mix(open, hole * hole, smoothstep(0.25, 0.6, aa));
+	float w = texture(weave, UV * 9.0).r * 0.6 + texture(weave, UV * 31.0).r * 0.4;
+	ALBEDO = (skirt ? skirt_col : shirt_col) * (0.85 + 0.2 * w) * COLOR.r;
+	ALPHA = (skirt ? skirt_alpha : shirt_alpha) * (1.0 - open);
+	ROUGHNESS = 0.75;
 	METALLIC = 0.0;
 }
 """
@@ -151,20 +187,25 @@ var main: Node
 var _sk: Skeleton3D
 var _skin: Skin
 var _cloth: MeshInstance3D
+var _frame: MeshInstance3D
 var _lens: MeshInstance3D
 var _cloth_mat: ShaderMaterial
+var _frame_mat: StandardMaterial3D
 var _lens_mat: StandardMaterial3D
 var _dirty := false
 var _task := -1        # the worker fitting the clothes (-1: none)
 var _L := {}           # the settings it's fitting to (a copy of look, taken as it starts)
-var _out: Array = []   # what it made: the cloth's and the lenses' mesh arrays (empty: none)
+var _out: Array = []   # what it made: the cloth's, the frame's and the lenses' mesh arrays
 
-# Her skin, every vertex of the meshes in PARTS (bind pose): position, which part, and its
-# 4 bones and weights.
+# Her skin, every vertex of the meshes in PARTS (bind pose): position, normal, which part, its
+# 4 bones and weights, and (arm vertices) how far along the arm it is.
 var _pts := PackedVector3Array()
+var _nrm := PackedVector3Array()
 var _part := PackedByteArray()
 var _vb := PackedInt32Array()
 var _vw := PackedFloat32Array()
+var _along := PackedFloat32Array()
+var _tris := PackedInt32Array()   # her body's and arms' triangles (into _pts)
 var _grid := {}        # Vector3i cell -> PackedInt32Array (for the nearest vertices)
 const CELL := 0.02
 var _ybin := {}        # int (y / 5 mm) -> PackedInt32Array (for outlines at a height)
@@ -172,16 +213,6 @@ const YBIN := 0.005
 var _cz := 0.0         # the depth her rings are centred on (x is 0)
 var _head_bind := -1
 var _arm := {}         # "L"/"R" -> [shoulder, elbow, wrist] (bind pose)
-var _clav := {}        # "L"/"R" -> where that collarbone starts, by her neck
-var _arm_s := {}       # "L"/"R" -> PackedFloat32Array: each vertex's distance along that arm
-var _arm_bins := {}    # "L"/"R" -> int (distance along / ARM_BIN) -> PackedInt32Array of its arm's vertices
-const ARM_BIN := 0.005
-## Each sleeve runs in along the collarbone to over the shoulder (the jacket's yoke), from where
-## the collarbone is this far out (m); up to YOKE_END past the shoulder it's fitted to her body
-## too (within YOKE_R of the bone), beyond that to her arm alone.
-const YOKE_IN := 0.085
-const YOKE_END := 0.04
-const YOKE_R := 0.075
 
 
 ## Dresses the model: sk is her skeleton, body her body mesh (its skin is shared by all her
@@ -193,17 +224,23 @@ func setup(sk: Skeleton3D, body: MeshInstance3D, now := false) -> void:
 	_skin = body.skin
 	_read_body()
 	_cloth = _instance("Outfit")
+	_frame = _instance("OutfitFrame")
 	_lens = _instance("OutfitLenses")
 	var sh := Shader.new()
 	sh.code = CLOTH_SHADER
 	_cloth_mat = ShaderMaterial.new()
 	_cloth_mat.shader = sh
 	_cloth_mat.set_shader_parameter("weave", Kit.tex("fabric"))
+	_cloth_mat.render_priority = CLOTH_PRIORITY
 	_cloth.material_override = _cloth_mat
+	_frame_mat = StandardMaterial3D.new()
+	_frame_mat.roughness = 0.3
+	_frame.material_override = _frame_mat
 	_lens_mat = StandardMaterial3D.new()
 	_lens_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_lens_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_lens_mat.roughness = 0.08
+	_lens_mat.render_priority = CLOTH_PRIORITY
 	_lens.material_override = _lens_mat
 	_colours()
 	_rebuild(now)
@@ -264,9 +301,15 @@ func _exit_tree() -> void:
 
 func _colours() -> void:
 	var L := look
-	_cloth_mat.set_shader_parameter("skirt_col", Color.from_hsv(L.skirt_h, L.skirt_s, L.skirt_v))
-	_cloth_mat.set_shader_parameter("jacket_col", Color.from_hsv(L.jacket_h, L.jacket_s, L.jacket_v_col))
-	_cloth_mat.set_shader_parameter("frame_col", Color.from_hsv(L.frame_h, L.frame_s, L.frame_v))
+	var m := _cloth_mat
+	m.set_shader_parameter("shirt_col", Color.from_hsv(L.shirt_h, L.shirt_s, L.shirt_v))
+	m.set_shader_parameter("skirt_col", Color.from_hsv(L.skirt_h, L.skirt_s, L.skirt_v))
+	m.set_shader_parameter("shirt_alpha", L.shirt_opacity)
+	m.set_shader_parameter("skirt_alpha", L.skirt_opacity)
+	m.set_shader_parameter("shirt_net", L.shirt_net)
+	m.set_shader_parameter("skirt_net", L.skirt_net)
+	m.set_shader_parameter("net_size", L.net_size)
+	_frame_mat.albedo_color = Color.from_hsv(L.frame_h, L.frame_s, L.frame_v)
 	_lens_mat.albedo_color = Color(0.75, 0.8, 0.85, L.lens_alpha)
 
 
@@ -279,16 +322,22 @@ func _read_body() -> void:
 			continue
 		var arr := mi.mesh.surface_get_arrays(0)
 		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var nr: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
 		var b: PackedInt32Array = arr[Mesh.ARRAY_BONES]
 		var w: PackedFloat32Array = arr[Mesh.ARRAY_WEIGHTS]
 		var per := b.size() / v.size()
 		var part: int = PARTS[m.resource_name]
+		var base := _pts.size()
 		for i in v.size():
 			_pts.append(v[i])
+			_nrm.append(nr[i])
 			_part.append(part)
 			for k in 4:
 				_vb.append(b[i * per + k] if k < per else 0)
 				_vw.append(w[i * per + k] if k < per else 0.0)
+		if part == PART_BODY or part == PART_ARM:
+			for i: int in arr[Mesh.ARRAY_INDEX]:
+				_tris.append(base + i)
 	var zsum := 0.0
 	var zn := 0
 	for i in _pts.size():
@@ -307,28 +356,16 @@ func _read_body() -> void:
 			zn += 1
 	_cz = zsum / maxi(zn, 1)
 	_head_bind = _bind("CC_Base_Head")
+	_along.resize(_pts.size())
+	_along.fill(-1.0)
 	for s: String in ["L", "R"]:
 		var pts: Array[Vector3] = []
 		for bone: String in ["Upperarm", "Forearm", "Hand"]:
 			pts.append(_skin.get_bind_pose(_bind("CC_Base_%s_%s" % [s, bone])).affine_inverse().origin)
 		_arm[s] = pts
-		_clav[s] = _skin.get_bind_pose(_bind("CC_Base_%s_Clavicle" % s)).affine_inverse().origin
-		var along := PackedFloat32Array()
-		along.resize(_pts.size())
-		var bins := {}
 		for i in _pts.size():
-			along[i] = -1.0
 			if _part[i] == PART_ARM and signf(_pts[i].x) == (1.0 if s == "L" else -1.0):
-				along[i] = _along(pts, _pts[i])
-				if along[i] < SHOULDER_ALONG:
-					_part[i] |= PART_SHOULDER
-				var bi := floori(along[i] / ARM_BIN)
-				var bin: PackedInt32Array = bins.get(bi, PackedInt32Array())
-				bin.append(i)
-				bins[bi] = bin
-		_arm_s[s] = along
-		_arm_bins[s] = bins
-
+				_along[i] = _along_arm(pts, _pts[i])
 
 
 ## The skin's bind index for a bone (its name without the model's numeric suffix).
@@ -342,34 +379,22 @@ func _bind(bone: String) -> int:
 	return 0
 
 
-## How far along the arm (shoulder, elbow, wrist) p's nearest point is (m from the shoulder).
-static func _along(arm: Array[Vector3], p: Vector3) -> float:
+## How far along the arm (shoulder, elbow, wrist) p's nearest point is (m from the shoulder;
+## past the wrist, on into the hand).
+static func _along_arm(arm: Array[Vector3], p: Vector3) -> float:
 	var best := INF
 	var out := 0.0
 	var start := 0.0
 	for k in 2:
 		var a := arm[k]
 		var b := arm[k + 1]
-		var t := clampf((p - a).dot(b - a) / (b - a).length_squared(), 0.0, 1.0)
+		var t := clampf((p - a).dot(b - a) / (b - a).length_squared(), 0.0, 1.0 if k == 0 else 4.0)
 		var d := p.distance_squared_to(a.lerp(b, t))
 		if d < best:
 			best = d
 			out = start + t * a.distance_to(b)
 		start += a.distance_to(b)
 	return out
-
-
-## The point and direction at distance s along an arm from the shoulder (below 0, in along
-## the collarbone from clav; past the wrist, straight on).
-static func _arm_at(clav: Vector3, arm: Array[Vector3], s: float) -> Array[Vector3]:
-	var l1 := arm[0].distance_to(arm[1])
-	var d0 := (arm[0] - clav).normalized()
-	var d1 := (arm[1] - arm[0]).normalized()
-	var d2 := (arm[2] - arm[1]).normalized()
-	var p := arm[0] + d0 * s if s < 0.0 else (arm[0] + d1 * s if s < l1 else arm[1] + d2 * (s - l1))
-	# Round the shoulder and the elbow the rings turn gradually, so they don't cross.
-	var d := d0.lerp(d1, smoothstep(-0.03, 0.03, s)).lerp(d2, smoothstep(l1 - 0.04, l1 + 0.04, s)).normalized()
-	return [p, d]
 
 
 ## Her outline at height y, from the parts in mask: its convex hull's reach at each of COLS
@@ -495,13 +520,15 @@ func _table(lo: float, hi: float, mask: int) -> Array:
 # ---------------------------------------------------------------- building
 
 ## A mesh being built: its vertices (bind pose), and for each which parts of her skin it
-## follows (0: her head bone alone).
+## follows (0: her head bone alone; OWN_WEIGHTS: the bones and weights given with it).
 class Geo:
 	var v := PackedVector3Array()
 	var n := PackedVector3Array()
 	var uv := PackedVector2Array()
 	var col := PackedColorArray()
 	var mask := PackedByteArray()
+	var eb := PackedInt32Array()     # 4 per vertex, for OWN_WEIGHTS
+	var ew := PackedFloat32Array()
 	var idx := PackedInt32Array()
 
 	func add(p: Vector3, nrm: Vector3, t: Vector2, shade: float, id: float, m: int) -> int:
@@ -510,7 +537,16 @@ class Geo:
 		uv.append(t)
 		col.append(Color(shade, id, 0.0))
 		mask.append(m)
+		eb.append_array([0, 0, 0, 0])
+		ew.append_array([0.0, 0.0, 0.0, 0.0])
 		return v.size() - 1
+
+	func add_weighted(p: Vector3, nrm: Vector3, t: Vector2, shade: float, id: float, bones: PackedInt32Array, weights: PackedFloat32Array) -> int:
+		var i := add(p, nrm, t, shade, id, OWN_WEIGHTS)
+		for k in 4:
+			eb[i * 4 + k] = bones[k]
+			ew[i * 4 + k] = weights[k]
+		return i
 
 	## A triangle, wound to face its vertices' normals (Godot's front faces are clockwise).
 	func tri(a: int, b: int, c: int) -> void:
@@ -523,7 +559,7 @@ class Geo:
 	## centres[r] is a point inside row r, to turn its normals outward. closed: each row's last
 	## point is its first again.
 	func sheet(rows: Array[PackedVector3Array], centres: PackedVector3Array, shades: PackedFloat32Array,
-			id: float, m: int, closed: bool, masks := PackedByteArray()) -> void:
+			id: float, m: int, closed: bool) -> void:
 		var base := v.size()
 		var w := rows[0].size()
 		var vdist := 0.0
@@ -546,7 +582,7 @@ class Geo:
 					nrm = -nrm
 				if i > 0:
 					udist += p.distance_to(row[i - 1])
-				add(p, nrm, Vector2(udist, vdist), shades[r], id, masks[r] if not masks.is_empty() else m)
+				add(p, nrm, Vector2(udist, vdist), shades[r], id, m)
 		for r in rows.size() - 1:
 			for i in w - 1:
 				var a := base + r * w + i
@@ -555,6 +591,8 @@ class Geo:
 
 	## A tube along path (open, or closed if its last point is its first), of radius r.
 	func tube(path: PackedVector3Array, r: float, sides: int, shade: float, id: float, m: int) -> void:
+		if path.size() < 2:
+			return
 		var closed := path.size() > 2 and path[0].distance_to(path[-1]) < 1e-5
 		var rows: Array[PackedVector3Array] = []
 		var centres := PackedVector3Array()
@@ -610,23 +648,23 @@ func _rebuild(now := false) -> void:
 ## The worker: fits everything to _L into _out. Touches nothing but its own data.
 func _fit() -> void:
 	var L := _L
-	var g := Geo.new()
-	var skirt := []
+	var cloth := Geo.new()
+	# (The shirt first: drawn in order, the skirt then blends over its tucked-in hem.)
+	if L.shirt > 0.5:
+		_shirt(cloth)
 	if L.skirt > 0.5:
-		skirt = _skirt(g)
-	if L.jacket > 0.5:
-		_jacket(g, skirt)
-		for s: String in ["L", "R"]:
-			_sleeve(g, s)
+		_skirt(cloth)
+	var frame := Geo.new()
 	var lens := Geo.new()
 	if L.glasses > 0.5:
-		_glasses(g, lens)
-	_out = [_commit(g), _commit(lens) if L.lens_alpha > 0.001 else []]
+		_glasses(frame, lens)
+	_out = [_commit(cloth), _commit(frame), _commit(lens)]
 
 
 func _apply() -> void:
 	_cloth.mesh = _mesh(_out[0])
-	_lens.mesh = _mesh(_out[1])
+	_frame.mesh = _mesh(_out[1])
+	_lens.mesh = _mesh(_out[2])
 	_out = []
 
 
@@ -638,8 +676,169 @@ static func _mesh(arr: Array) -> ArrayMesh:
 	return mesh
 
 
-## The skirt: returns its table [ys, radii] (for the jacket to stay outside it).
-func _skirt(g: Geo) -> Array:
+## The shirt: her body's and arms' skin inside its hem, neckline and cuffs, lifted off by the
+## ease (and, by stretch, straightened across her hollows), each vertex keeping her skin's
+## weights there.
+func _shirt(g: Geo) -> void:
+	var L := _L
+	var hem: float = L.shirt_hem
+	var t := _table(hem - 0.03, NECK_TOP, PART_BODY)
+	var ys: PackedFloat32Array = t[0]
+	var radii: Array[PackedFloat32Array] = []
+	radii.assign(t[1])
+	_straighten(ys, radii, 1.0)
+	var n := _pts.size()
+	var pos := PackedVector3Array()
+	pos.resize(n)
+	var inside := PackedFloat32Array()   # > 0 inside the shirt
+	inside.resize(n)
+	var uvs := PackedVector2Array()
+	uvs.resize(n)
+	var used := PackedByteArray()
+	used.resize(n)
+	for i in _tris:
+		used[i] = 1
+	var p_round := lerpf(1.0, 3.0, L.neck_round)
+	for i in n:
+		if used[i] == 0:
+			continue
+		var p := _pts[i]
+		var dz := p.z - _cz
+		# The neckline: low in front (a V or a scoop), up at the back of her neck. (Her arms'
+		# mesh reaches up over her shoulders, so it's cut there too.)
+		var front := smoothstep(-0.04, 0.02, dz)
+		var dip: float = L.neck_depth * (1.0 - pow(clampf(absf(p.x) / L.neck_width, 0.0, 1.0), p_round))
+		# Out over her shoulders it's cut across them (by x), not along their nearly level top.
+		var neck := maxf(lerpf(NECK_TOP, NECK_FRONT - dip, front) - p.y, absf(p.x) - maxf(L.neck_width, NECK_SIDE))
+		if _part[i] & PART_ARM:
+			inside[i] = minf(L.sleeve_len - _along[i], neck)
+			uvs[i] = _arm_uv(i)
+		else:
+			# Straightened toward her outline at this height.
+			var r := Vector2(p.x, dz).length()
+			var a := atan2(p.x, dz)
+			if p.y > ys[0] and p.y < ys[-1] and r > 1e-4:
+				var r2 := lerpf(r, maxf(_r_at(ys, radii, p.y, a), r), L.shirt_stretch)
+				p = Vector3(p.x * r2 / r, p.y, _cz + dz * r2 / r)
+			inside[i] = minf(p.y - hem, neck)
+			uvs[i] = Vector2(a * BODY_R, p.y)
+		pos[i] = p
+	# Normals of the lifted surface (shared where her meshes' vertices meet), then the ease.
+	var acc := {}
+	for k in range(0, _tris.size(), 3):
+		var a := _tris[k]
+		var b := _tris[k + 1]
+		var c := _tris[k + 2]
+		var fn := (pos[b] - pos[a]).cross(pos[c] - pos[a])
+		if fn.dot(_nrm[a] + _nrm[b] + _nrm[c]) < 0.0:
+			fn = -fn
+		for i in [a, b, c]:
+			var key := Vector3i((pos[i] * 10000.0).round())
+			acc[key] = acc.get(key, Vector3.ZERO) + fn
+	var nrm := PackedVector3Array()
+	nrm.resize(n)
+	for i in n:
+		if used[i] == 1:
+			var s: Vector3 = acc[Vector3i((pos[i] * 10000.0).round())]
+			nrm[i] = s.normalized() if s.length() > 1e-12 else _nrm[i]
+	for i in n:
+		if used[i] == 1:
+			pos[i] += nrm[i] * L.shirt_ease
+	# Her triangles, each cut to the shirt.
+	var shared := {}   # her vertex -> the shirt's (for the uncut ones)
+	for k in range(0, _tris.size(), 3):
+		var tri := [_tris[k], _tris[k + 1], _tris[k + 2]]
+		if inside[tri[0]] < 0.0 and inside[tri[1]] < 0.0 and inside[tri[2]] < 0.0:
+			continue
+		# The net's pattern wraps round her: keep one triangle's u together across the seam.
+		var period := TAU * (ARM_R if _part[tri[0]] & PART_ARM else BODY_R)
+		var tuv := [uvs[tri[0]], uvs[tri[1]], uvs[tri[2]]]
+		var wrapped := false
+		var umin := minf(tuv[0].x, minf(tuv[1].x, tuv[2].x))
+		var umax := maxf(tuv[0].x, maxf(tuv[1].x, tuv[2].x))
+		if umax - umin > period / 2.0:
+			wrapped = true
+			for e in 3:
+				if tuv[e].x < (umin + umax) / 2.0:
+					tuv[e] = tuv[e] + Vector2(period, 0.0)
+		# Clipped to inside >= 0: each corner [vertex a, vertex b, t] (t of the way a to b).
+		var poly: Array = []
+		for e in 3:
+			var a: int = tri[e]
+			var b: int = tri[(e + 1) % 3]
+			var fa := inside[a]
+			var fb := inside[b]
+			if fa >= 0.0:
+				poly.append([e, e, 0.0])
+			if (fa >= 0.0) != (fb >= 0.0):
+				poly.append([e, (e + 1) % 3, fa / (fa - fb)])
+		var out := PackedInt32Array()
+		for c: Array in poly:
+			var ea: int = c[0]
+			var eb: int = c[1]
+			var tt: float = c[2]
+			var a: int = tri[ea]
+			var b: int = tri[eb]
+			if tt == 0.0 and not wrapped and shared.has(a):
+				out.append(shared[a])
+				continue
+			var p := pos[a].lerp(pos[b], tt)
+			var nn := nrm[a].lerp(nrm[b], tt).normalized()
+			var uv: Vector2 = (tuv[ea] as Vector2).lerp(tuv[eb], tt)
+			var wb := PackedInt32Array()
+			var ww := PackedFloat32Array()
+			_blend_weights(a, b, tt, wb, ww)
+			var vi := g.add_weighted(p, nn, uv, 1.0, ID_SHIRT, wb, ww)
+			if tt == 0.0 and not wrapped:
+				shared[a] = vi
+			out.append(vi)
+		for e in range(1, out.size() - 1):
+			g.tri(out[0], out[e], out[e + 1])
+
+
+## An arm vertex's place on the net's pattern: round the arm (m, about), and along it.
+func _arm_uv(i: int) -> Vector2:
+	var arm: Array[Vector3] = []
+	arm.assign(_arm["L" if _pts[i].x > 0.0 else "R"])
+	var s := _along[i]
+	var l1 := arm[0].distance_to(arm[1])
+	var d := (arm[1] - arm[0]).normalized() if s < l1 else (arm[2] - arm[1]).normalized()
+	var c := arm[0] + d * s if s < l1 else arm[1] + d * (s - l1)
+	var u := (Vector3.UP - d * d.dot(Vector3.UP)).normalized()
+	var w := d.cross(u)
+	var q := _pts[i] - c
+	return Vector2(atan2(q.dot(w), q.dot(u)) * ARM_R, s)
+
+
+## The bones and weights t of the way from her vertex a to b (the 4 strongest).
+func _blend_weights(a: int, b: int, t: float, bones: PackedInt32Array, weights: PackedFloat32Array) -> void:
+	var acc := {}
+	for k in 4:
+		if _vw[a * 4 + k] > 0.0:
+			acc[_vb[a * 4 + k]] = acc.get(_vb[a * 4 + k], 0.0) + _vw[a * 4 + k] * (1.0 - t)
+		if t > 0.0 and _vw[b * 4 + k] > 0.0:
+			acc[_vb[b * 4 + k]] = acc.get(_vb[b * 4 + k], 0.0) + _vw[b * 4 + k] * t
+	_top4(acc, bones, weights)
+
+
+## The 4 strongest of bone -> weight, normalised, into bones and weights.
+static func _top4(acc: Dictionary, bones: PackedInt32Array, weights: PackedFloat32Array) -> void:
+	var keys := acc.keys()
+	keys.sort_custom(func(x: int, y: int) -> bool: return acc[x] > acc[y])
+	bones.resize(4)
+	weights.resize(4)
+	bones.fill(0)
+	weights.fill(0.0)
+	var sum := 0.0
+	for k in mini(4, keys.size()):
+		sum += acc[keys[k]]
+	for k in mini(4, keys.size()):
+		bones[k] = keys[k]
+		weights[k] = acc[keys[k]] / sum
+
+
+## The skirt: rings round her hips and legs from its waistband to its hem.
+func _skirt(g: Geo) -> void:
 	var L := _L
 	var top: float = L.skirt_top
 	var hem: float = top - L.skirt_len
@@ -666,14 +865,14 @@ func _skirt(g: Geo) -> Array:
 		radii[j] = row
 	# Rows, hem up: the hem turned up inside, the body, a seam under the waistband, and the
 	# waistband's top folded in. [height, radius change, shade]
-	var rows: Array = [[hem + 0.014, -0.004, 0.45], [hem + 0.001, -0.002, 0.6], [hem + 0.003, 0.0, 0.85]]
+	var rows: Array = [[hem + 0.012, -0.002, 0.6], [hem + 0.001, -0.001, 0.7], [hem + 0.002, 0.0, 0.9]]
 	for y in ys:
 		if y > hem + 0.006 and y < top - 0.006:
 			var shade := 1.0
 			if absf(y - (top - 0.032)) < 0.004:
 				shade = 0.8
 			rows.append([y, 0.0, shade])
-	rows.append_array([[top - 0.034, 0.0015, 0.75], [top - 0.03, 0.0025, 0.95], [top - 0.002, 0.0025, 0.92], [top, 0.0, 0.7], [top - 0.006, -0.004, 0.5]])
+	rows.append_array([[top - 0.034, 0.001, 0.8], [top - 0.03, 0.0015, 0.95], [top - 0.002, 0.0015, 0.92], [top, 0.0, 0.75], [top - 0.006, -0.002, 0.6]])
 	var grid: Array[PackedVector3Array] = []
 	var centres := PackedVector3Array()
 	var shades := PackedFloat32Array()
@@ -688,241 +887,58 @@ func _skirt(g: Geo) -> Array:
 		centres.append(Vector3(0.0, y, _cz))
 		shades.append(row[2])
 	g.sheet(grid, centres, shades, ID_SKIRT, PART_BODY | PART_LEG | PART_UNDER, true)
-	return [ys, radii]
 
 
-## The jacket's body: from its hem to the base of her neck, open in a V above the button, then
-## the collar round the back of her neck.
-func _jacket(g: Geo, skirt: Array) -> void:
-	var L := _L
-	var hem: float = L.jacket_hem
-	var button: float = clampf(L.jacket_button, hem + 0.02, NECK_TOP - 0.04)
-	var t := _table(hem, NECK_TOP, PART_BODY | PART_SHOULDER)
-	var ys: PackedFloat32Array = t[0]
-	var radii: Array[PackedFloat32Array] = []
-	radii.assign(t[1])
-	_straighten(ys, radii, L.jacket_boxy)
-	for j in ys.size():
-		var row := radii[j]
-		for k in COLS:
-			var r: float = row[k] + L.jacket_ease
-			if not skirt.is_empty() and ys[j] < (skirt[0] as PackedFloat32Array)[-1] + 0.004:
-				r = maxf(r, _r_at(skirt[0], skirt[1], ys[j], TAU * k / COLS) + 0.0065)
-			row[k] = r
-		radii[j] = row
-	# The front's opening at each height (half-angle) and the lapel's width there.
-	var open := func(y: float) -> float:
-		if y < button:
-			return deg_to_rad(L.jacket_open) * clampf((button - y) / maxf(button - hem, 0.01), 0.0, 1.0)
-		var vx: float = L.jacket_v * clampf((y - button) / (NECK_TOP - button), 0.0, 1.0)
-		# The angle round where the ring is vx out to the side (bisected: the ring's x grows with it).
-		var lo := 0.0
-		var hi := PI * 0.6
-		for it in 14:
-			var mid := (lo + hi) / 2.0
-			if sin(mid) * _r_at(ys, radii, y, mid) < vx:
-				lo = mid
-			else:
-				hi = mid
-		return lo
-	var lapel := func(y: float) -> float:
-		return L.lapel * smoothstep(button, button + 0.07, y)
-	# Rows, hem up: the hem turned up inside, the body, then the collar standing up round the
-	# back of her neck and folding over (it tapers away into the lapels at the front). [height,
-	# radius change, shade]
-	var rows: Array = [[hem + 0.012, -0.004, 0.45], [hem + 0.001, -0.002, 0.6], [hem + 0.003, 0.0, 0.88]]
-	for y in ys:
-		if y > hem + 0.006:
-			rows.append([y, 0.0, 1.0])
-	rows.append_array([[NECK_TOP + COLLAR, 0.004, 0.85], [NECK_TOP + COLLAR - 0.007, 0.012, 0.95]])
-	var grid: Array[PackedVector3Array] = []
-	var centres := PackedVector3Array()
-	var shades := PackedFloat32Array()
-	for row: Array in rows:
-		var y: float = row[0]
-		var collar := y > NECK_TOP + 0.001
-		var ry := minf(y, NECK_TOP)
-		var a0: float = open.call(ry)
-		var lw: float = lapel.call(ry)
-		var la := minf(lw / maxf(_r_at(ys, radii, ry, a0), 0.05), (PI - a0) * 0.3)
-		# Angles round: the lapel's 3 steps each side, the rest even.
-		var angles := PackedFloat32Array()
-		var inner := SIDES - 6
-		for i in 4:
-			angles.append(a0 + la * i / 3.0)
-		for i in range(1, inner):
-			angles.append(lerpf(a0 + la, TAU - a0 - la, float(i) / inner))
-		for i in 4:
-			angles.append(TAU - a0 - la + la * i / 3.0)
-		var ring := PackedVector3Array()
-		for i in angles.size():
-			var a := angles[i]
-			var r := _r_at(ys, radii, ry, a)
-			var vy := y
-			var edge := mini(i, angles.size() - 1 - i)
-			if collar:
-				var taper := smoothstep(0.0, 0.7, minf(a - a0, TAU - a0 - a))
-				vy = NECK_TOP + (y - NECK_TOP) * taper
-				r += float(row[1]) * taper
-			else:
-				r += float(row[1])
-				# The lapels: turned back over the front, standing a little proud; the very
-				# edge rolled.
-				if la > 0.001 and edge <= 3:
-					r += 0.0035 if edge > 0 else 0.002
-			ring.append(Vector3(sin(a) * r, vy, _cz + cos(a) * r))
-		grid.append(ring)
-		centres.append(Vector3(0.0, ry, _cz))
-		shades.append(row[2])
-	g.sheet(grid, centres, shades, ID_JACKET, PART_BODY | PART_SHOULDER, false)
-	# Shade the lapels (their own vertices: the first and last 4 of each ring) a touch darker,
-	# and the edges more, as a crease.
-	var w := SIDES + 1
-	var base := g.v.size() - grid.size() * w
-	for r in grid.size():
-		for i in w:
-			var edge := mini(i, w - 1 - i)
-			if edge <= 3:
-				var c := g.col[base + r * w + i]
-				c.r *= 0.82 if edge == 0 or edge == 3 else 0.94
-				g.col[base + r * w + i] = c
-	# The button, just below the V.
-	var by := button - 0.012
-	var br := _r_at(ys, radii, by, 0.0) + 0.004
-	var bc := Vector3(0.0, by, _cz + br)
-	var path := PackedVector3Array()
-	for i in 13:
-		var a := TAU * i / 12.0
-		path.append(bc + Vector3(cos(a) * 0.006, sin(a) * 0.006, 0.0))
-	g.tube(path, 0.0022, 6, 0.9, ID_FRAME, PART_BODY)
+## A point on a lens's outline, at angle a round it (pi/2 at the top), from its centre.
+func _lens_point(a: float, side: float, w: float, h: float, e: float, cat: float) -> Vector2:
+	var ca := cos(a)
+	var sa := sin(a)
+	var ox := signf(ca) * pow(absf(ca), e) * w / 2.0
+	var oy := signf(sa) * pow(absf(sa), e) * h / 2.0
+	# Cat-eye: the outer top corner swept up and out.
+	var outward := maxf(0.0, ox * side / (w / 2.0))
+	if oy > 0.0:
+		oy += cat * 0.009 * outward * outward * (oy / (h / 2.0))
+		ox += side * cat * 0.003 * outward * (oy / (h / 2.0))
+	return Vector2(ox, oy)
 
 
-## A sleeve on side "L" or "R": rings round the arm from inside the shoulder to sleeve_len.
-func _sleeve(g: Geo, side: String) -> void:
-	var L := _L
-	var arm: Array[Vector3] = []
-	arm.assign(_arm[side])
-	var clav: Vector3 = _clav[side]
-	var along: PackedFloat32Array = _arm_s[side]
-	var bins: Dictionary = _arm_bins[side]
-	var start := -(absf(arm[0].x) - YOKE_IN) / maxf(absf((arm[0] - clav).normalized().x), 0.3)
-	var end: float = L.sleeve_len
-	var n := maxi(3, ceili((end - start) / RING) + 1)
-	var ss := PackedFloat32Array()
-	var radii: Array[PackedFloat32Array] = []
-	var frames: Array = []   # [centre, dir, u, w]
-	var masks := PackedByteArray()
-	for j in n:
-		var s := lerpf(start, end, float(j) / (n - 1))
-		ss.append(s)
-		var at := _arm_at(clav, arm, s)
-		var c := at[0]
-		var d := at[1]
-		var u := (Vector3.UP - d * d.dot(Vector3.UP)).normalized()
-		var w := d.cross(u)
-		frames.append([c, d, u, w])
-		var yoke := s < YOKE_END
-		masks.append(PART_BODY | PART_ARM if yoke else PART_ARM)
-		var cand := PackedInt32Array()
-		if yoke:
-			for yb in range(floori((c.y - 0.09) / YBIN), floori((c.y + 0.09) / YBIN) + 1):
-				cand.append_array(_ybin.get(yb, PackedInt32Array()))
-		else:
-			for bi in range(floori((s - 0.008) / ARM_BIN), floori((s + 0.008) / ARM_BIN) + 1):
-				cand.append_array(bins.get(bi, PackedInt32Array()))
-		var slab := PackedVector2Array()
-		for i in cand:
-			if yoke and not (_part[i] & (PART_BODY | PART_ARM)):
-				continue
-			if not yoke and absf(along[i] - s) > 0.008:
-				continue
-			var q := _pts[i] - c
-			if absf(q.dot(d)) > 0.008:
-				continue
-			var p2 := Vector2(q.dot(w), q.dot(u))
-			if p2.length() < (YOKE_R if yoke else 0.11):
-				slab.append(p2)
-		radii.append(_hull_radii(Geometry2D.convex_hull(slab), Vector2.ZERO, SLEEVE_SIDES) if slab.size() >= 3 else PackedFloat32Array())
-	for j in n:
-		if radii[j].is_empty():
-			for d in range(1, n):
-				if j + d < n and not radii[j + d].is_empty():
-					radii[j] = radii[j + d].duplicate()
-					break
-				if j - d >= 0 and not radii[j - d].is_empty():
-					radii[j] = radii[j - d].duplicate()
-					break
-	if radii[0].is_empty():
-		return
-	_straighten(ss, radii, 1.0)
-	var ease: float = L.jacket_ease * 0.8
-	# Rows, shoulder out: the body, then the cuff turned in. [index, radius change, shade]
-	var rows: Array = []
-	for j in n:
-		rows.append([j, ease, 1.0 if j < n - 2 else 0.85])
-	rows.append_array([[n - 1, ease - 0.003, 0.6, -0.002], [n - 1, ease - 0.004, 0.45, -0.014]])
-	var grid: Array[PackedVector3Array] = []
-	var centres := PackedVector3Array()
-	var shades := PackedFloat32Array()
-	for row: Array in rows:
-		var j: int = row[0]
-		var f: Array = frames[j]
-		var c: Vector3 = f[0] + (f[1] as Vector3) * (float(row[3]) if row.size() > 3 else 0.0)
-		var ring := PackedVector3Array()
-		for i in SLEEVE_SIDES + 1:
-			var k := i % SLEEVE_SIDES
-			var a := TAU * k / SLEEVE_SIDES
-			var r: float = radii[j][k] + float(row[1])
-			ring.append(c + ((f[3] as Vector3) * sin(a) + (f[2] as Vector3) * cos(a)) * r)
-		grid.append(ring)
-		centres.append(c)
-		shades.append(row[2])
-	var row_masks := PackedByteArray()
-	for row: Array in rows:
-		row_masks.append(masks[row[0]])
-	g.sheet(grid, centres, shades, ID_JACKET, PART_ARM, true, row_masks)
-
-
-## The glasses: two rims, a bridge and the temples back over her ears (the frame into g), and
-## the lenses (into lens). All on her head bone.
-func _glasses(g: Geo, lens: Geo) -> void:
+## The glasses: rims (as far round as rim_cover), a bridge and the temples back over her ears
+## (into frame), and the lenses (into lens). All on her head bone.
+func _glasses(frame: Geo, lens: Geo) -> void:
 	var L := _L
 	var w: float = L.lens_w
 	var h: float = L.lens_h
 	var yc: float = 1.712 + L.glasses_up
 	var z0: float = 0.089 + L.glasses_fwd
 	var rim: float = L.rim
+	var e := lerpf(0.2, 1.0, L.lens_round)   # (the outline's power: low is square, 1 an oval)
+	var cover: float = L.rim_cover
 	var front := func(x: float) -> float:
 		return z0 - 1.6 * x * x   # wrapped a little round her face
 	for side: float in [1.0, -1.0]:
 		var cx: float = side * L.lens_apart / 2.0
-		var outline := PackedVector3Array()
-		var inner := PackedVector3Array()
-		for i in 33:
-			var a := TAU * (i % 32) / 32.0
-			var ca := cos(a)
-			var sa := sin(a)
-			var ox := signf(ca) * pow(absf(ca), 0.6) * w / 2.0
-			var oy := signf(sa) * pow(absf(sa), 0.6) * h / 2.0
-			# Cat-eye: the outer top corner swept up and out.
-			var outward := maxf(0.0, ox * side / (w / 2.0))
-			if oy > 0.0:
-				oy += L.cat_eye * 0.009 * outward * outward * (oy / (h / 2.0))
-				ox += side * L.cat_eye * 0.003 * outward * (oy / (h / 2.0))
-			var x := cx + ox
-			outline.append(Vector3(x, yc + oy, front.call(x)))
-			var shrink := 1.0 - rim / minf(w, h) * 1.2
-			var xi := cx + ox * shrink
-			inner.append(Vector3(xi, yc + oy * shrink, front.call(xi) - 0.0005))
-		g.tube(outline, rim, 6, 1.0, ID_FRAME, 0)
-		# The lens: a fan.
+		# The rim: from the top centre round both ways, as far as cover (all round: closed).
+		if cover > 0.02:
+			var path := PackedVector3Array()
+			var steps := maxi(2, ceili(32 * cover))
+			for i in steps + 1:
+				var a := PI / 2.0 - cover * PI + TAU * cover * i / steps
+				if cover >= 0.999 and i == steps:
+					a = PI / 2.0 - PI   # (exactly the first point: a closed loop)
+				var o := _lens_point(a, side, w, h, e, L.cat_eye)
+				path.append(Vector3(cx + o.x, yc + o.y, front.call(cx + o.x)))
+			frame.tube(path, rim, 6, 1.0, 0.0, 0)
+		# The lens: a fan, inside the rim.
+		var shrink := 1.0 - rim / minf(w, h) * 1.2
 		var c := lens.add(Vector3(cx, yc, front.call(cx) - 0.0005), Vector3.BACK, Vector2.ZERO, 1.0, 0.0, 0)
 		var first := lens.v.size()
-		for p in inner:
-			lens.add(p, Vector3.BACK, Vector2.ZERO, 1.0, 0.0, 0)
+		for i in 33:
+			var o := _lens_point(TAU * (i % 32) / 32.0, side, w, h, e, L.cat_eye) * shrink
+			lens.add(Vector3(cx + o.x, yc + o.y, front.call(cx + o.x) - 0.0005), Vector3.BACK, Vector2.ZERO, 1.0, 0.0, 0)
 		for i in 32:
 			lens.tri(c, first + i, first + i + 1)
-		# The temple: from the rim's outer edge back along the side of her head, then down
+		# The temple: from the lens's outer edge back along the side of her head, then down
 		# behind the ear.
 		var hx: float = cx + side * (w / 2.0 + rim * 0.5)
 		var hy: float = yc + h * 0.28
@@ -935,7 +951,7 @@ func _glasses(g: Geo, lens: Geo) -> void:
 		var last := temple[-1]
 		temple.append(last + Vector3(-side * 0.003, -0.012, -0.01))
 		temple.append(last + Vector3(-side * 0.007, -0.03, -0.008))
-		g.tube(temple, rim * 0.9, 5, 0.9, ID_FRAME, 0)
+		frame.tube(temple, rim * 0.9, 5, 0.9, 0.0, 0)
 	# The bridge: an arch over her nose between the lenses' inner tops.
 	var bx: float = L.lens_apart / 2.0 - w / 2.0 * 0.95
 	var by := yc + h * 0.2
@@ -944,7 +960,7 @@ func _glasses(g: Geo, lens: Geo) -> void:
 		var t := float(i) / 6.0
 		var x := lerpf(-bx, bx, t)
 		bridge.append(Vector3(x, by + sin(t * PI) * 0.004, front.call(x) + sin(t * PI) * 0.002))
-	g.tube(bridge, rim * 0.85, 5, 1.0, ID_FRAME, 0)
+	frame.tube(bridge, rim * 0.85, 5, 1.0, 0.0, 0)
 
 
 ## How far the side of her head reaches (|x|) at height y and depth z.
@@ -959,8 +975,8 @@ func _head_width(y: float, z: float) -> float:
 	return best
 
 
-## The finished mesh: each vertex skinned like the nearest few of her skin's vertices in its
-## parts (or to her head bone).
+## The finished mesh's arrays (empty if there's nothing): each vertex skinned by its own
+## weights, to her head bone, or like the nearest few of her skin's vertices in its parts.
 func _commit(g: Geo) -> Array:
 	if g.idx.is_empty():
 		return []
@@ -968,20 +984,22 @@ func _commit(g: Geo) -> Array:
 	var vw := PackedFloat32Array()
 	vb.resize(g.v.size() * 4)
 	vw.resize(g.v.size() * 4)
+	var bones := PackedInt32Array()
+	var weights := PackedFloat32Array()
 	for i in g.v.size():
-		if g.mask[i] == 0:
-			vb[i * 4] = _head_bind
-			vw[i * 4] = 1.0
-			continue
-		var acc := _weights_near(g.v[i], g.mask[i])
-		var keys := acc.keys()
-		keys.sort_custom(func(a: int, b: int) -> bool: return acc[a] > acc[b])
-		var sum := 0.0
-		for k in mini(4, keys.size()):
-			sum += acc[keys[k]]
-		for k in mini(4, keys.size()):
-			vb[i * 4 + k] = keys[k]
-			vw[i * 4 + k] = acc[keys[k]] / sum
+		match g.mask[i]:
+			OWN_WEIGHTS:
+				for k in 4:
+					vb[i * 4 + k] = g.eb[i * 4 + k]
+					vw[i * 4 + k] = g.ew[i * 4 + k]
+			0:
+				vb[i * 4] = _head_bind
+				vw[i * 4] = 1.0
+			_:
+				_top4(_weights_near(g.v[i], g.mask[i]), bones, weights)
+				for k in 4:
+					vb[i * 4 + k] = bones[k]
+					vw[i * 4 + k] = weights[k]
 	var arr := []
 	arr.resize(Mesh.ARRAY_MAX)
 	arr[Mesh.ARRAY_VERTEX] = g.v

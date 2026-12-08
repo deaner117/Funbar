@@ -159,9 +159,9 @@ src/characters/    The people who live here (all from models/, see CREDITS.md)
   secret_guest.gd  A guest standing in the secret room (models/npcobserver, a Character
                    Creator rig) playing the model's own posing clip, drawn and animated only
                    while the room can be seen; made by secret_room.gd; local only
-  guest_outfit.gd  The secret room guest's miniskirt, suit jacket and glasses: built in code
-                   round her body, skinned to her skeleton, fitted on a worker thread; every
-                   size and colour on the Tune page ("Guest outfit")
+  guest_outfit.gd  The secret room guest's sheer shirt, miniskirt and glasses: built in code
+                   round her body, skinned to her skeleton, fitted on a worker thread; all of it
+                   (see-through, net, sizes, colours) on the Tune page ("Guest outfit")
   gaze.gd          Where an NPC looks: newcomers first, then people, other guests and spots in
                    turn
 
@@ -1955,23 +1955,36 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    to be lined with a wall-to-wall bookshelf on one long wall and a wine and whisky cellar on
    the other, bottles lying in racks as they're kept, or in glass display cases.
    - **The outfit** (`guest_outfit.gd`, made by `secret_guest.gd`): built in code in her bind
-     pose and skinned to her own skeleton (each vertex weighted like the nearest 6 vertices of
-     the skin it covers: the skirt her hips and legs, the jacket her body, the sleeves her arms),
-     so it follows her clip, any bone posed later and any new clip with nothing to do per frame.
-     The skirt and jacket are rings that follow her convex outline at each height plus an ease,
-     straightened up and down between her fullest points (fully for the skirt, "Jacket: boxy"
-     for the jacket); the skirt flares; the jacket stays outside the skirt, opens in a V from its
-     single button (its edge solved by bisection: a fixed-point guess oscillated and left holes)
-     and a little below it, with lapels and a collar that tapers into them. Her arm mesh covers
-     her shoulders and the top of her chest, so the jacket's outline takes in its vertices near
-     the shoulder (`PART_SHOULDER`), and each sleeve starts in along the collarbone (a yoke) so
-     the shoulder tops are covered. Rings take in her skin a ring's spacing above and below (else
-     the straight fabric between two rings cut into the slopes). The glasses ride her head bone
-     alone; their temples follow the side of her head. One mesh with one shader for the cloth
-     and the frame (vertex colour green picks skirt, jacket or frame colour), the lenses a
-     second, faint see-through one: 2 draw calls, about 10,500 triangles. Every size, position
-     and colour is on the Tune page under "Guest outfit" (`look` and `TUNE`; on/off at 0/1);
-     colours change at once, shapes refit on a `WorkerThreadPool` task (about 0.25 s on the PC)
+     pose and skinned to her own skeleton, so it follows her clip, any bone posed later and any
+     new clip with nothing to do per frame. A first try with a suit jacket (rings round her
+     body, lapels, a collar) came out too thick and its collar misbehaved; the owner asked for
+     sheer fabric that follows her body, so it's now a long-sleeved shirt:
+     - **The shirt** is her own body and arm skin lifted off it: their triangles, cut cleanly
+       (each clipped to an inside-the-shirt field) at the hem, the neckline (a V or a scoop in
+       front; over the shoulders cut by x, since a cut by height along their nearly level top
+       came out ragged) and the cuffs (by distance along the arm), moved out along their
+       normals by the ease. Each vertex keeps the bones and weights of the skin under it.
+       "Stretch over hollows" pulls it toward her convex outline at each height, so it runs
+       across between and under her breasts instead of into them.
+     - **The skirt** is rings that follow her convex outline at each height plus an ease,
+       straightened up and down between her fullest points, flaring toward the hem; each vertex
+       is weighted like the nearest 6 vertices of her hips and legs. Rings take in her skin a
+       ring's spacing above and below (else the straight fabric between two rings cut into the
+       slopes).
+     - **The fabric** is one see-through shader for both (vertex colour green says which):
+       opacity and a diamond net (hole size, cells per metre, from none to fishnet; faded to
+       its average where a cell is a pixel or two, so it doesn't shimmer), back faces culled
+       so it's one layer of blending over her. Her lace and hair are alpha-to-coverage, which
+       draws them with the see-through things, so `render_priority` orders them: lace, then
+       the outfit, then hair and lashes (else the lace drew over the skirt from behind).
+     - **The glasses** ride her head bone alone; their temples follow the side of her head.
+       Their lenses go from square to oval ("roundness": the outline's superellipse power) and
+       the frame goes as far round them as "frame round lens" says (all, the top half
+       browline-style, or rimless). The frame is its own opaque mesh, the lenses a faint
+       see-through one.
+     3 draw calls, about 9,000 triangles. Every size, position, colour, opacity and net is on
+     the Tune page under "Guest outfit" (`look` and `TUNE`; on/off at 0/1); colours, opacity
+     and net change at once, shapes refit on a `WorkerThreadPool` task (about 0.2 s on the PC)
      and swap in when done, so neither startup nor a slider hitches; `--shots` and tests dress
      her at once. Gotcha found on the way: a `PackedInt32Array` taken out of a Dictionary is a
      copy, so appending to it there did nothing (the lookups came back empty and every vertex

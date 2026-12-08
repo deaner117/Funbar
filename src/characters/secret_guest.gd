@@ -101,6 +101,9 @@ func _dress() -> void:
 			m.alpha_scissor_threshold = 0.4
 			m.alpha_antialiasing_mode = BaseMaterial3D.ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE
 			m.cull_mode = BaseMaterial3D.CULL_DISABLED
+			# (Alpha to coverage draws them with the see-through things: the lace before her
+			# outfit, which goes over it, and her hair and lashes after, over the outfit.)
+			m.render_priority = Outfit.UNDER_PRIORITY if mname.contains("Underwear") else Outfit.OVER_PRIORITY
 		elif _matches(mname, OVERLAY):
 			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		else:
