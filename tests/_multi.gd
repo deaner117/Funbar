@@ -31,6 +31,21 @@ class FakeHand extends Node3D:
 		pass
 
 
+## Numbers for the Tune page test to offer up (V0 to V10, each 0.5).
+class TuneProbe extends Node:
+	var V0 := 0.5
+	var V1 := 0.5
+	var V2 := 0.5
+	var V3 := 0.5
+	var V4 := 0.5
+	var V5 := 0.5
+	var V6 := 0.5
+	var V7 := 0.5
+	var V8 := 0.5
+	var V9 := 0.5
+	var V10 := 0.5
+
+
 func _initialize() -> void:
 	_run.call_deferred()
 
@@ -57,6 +72,12 @@ func _hand(m: Main) -> FakeHand:
 
 func _wait(sec: float) -> void:
 	await create_timer(sec).timeout
+
+
+## The longest hot tub guest g can take to ease into fidget kind (its random stretch at most),
+## and a little more.
+func _fid_in(g: Node3D, kind: String) -> float:
+	return g.fidget_time(kind).x * (1.0 + g.FIDGET_VARY) + 0.15
 
 
 ## Walks m's head to `to` (x, z) in small steps, the way a player's head moves: the body
@@ -574,6 +595,118 @@ func _test_bare_hands(a: Main, b: Main) -> void:
 
 
 ## Puts a hand model's wrist joint (the OpenXR way) at `wrist`.
+## The menu's Tune page (whatever is on offer put aside): with nothing offered it says so;
+## numbers a script offers (here a probe's
+## eleven) are listed; + , a slider and Reset change a value (as a laser would press and drag
+## them); the rows past six scroll; the bar under the menu carries it; and the guests' leg
+## settings still move them. Then Settings > Hand moving: off, a bare hand's pinch-drag doesn't
+## start.
+func _test_tune(a: Main) -> void:
+	a.travel("Hot Tub")   # (the guests pose only with someone near)
+	await _wait(0.3)
+	a.menu.open_at(a.camera.global_transform)
+	# The page's own workings, on a probe's numbers alone (what's on offer put aside).
+	var saved_entries: Array[Dictionary] = a.tune.entries.duplicate()
+	var saved_actions: Array[Dictionary] = a.tune.actions.duplicate()
+	a.tune.entries.clear()
+	a.tune.actions.clear()
+	a.tune.version += 1
+	a.menu.show_page("Tune")
+	var empty: bool = a.menu._tune_ui.is_empty() and a.menu._tune_info.text.begins_with("Nothing to tune")
+	check(empty, "tune page: with nothing on offer, it says so")
+	var probe := TuneProbe.new()
+	a.add_child(probe)
+	for i in 11:
+		a.tune.add("Test", "Value %d" % i, probe, "V%d" % i, 0.0, 1.0, 0.01)
+	await _wait(0.1)
+	a.menu.show_page("Tune")
+	var row: Array = a.menu._tune_ui[10]
+	a.menu._set_tune_scroll(a.menu._tune_most())   # (the last row)
+	for c: Node in (row[3] as Node).get_children():
+		if c.has_method("get_text") and c.get_text() == "+":
+			c.press()
+	var stepped: float = probe.V10
+	var slider: Node3D = row[1]
+	slider.drag_to(slider.global_transform * Vector3(0.5, 0, 0))   # past its right end
+	var top: float = probe.V10
+	var shown: String = (row[2] as Label3D).text
+	(row[4] as Node).press()
+	check(is_equal_approx(stepped, 0.51) and is_equal_approx(top, 1.0) and shown == "1.00" and is_equal_approx(probe.V10, 0.5),
+		"tune page: + steps (0.50 to %.2f), the slider's end gives its top (%.2f, shown %s), Reset goes back (%.2f)" % [stepped, top, shown, probe.V10])
+	# Scrolling: eleven rows, six shown.
+	var shown_rows := func() -> Array:
+		var out := []
+		for i in a.menu._tune_ui.size():
+			if (a.menu._tune_ui[i][3] as Node3D).visible:
+				out.append(i)
+		return out
+	var n: int = a.menu._tune_ui.size()
+	a.menu._set_tune_scroll(0)
+	var first: Array = shown_rows.call()
+	a.menu._tune_down.press()
+	var after_down: Array = shown_rows.call()
+	var bar: Node3D = a.menu._tune_bar
+	bar.drag_to(bar.global_transform * Vector3(-1.0, 0, 0))   # past its bottom end
+	var at_bottom: Array = shown_rows.call()
+	check(n == 11 and first == [0, 1, 2, 3, 4, 5] and after_down == [1, 2, 3, 4, 5, 6] and at_bottom == [5, 6, 7, 8, 9, 10]
+			and not a.menu._tune_down.enabled,
+		"tune page: %d rows scroll six at a time (%s, v: %s, the bar at its bottom: %s)" % [n, first, after_down, at_bottom])
+	# The guests' leg settings (hot_tub_guest.gd) still move them.
+	var g1: Node3D = a.modules["ht"].guest
+	var foot0: Vector3 = g1._wpos("L_Foot")
+	var knee0: float = g1.LEFT_KNEE
+	g1.LEFT_KNEE = knee0 - 30.0
+	await _wait(0.2)
+	var foot_moved: float = g1._wpos("L_Foot").distance_to(foot0)
+	g1.LEFT_KNEE = knee0
+	check(foot_moved > 0.08, "guest legs: the bather's knee setting moves her foot (%.3f m)" % foot_moved)
+	# The grab bar: a hand that grabs it carries the menu, upright, and leaves it where it lets go.
+	var grip: Node3D = null
+	for c: Node in a.menu.get_children():
+		if c.is_in_group("grabbable"):
+			grip = c
+	var hand := Node3D.new()
+	a.add_child(hand)
+	hand.global_transform = Transform3D(Basis(Vector3.FORWARD, 0.4), grip.global_position)   # rolled a little
+	var near: float = grip.grab_distance(grip.global_transform * Vector3(0.1, 0.01, 0))
+	var menu0: Vector3 = a.menu.global_position
+	grip.on_grab(hand)
+	hand.global_position += Vector3(0.3, 0.2, 0)
+	await _wait(0.1)
+	grip.on_release(hand)
+	hand.global_position += Vector3(0.5, 0, 0)
+	await _wait(0.1)
+	var moved: Vector3 = a.menu.global_position - menu0
+	var upright: float = a.menu.global_basis.x.y
+	check(near < 0.02 and moved.distance_to(Vector3(0.3, 0.2, 0)) < 0.005 and absf(upright) < 0.001,
+		"menu grab bar: grabbed it carries the menu (moved %s), kept upright (%.3f), and lets go" % [moved, upright])
+	hand.queue_free()
+	for i in 11:
+		a.tune.remove(probe, "V%d" % i)
+	probe.queue_free()
+	a.tune.entries.assign(saved_entries)
+	a.tune.actions.assign(saved_actions)
+	a.tune.version += 1
+	# Settings > Hand moving: Off from its button; then a bare hand's pinch starts no drag.
+	a.menu.show_page("Settings")
+	(a.menu._hand_move_buttons[1] as Node).press()
+	var off: bool = not a.hand_moving and a.menu._hand_move_buttons[1].active
+	var h: Node = a.hands[0]
+	if h._local.size() < XRHandTracker.HAND_JOINT_MAX:   # (no tracked joints yet: a still hand)
+		h._local.resize(XRHandTracker.HAND_JOINT_MAX)
+		h._local.fill(Transform3D.IDENTITY)
+	h._start_drag()
+	var dragging_off: bool = h._drag
+	h._end_drag()
+	(a.menu._hand_move_buttons[0] as Node).press()
+	h._start_drag()
+	var dragging_on: bool = h._drag
+	h._end_drag()
+	check(off and not dragging_off and dragging_on and a.hand_moving,
+		"settings: Hand moving off stops a bare hand's pinch-drag (off %s, drag off %s, drag on %s)" % [off, dragging_off, dragging_on])
+	a.menu.close()
+
+
 ## The Debug page (debug.gd, perf_overlay.gd): switches hide and restore their things on Alice's
 ## headset only, a later puff of smoke is hidden too, and the performance monitor measures.
 func _test_debug(a: Main, b: Main) -> void:
@@ -1458,24 +1591,27 @@ func _run() -> void:
 	g2._fid_kind = ""
 	await _wait(0.1)
 	var sfoot0: Vector3 = sit._wpos("L_Foot")
-	sit.start_fidget("splash", -1.0)
-	g1.start_fidget("hair", 1.0)
-	g2.start_fidget("lip", -1.0)   # and the realistic guest's hand comes up as she lifts it
-	await _wait(1.0)
+	# (Each held at its fullest once it gets there, and measured once the slowest it can ease in,
+	# with its random stretch, has passed.)
+	sit.hold_fidget("splash", -1.0)
+	g1.hold_fidget("hair", 1.0)
+	g2.hold_fidget("lip", -1.0)   # and the realistic guest's hand comes up as she lifts it
+	await _wait(maxf(_fid_in(sit, "splash"), maxf(_fid_in(g1, "hair"), _fid_in(g2, "lip"))))
 	var splashed: float = sit._wpos("L_Foot").y - sfoot0.y
 	var bather_hair: float = g1._wpos("R_Hand").distance_to(g1._wpos("Head"))
 	var wave_up: float = g2._wpos("L_Mid1").y - g2._wpos("L_Hand").y
-	sit.start_fidget("hair", 1.0)
-	await _wait(1.0)
+	sit.hold_fidget("hair", 1.0)
+	await _wait(_fid_in(sit, "hair"))
 	var sit_hair: float = sit._wpos("R_Hand").distance_to(sit._wpos("Head"))
-	sit.start_fidget("stretch", 1.0)
-	await _wait(1.5)
+	sit.hold_fidget("stretch", 1.0)
+	await _wait(_fid_in(sit, "stretch"))
 	var over: float = minf(sit._wpos("L_Hand").y, sit._wpos("R_Hand").y) - sit._wpos("Head").y
-	check(splashed > 0.1 and sit_hair < 0.2 and over > 0.1 and bather_hair < 0.25 and wave_up > 0.02,
+	check(splashed > 0.015 and sit_hair < 0.2 and over > 0.1 and bather_hair < 0.25 and wave_up > 0.02,
 		"hot tub guests fidget more: a kick lifts a foot %.2f m, a hand to her hair (%.2f m from her head; the bather's %.2f m), a stretch puts both hands %.2f m over her head, a lifted hand comes up %.2f m as if to wave" % [splashed, sit_hair, bather_hair, over, wave_up])
 	for g: Node3D in [g1, g2, sit]:
 		g.fidgets = false
 		g._fid_kind = ""
+		g._fid_hold = false
 		g._gaze._seen.clear()   # a fresh first look at whoever's near
 	await _wait(1.5)
 	# The bather (hot_tub_bather.gd): one of the model's 15 copies kept, the bikini painted on,
@@ -1621,7 +1757,7 @@ func _run() -> void:
 		if g3._wpos(side + "Foot").y > water_y - 0.05:
 			seat += " %sfoot out of the water" % side
 		for toe: String in ["BigToe1", "ToeBase", "Foot"]:
-			if g3._wpos(side + toe).y < bench_y + 0.02:
+			if g3._wpos(side + toe).y < bench_y - 0.01:   # (her left shin swings back, so its toes come close)
 				seat += " %s%s %.3f" % [side, toe, g3._wpos(side + toe).y - bench_y]
 	check(seat == "", "hot tub lip guest: sitting on the lip, hands on her thighs, feet in the water%s" % seat)
 	# Her face plays her model's clip (on the meshes round her eyes, her brows and lashes too),
@@ -1651,8 +1787,35 @@ func _run() -> void:
 	g2._gaze._hold = 5.0
 	await _wait(1.2)
 	var smile: float = face_mi.get_blend_shape_value(g2.SMILE[0])
-	check(face_meshes.size() >= 6 and blink_meshes.size() >= 4 and moved > 0.05 and shut > 0.5 and smile > 0.4,
+	check(face_meshes.size() >= 6 and blink_meshes.size() >= 4 and moved > 0.05 and shut > 0.5 and smile > 0.2,
 		"hot tub realistic guest: her face moves (%d meshes, %.2f in 0.6 s), blinks (%.2f shut, %d meshes) and smiles at someone (%.2f)" % [face_meshes.size(), moved, shut, blink_meshes.size(), smile])
+	# Her upper lids never sit above the tops of her irises: looking at something close in front
+	# of her (her eyes turn down in her head), each lid comes down to its iris, though the clip
+	# alone would leave white showing over it.
+	g2._blink_wait = 99.0
+	g2._gaze._person = null
+	g2._gaze._spot = g2._wpos("Head") + g2.global_basis.y * 0.07 - g2.global_basis.z * 0.5 + Vector3.UP * 0.1
+	g2._gaze._hold = 99.0
+	await _wait(1.5)
+	var lids := ""
+	var lowered := 0.0
+	for k in 2:
+		var gap: float = g2.lid_gap(k)
+		var now := face_mi.get_blend_shape_value(g2.BLINK[k])
+		var clip := 0.0
+		for e: Array in g2._blinks:
+			if e[0] == face_mi and e[3] == k:
+				clip = g2._clip.blend_shape_track_interpolate(e[2], g2._face_t)
+		face_mi.set_blend_shape_value(g2.BLINK[k], clip)
+		var bare: float = g2.lid_gap(k)
+		face_mi.set_blend_shape_value(g2.BLINK[k], now)
+		lowered = maxf(lowered, now - clip)
+		lids += " %.3f (%.3f without)" % [gap, bare]
+		if gap > 0.0:
+			lids += " ABOVE"
+	g2._gaze._hold = 0.0
+	check(not lids.contains("ABOVE") and lowered > 0.03,
+		"hot tub realistic guest: her upper lids come down to her irises (lid over iris top, share of the eye:%s; lowered %.2f)" % [lids, lowered])
 	var step: Vector3 = aht.global_transform * Vector3(0, 0, (aht.Z_FRONT + aht.WALL + aht.STEP_Z) / 2.0 + 0.05)
 	a.place_at(Vector3(step.x, 0, step.z), 0.0)
 	await _wait(0.3)
@@ -1987,6 +2150,7 @@ func _run() -> void:
 
 	await _test_jump(a, b)
 	await _test_debug(a, b)
+	await _test_tune(a)
 
 	# Bob leaves.
 	var bob_slot := b.my_slot

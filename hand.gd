@@ -55,6 +55,8 @@ var _laser: MeshInstance3D
 var _dot: MeshInstance3D
 var _anchor: MeshInstance3D
 var _hover: Node = null
+var _hover_at := Vector3.ZERO   # where the laser meets _hover
+var _slider: Node3D = null      # a slider being dragged (trigger held since pressing it)
 var _samples: Array = []   # [time_s, grab point]
 var _trigger := false
 var _grip := false
@@ -247,6 +249,8 @@ func _pinch_point() -> Vector3:
 
 
 func _start_drag() -> void:
+	if main and not main.get("hand_moving"):
+		return   # (Settings > Hand moving: off)
 	_drag = true
 	_drag_from = _pinch_point()
 	_stick = Vector2.ZERO
@@ -292,6 +296,9 @@ func _physics_process(_delta: float) -> void:
 			held.on_trigger(self)
 		elif _hover and _hover.has_method("press") and _hover.press():
 			buzz(0.25, 0.03)
+			if _hover.has_method("drag_to"):
+				_slider = _hover
+				_slider.drag_to(_hover_at)
 		elif hand_tracked:
 			if _palm_to_face():
 				menu_pressed.emit()
@@ -299,6 +306,7 @@ func _physics_process(_delta: float) -> void:
 				_start_drag()
 	elif _trigger and t < LET_GO:
 		_trigger = false
+		_slider = null
 		_end_drag()
 	if _drag:
 		if hand_tracked and held == null:
@@ -322,6 +330,19 @@ func _physics_process(_delta: float) -> void:
 
 func _update_laser() -> void:
 	_hover = null
+	if _slider and (not is_instance_valid(_slider) or not _slider.is_visible_in_tree()):
+		_slider = null
+	if _slider:
+		# Dragging a slider: the laser goes on to where it meets the slider's plane, even off its
+		# ends (the value just stops there).
+		var n := _slider.global_basis.z
+		var dir := -global_transform.basis.z
+		var den := dir.dot(n)
+		if absf(den) > 0.05:
+			var at := global_position + dir * ((_slider.global_position - global_position).dot(n) / den)
+			_slider.drag_to(at)
+			_show_laser(at)
+			return
 	var hit := {}
 	if held == null and not _drag and is_tracked():
 		var from := global_position
@@ -333,11 +354,16 @@ func _update_laser() -> void:
 		_dot.visible = false
 		return
 	_hover = hit.collider
+	_hover_at = hit.position
 	if _hover.has_method("hover"):
 		_hover.hover()
-	var length := global_position.distance_to(hit.position)
+	_show_laser(hit.position)
+
+
+func _show_laser(to: Vector3) -> void:
+	var length := global_position.distance_to(to)
 	_laser.visible = true
 	_laser.scale = Vector3(1, length, 1)
 	_laser.position = Vector3(0, 0, -length / 2.0)
 	_dot.visible = true
-	_dot.global_position = hit.position
+	_dot.global_position = to

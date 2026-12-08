@@ -266,7 +266,11 @@ func bar_config() -> Dictionary:
 		homes.append(Vector3(0.7 - i * 0.28, 0.945, -0.45))
 	return {"prefix": "bt2", "walk": Vector2(-0.6, 0.45), "serve": Vector2(0.66, 1.112),
 		"customers": Vector2(0.85, 2.6), "drink_homes": homes, "layers": Kit.VIS_OUTDOOR | Kit.VIS_BAR_FILL,
-		"order_button": true}
+		"order_button": true,
+		# Her resting pose (set on the headset; see bartender.gd).
+		"LOW_BACK": -1.0, "UP_BACK": -10.0, "HEAD_DOWN": 4.0, "SHOULDER_LIFT": -2.5,
+		"SHOULDER_FWD": 6.0, "ARM_OUT": 0.04, "ARM_FWD": -0.18, "FORE_DOWN": 0.33,
+		"FORE_IN": 0.07, "HAND_UP": 11.0, "HAND_IN": 35.0, "HAND_ROLL": 57.0}
 
 
 # ---------------------------------------------------------------- shape

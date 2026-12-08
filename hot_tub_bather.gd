@@ -17,7 +17,18 @@ extends "res://hot_tub_sitter.gd"
 
 const BATHER_SCENE := "res://models/hottub4/realistic_character_model_14_anims.glb"
 const KEEP := "Armature_133"    # the copy kept (its meshes are "Body", "HairFace", "Scalp")
-const BIKINI := Color(0.86, 0.3, 0.33)
+## Her eyeballs are painted on her body's image (2048 x 1024 px): the iris there, its own average
+## brightness (0.153), and her iris colour, a soft grey-blue (see hot_tub_guest.gd TEAL_EYES; the
+## face and hair image has only the sockets).
+const IRIS_BATHER := {"px": Vector2(2048, 1024), "c": Vector2(1546, 888.5), "r": 47.0}
+const IRIS_BATHER_MEAN := 0.153
+const BATHER_EYES := Vector3(0.535, 0.2, 0.3)   # hue, saturation, brightness (set on the headset)
+## Her fidgets ([kind, side], picked at random; see hot_tub_guest.gd TEAL_FIDGETS).
+const BATHER_FIDGETS := [["lip", -1.0], ["thigh", 1.0], ["kick", -1.0], ["kick", 1.0], ["hair", 1.0]]
+## Her fidgets' timing (seconds: into it, held, back out; see hot_tub_guest.gd TEAL_TIMES).
+const BATHER_TIMES := {"lip": Vector3(0.65, 0.75, 0.75), "thigh": Vector3(1.0, 2.8, 2.0),
+	"kick": Vector3(0.65, 4.5, 0.75), "hair": Vector3(1.2, 0.8, 2.0)}
+const BIKINI := Color(0.9, 0.8748, 0.27)   # (hue 0.16, saturation 0.7, value 0.9: set on the headset)
 ## Mixamo bone name (without "mixamorig_", the side and the number) -> the name used here.
 const ALIASES := {
 	"Hips": "Hip", "Spine": "Waist", "Spine1": "Spine01", "Spine2": "Spine02",
@@ -35,9 +46,13 @@ const FINGER_BEND := {"Index": [0.30, 0.32, 0.13], "Middle": [0.35, 0.42, 0.19],
 ## How far her hand on the lip bends down at the wrist (radians; hot_tub_guest.gd's DROOP): less
 ## than the teal guest's, so her hand stays near the forearm's line with the thumb along it.
 const BATHER_DROOP := 0.15
-## How much further her feet point (radians) than _bench_legs leaves them, so her ankles aren't
-## flexed.
-const TOE_POINT := 0.32
+## Her legs (degrees; set on the headset's Tune page): the leg settings hot_tub_guest.gd
+## declares (LEFT_HIP and the rest), which _legs_on_bench poses.
+const LEGS := {
+	"LEFT_HIP": 24.0, "RIGHT_HIP": 12.5, "LEFT_KNEE": 45.0, "RIGHT_KNEE": 100.0,
+	"KNEES_APART": -2.5, "TOE_POINT": 28.0,
+	"LEFT_HIP_TWIST": 10.0, "RIGHT_HIP_TWIST": 3.0, "LEFT_FOOT_OUT": -13.0, "RIGHT_FOOT_OUT": -20.0,
+}
 ## Bones whose vertices are never painted (arms and head).
 const UNPAINTED := ["Arm", "ForeArm", "Hand", "Head"]
 
@@ -46,6 +61,9 @@ func setup(seat: Transform3D, tub: Node3D) -> void:
 	global_transform = seat
 	_tub = tub
 	droop = BATHER_DROOP
+	_fid_times = BATHER_TIMES
+	for k: String in LEGS:
+		set(k, LEGS[k])
 	_thigh_top = 0.10  # her hand flat on her thigh, clear of it (tests/_multi.gd checks)
 	var ps := load(BATHER_SCENE) as PackedScene
 	if ps == null:
@@ -138,18 +156,23 @@ uniform float hip_w;    // half the hips' width there
 
 varying vec4 rp;        // rest-pose position (y up, front -z); w 0 where never painted
 
-const float STRING = 0.0045;   // half the width of every string and strap
+// (Set on the headset with the Tune page.)
+const float string_w = 0.008;     // half the width of every string and strap
 // The nipples sit a little outside the bust's front-most point, so the cups are centred this far
 // further out (metres).
-const float CUP_OUT = 0.01;
-const float CUP_SCALE = 0.85;   // cup width against the first, smaller cut
-const float CUP_BULGE = 0.01;  // how far the outer side of each cup bows out (metres)
+const float cup_out = 0.005;
+const float cup_scale = 0.9;     // cup width against the first, smaller cut
+const float cup_bulge = 0.015;   // how far the outer side of each cup bows out (metres)
+const float string_drop = 0.006;  // the hip string, this far below the old bottoms' top at the side
+const float panel_low = 0.004;    // the bottoms' panels reach this far below the crotch
+const float front_w = 0.6;        // the front panel's width at the string (a share of the hips')
+const float back_w = 0.1;         // the back panel's
 
 void vertex() {
 	rp = CUSTOM0;
 	// Under the fabric the nipples flatten: push the skin in a few millimetres right round the
 	// bust's front-most points.
-	float d = length(vec2(abs(CUSTOM0.x) - CUP_OUT, CUSTOM0.y) - apex.xy);
+	float d = length(vec2(abs(CUSTOM0.x) - cup_out, CUSTOM0.y) - apex.xy);
 	VERTEX -= NORMAL * 0.001 * smoothstep(0.03, 0.0, d) * CUSTOM0.w * step(CUSTOM0.z, mid_z);
 }
 
@@ -172,7 +195,7 @@ float tri(vec2 p, vec2 a, vec2 b, vec2 c, float bulge) {
 	float d2 = e2.x * (p.y - c.y) - e2.y * (p.x - c.x);
 	return min(d0, min(d1, d2));
 }
-
+""" + IRIS_GLSL + """
 void fragment() {
 	vec3 p = rp.xyz;
 	vec2 q = vec2(abs(p.x), p.y);
@@ -182,35 +205,35 @@ void fragment() {
 	// and one trim, and join without seams.
 	// Top: a string band right round under the bust; a triangle cup over each breast; halter
 	// strings from the cups' points up the sides of the neck and round the back of it.
-	float d = STRING - abs(p.y - (band_y + 0.002));
+	float d = string_w - abs(p.y - (band_y + 0.002));
 	float ry = apex.y - band_y;
-	// Each cup is scaled CUP_SCALE across about its centre and a little less in height (its
+	// Each cup is scaled cup_scale across about its centre and a little less in height (its
 	// bottom stays on the band).
-	float cx = apex.x + CUP_OUT;
+	float cx = apex.x + cup_out;
 	float cb = band_y - 0.002;
-	vec2 c0 = vec2(cx - (apex.x - 0.012) * CUP_SCALE, cb);
-	vec2 c1 = vec2(cx + (apex.x - 0.012) * 0.68 * CUP_SCALE, cb);
-	vec2 peak = vec2(cx - 0.006 * CUP_SCALE, cb + (apex.y + ry * 0.85 - cb) * (1.0 + (CUP_SCALE - 1.0) * 0.5));
+	vec2 c0 = vec2(cx - (apex.x - 0.012) * cup_scale, cb);
+	vec2 c1 = vec2(cx + (apex.x - 0.012) * 0.68 * cup_scale, cb);
+	vec2 peak = vec2(cx - 0.006 * cup_scale, cb + (apex.y + ry * 0.85 - cb) * (1.0 + (cup_scale - 1.0) * 0.5));
 	vec2 tie = vec2(0.04, neck_y + 0.03);
 	if (front) {
-		d = max(d, tri(q, c0, c1, peak, CUP_BULGE));
-		d = max(d, STRING - seg(q, peak, tie));
+		d = max(d, tri(q, c0, c1, peak, cup_bulge));
+		d = max(d, string_w - seg(q, peak, tie));
 	}
 	if (p.z > neck_z - 0.035 && q.x < 0.065) {
-		d = max(d, STRING - abs(p.y - tie.y));
+		d = max(d, string_w - abs(p.y - tie.y));
 	}
 	// Bottoms: a string round the hips, and a small panel front and back narrowing down to the
-	// crotch (the back one a little wider).
-	float sy = hip_y - 0.025;
-	d = max(d, STRING - abs(p.y - sy));
-	float bottom = crotch_y - 0.03;
+	// crotch.
+	float sy = hip_y - string_drop;
+	d = max(d, string_w - abs(p.y - sy));
+	float bottom = crotch_y - panel_low;
 	float t = clamp((p.y - bottom) / (sy - bottom), 0.0, 1.0);
-	float wide = mix(0.02, hip_w * (front ? 0.42 : 0.55), t * t * 0.4 + t * 0.6);
-	d = max(d, min(sy + STRING - p.y, min(wide - q.x, p.y - bottom)));
+	float wide = mix(0.02, hip_w * (front ? front_w : back_w), t * t * 0.4 + t * 0.6);
+	d = max(d, min(sy + string_w - p.y, min(wide - q.x, p.y - bottom)));
 	float suit_mask = smoothstep(-f, f, d) * rp.w;
 	// A slightly darker trim along every edge.
 	float trim = mix(0.78, 1.0, smoothstep(0.0012, 0.003, d));
-	vec3 skin = texture(albedo_tex, UV).rgb;
+	vec3 skin = iris_tint(texture(albedo_tex, UV).rgb, UV);
 	ALBEDO = mix(skin, suit * trim, suit_mask);
 	ROUGHNESS = mix(0.6, 0.5, suit_mask);
 	SPECULAR = mix(0.3, 0.4, suit_mask);
@@ -304,6 +327,7 @@ func _paint_bikini(mi: MeshInstance3D, src: BaseMaterial3D) -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = sh
 	mat.set_shader_parameter("albedo_tex", src.albedo_texture)
+	_set_iris(mat, IRIS_BATHER, IRIS_BATHER_MEAN, BATHER_EYES)
 	mat.set_shader_parameter("suit", BIKINI)
 	mat.set_shader_parameter("apex", apex)
 	mat.set_shader_parameter("band_y", band_y)
@@ -340,14 +364,13 @@ func _pose(delta: float) -> void:
 	_turn("Hip", Vector3.RIGHT, 0.06)
 	_turn("Spine02", Vector3.RIGHT, -0.03 + 0.012 * sin(_t * 1.5 + 1.0))
 	for s: float in [-1.0, 1.0]:
-		_bench_legs(s, 0.08)
-		_turn(("L_" if s < 0.0 else "R_") + "Foot", Vector3.RIGHT, -TOE_POINT)
+		_legs_on_bench(s)
 	# Elbow just onto the lip's inner edge and the collarbone straight out, so the upper arm goes
 	# out to her side (about 45 degrees back) rather than straight behind her; the elbow bent so
 	# the wrist is 6 cm out over the water and the hand dangles clear of the edge.
 	_arm_on_lip(-1.0, 0.04, 0.0, -0.06)
 	_hand_on_thigh(1.0, _fid_w() if _fid_kind == "hair" else 0.0)   # now and then up to her hair
-	_fidget(delta, [["lip", -1.0], ["thigh", 1.0], ["kick", -1.0], ["kick", 1.0], ["hair", 1.0]])
+	_fidget(delta, BATHER_FIDGETS)
 	_look_around(delta)
 
 

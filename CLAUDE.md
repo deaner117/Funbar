@@ -5,7 +5,7 @@ history, the gotchas and what's next. This file is the short version.
 
 - **What**: a multiplayer social VR mansion for Meta Quest 3. Friends join with a room code and
   get voice chat, avatars with skinned hands (controllers or bare-hand tracking: pinch,
-  fist, pinch-drag to move, left palm up to pinch for the menu), a jump on A/X (onto the bars,
+  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu), a jump on A/X (onto the bars,
   tables, loungers and cornhole boards, over the balcony's railing, into the pool, out by its
   ladder), games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
@@ -31,7 +31,7 @@ history, the gotchas and what's next. This file is the short version.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `242 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `249 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
@@ -43,6 +43,10 @@ history, the gotchas and what's next. This file is the short version.
   docs/HANDOFF.md section 5).
   They hide things with `visibility_range_begin` and light distance fade, never `layers` or
   `visible`; give a new costly feature a switch (a group or list `debug.gd` reads).
+- menu > Tune: live sliders for numbers a script offers with `main.tune.add(section, label,
+  obj, "PROP", lo, hi, step)` (a float var), to tune on the headset without rebuilding; not
+  saved, the owner reads the values off the page; it scrolls, and its bar underneath moves the
+  menu (`tune.gd`, docs/HANDOFF.md section 5). Once a value is set, make it a const again.
 - Debug start spot and hot tub guests: `local.env` (git ignores it; copy `local.env.example`).
   The APK packs it, so rebuild after changing it. See docs/HANDOFF.md section 4.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.
