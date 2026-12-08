@@ -13,6 +13,7 @@ const Upstairs := preload("res://upstairs.gd")
 const HandModel := preload("res://hand_model.gd")
 const Facade := preload("res://facade.gd")
 const Mansion := preload("res://mansion.gd")
+const DiveTower := preload("res://dive_tower.gd")
 
 var server := "ws://127.0.0.1:8787"
 var passed := 0
@@ -251,6 +252,7 @@ func _test_jump(a: Main, b: Main) -> void:
 	check(eye <= Upstairs.CEIL - a.HEAD_ROOM + 0.005 and eye > Upstairs.CEIL - 0.5 and a.floor_level == top,
 		"jump: in the upper hallway her eyes stop %.2f m under the ceiling" % (Upstairs.CEIL - eye))
 	await _test_pool(a, b)
+	await _test_dive(a, b)
 	a.place_at(Vector3(0, 0, 2.0), 0.0)   # where _test_debug takes its culling baseline
 	await _wait(0.3)
 
@@ -260,9 +262,9 @@ func _test_jump(a: Main, b: Main) -> void:
 func _test_pool(a: Main, b: Main) -> void:
 	var edge := Mansion.POOL.position.x
 	var lz := Mansion.LADDER_Z
-	a.place_at(Vector3(edge - 0.8, 0, 16.0), -PI / 2.0)   # facing east, at the pool's west side
+	a.place_at(Vector3(edge - 0.8, 0, 11.8), -PI / 2.0)   # facing east, at the shallow end's west side
 	await _wait(0.3)
-	await _walk(a, Vector2(edge + 1.0, 16.0))
+	await _walk(a, Vector2(edge + 1.0, 11.8))
 	check(a.floor_level == 0.0 and a.camera.global_position.x < edge - 0.3, "pool: Alice can't walk in (stopped at x %.2f)" % a.camera.global_position.x)
 	var seen_a: int = a.modules["pl"].splashes
 	var seen_b: int = b.modules["pl"].splashes
@@ -284,7 +286,7 @@ func _test_pool(a: Main, b: Main) -> void:
 	for i in 20:
 		await physics_frame
 	check(not a.airborne() and absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005, "pool: she can't jump out")
-	await _walk(a, Vector2(edge - 1.0, 16.0))
+	await _walk(a, Vector2(edge - 1.0, 11.8))
 	check(a.camera.global_position.x > edge + 0.15 and absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005, "pool: its wall keeps her in (x %.2f)" % a.camera.global_position.x)
 	# Out by the ladder: up between its rails, an even climb, onto the coping and clear.
 	await _walk(a, Vector2(edge + 1.4, lz))
@@ -295,14 +297,148 @@ func _test_pool(a: Main, b: Main) -> void:
 	check(a.floor_level == 0.0 and not a.airborne() and a.camera.global_position.x < edge - 0.6 and even and climb.size() > 10,
 		"pool: up the ladder and out (%d steps, x %.2f)" % [climb.size(), a.camera.global_position.x])
 	# Out again, the wall round the pool is back.
-	await _walk(a, Vector2(edge - 0.9, 16.0))
-	await _walk(a, Vector2(edge + 1.0, 16.0))
+	await _walk(a, Vector2(edge - 0.9, 11.8))
+	await _walk(a, Vector2(edge + 1.0, 11.8))
 	check(a.floor_level == 0.0 and a.camera.global_position.x < edge - 0.3, "pool: once out, she can't walk back in but by the ladder")
 	# In down the ladder: no splash for walking in.
 	await _walk(a, Vector2(edge - 0.9, lz))
 	seen_a = a.modules["pl"].splashes
 	await _walk(a, Vector2(edge + 1.6, lz))
 	check(absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005 and a.modules["pl"].splashes == seen_a, "pool: she walks back in down the ladder")
+
+
+## Climbs m up `lad` hand over hand with two fake hands on its rig (they move with it, like real
+## ones): each takes hold of a rail a little under the eyes and pulls down 0.6 m, the other takes
+## hold, the first lets go. `down` reverses it (push up to climb down) until the ground. Returns
+## the feet's height each tick. The last hand still holds on.
+func _climb(m: Main, hands: Array, lad: Node, down := false) -> PackedFloat32Array:
+	var feet := PackedFloat32Array()
+	var rail_x: float = (lad.segs[0][0] as Vector3).x
+	var prev: FakeHand = null
+	for stroke in 24:
+		if (not down and m.floor_level >= lad.top - 0.25) or (down and m.floor_level <= lad.bottom + 0.001 and stroke > 0):
+			break
+		var h: FakeHand = hands[stroke % 2]
+		var side := -1.0 if stroke % 2 == 0 else 1.0
+		var y := minf(m.camera.global_position.y - (0.7 if down else 0.2), lad.top + DiveTower.OVER - 0.05)
+		h.global_position = Vector3(rail_x, y, DiveTower.LADDER_Z + side * DiveTower.LADDER_HALF)
+		m.try_grab(h)
+		if h.held != lad:
+			break
+		if prev:
+			m.release(prev)
+		prev = h
+		for i in 30:
+			h.position.y += 0.02 if down else -0.02
+			await physics_frame
+			feet.append(m.floor_level)
+	return feet
+
+
+## The diving tower: up its ladders hand over hand (letting go halfway drops you, and you can
+## climb back down), off the 20 ft platform into the deep end (under, then floating up to tread
+## water), swimming to the shallow end, and off the 6 ft springboard.
+func _test_dive(a: Main, b: Main) -> void:
+	var low: Node = a.mansion.ladders[0]
+	var high: Node = a.mansion.ladders[1]
+	var h1 := FakeHand.new()
+	var h2 := FakeHand.new()
+	a.origin.add_child(h1)
+	a.origin.add_child(h2)
+	var lz := DiveTower.LADDER_Z
+	var foot := Vector3(DiveTower.DECK.position.x - 0.45, 0, lz)
+	# Let go halfway up: she falls back down.
+	a.place_at(foot, -PI / 2.0)   # facing east, at the first ladder
+	await _wait(0.3)
+	var h := h1
+	h.global_position = Vector3((low.segs[0][0] as Vector3).x, a.camera.global_position.y - 0.2, lz - DiveTower.LADDER_HALF)
+	a.try_grab(h)
+	for i in 30:
+		h.position.y -= 0.02
+		await physics_frame
+	var half := a.floor_level
+	a.release(h)
+	await _wait(0.8)
+	check(h1.held == null and half > 0.5 and a.floor_level == 0.0 and not a.climbing() and not a.airborne(),
+		"dive: Alice pulls herself %.2f m up the ladder, lets go and drops back down" % half)
+	# Up the first ladder to the 6 ft deck.
+	var feet := await _climb(a, [h1, h2], low)
+	var steady := true
+	for i in range(1, feet.size()):
+		steady = steady and feet[i] >= feet[i - 1] - 0.0001
+	var held_on := a.climbing() and not a.airborne()
+	a.release(h1)
+	a.release(h2)
+	await _wait(0.5)
+	var ac := a.camera.global_position
+	check(held_on and steady and absf(a.floor_level - DiveTower.LOW) < 0.005 and not a.climbing() and not a.airborne() and ac.x > DiveTower.DECK.position.x + 0.2,
+		"dive: hand over hand up to the 6 ft deck (%d ticks), lets go at the top and steps on (x %.2f)" % [feet.size(), ac.x])
+	var bh: float = b.avatars[a.my_slot].head_position().y
+	check(absf(bh - DiveTower.LOW - 1.6) < 0.06, "dive: Bob sees her up on the deck (head %.2f m)" % bh)
+	# Back down: hold the top of the rails, push off the deck, then push up hand over hand.
+	h = h1
+	h.global_position = Vector3((low.segs[0][0] as Vector3).x, a.camera.global_position.y - 0.7, lz - DiveTower.LADDER_HALF)
+	a.try_grab(h)
+	for i in 35:
+		h.global_position += Vector3(0.02, 0, 0)   # (east: she moves west, out over the ladder)
+		await physics_frame
+	await _climb(a, [h2, h1], low, true)
+	a.release(h1)
+	a.release(h2)
+	await _wait(0.5)
+	check(a.floor_level == 0.0 and not a.airborne() and a.camera.global_position.x < DiveTower.DECK.position.x - 0.15,
+		"dive: and climbs back down to the patio (x %.2f)" % a.camera.global_position.x)
+	# Up the second ladder, from the deck to the 20 ft platform.
+	a.place_at(Vector3(DiveTower.TOP.position.x - 0.45, DiveTower.LOW, lz), -PI / 2.0)
+	await _wait(0.3)
+	await _climb(a, [h1, h2], high)
+	a.release(h1)
+	a.release(h2)
+	await _wait(0.5)
+	ac = a.camera.global_position
+	check(absf(a.floor_level - DiveTower.HIGH) < 0.005 and not a.airborne() and ac.x > DiveTower.TOP.position.x + 0.2,
+		"dive: up the second ladder to the 20 ft platform (feet %.2f m)" % a.floor_level)
+	# Off the front, into the deep end: under, then up to tread water.
+	a.place_at(Vector3(6.8, DiveTower.HIGH, DiveTower.TOP.position.y + 0.3), 0.0)   # facing north, at the edge
+	await _wait(0.3)
+	var seen_b: int = b.modules["pl"].splashes
+	var deepest := INF
+	var went_under := false
+	var air := 0
+	a.jump()
+	for i in 1200:
+		if i < 40:
+			a.origin.global_position += Vector3(0, 0, -0.025)
+		await physics_frame
+		air += 1
+		deepest = minf(deepest, a.floor_level)
+		went_under = went_under or a.modules["pl"].underwater
+		if i > 40 and not a.airborne():
+			break
+	await _wait(0.3)
+	var eyes := a.camera.global_position.y
+	var z := a.camera.global_position.z
+	check(went_under and deepest < Mansion.WATER_Y - 2.0 and deepest > Mansion.DEEP_FLOOR and not a.airborne() and absf(eyes - Mansion.WATER_Y - a.FLOAT_EYES) < 0.01
+		and z > Mansion.DEEP_Z.x and not a.modules["pl"].underwater,
+		"dive: off the 20 ft platform into the deep end: %.1f m under, then up to tread water (eyes %.2f m over it, %.1f s)" % [Mansion.WATER_Y - deepest, eyes - Mansion.WATER_Y, air / float(Engine.physics_ticks_per_second)])
+	check(b.modules["pl"].splashes == seen_b + 1 and b.modules["pl"].last_k > 0.8, "dive: a big splash for Bob too (%.2f)" % b.modules["pl"].last_k)
+	a.jump()
+	await _wait(0.2)
+	check(not a.airborne(), "dive: no jumping out of the water")
+	# Swim to the shallow end and stand.
+	await _walk(a, Vector2(5.0, 12.4))
+	check(absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005 and not a.airborne(), "dive: she swims to the shallow end and stands (feet %.2f m)" % a.floor_level)
+	# Off the springboard.
+	a.place_at(Vector3(DiveTower.BOARD_X, DiveTower.BOARD_TOP, 17.6), 0.0)
+	await _wait(0.3)
+	check(absf(a.floor_level - DiveTower.BOARD_TOP) < 0.005, "dive: on the 6 ft springboard (%.3f m)" % a.floor_level)
+	var seen_a: int = a.modules["pl"].splashes
+	await _hop(a, Vector2(0, -0.02), 40)
+	await _wait(0.3)
+	check(a.modules["pl"].splashes == seen_a + 1 and absf(a.camera.global_position.y - Mansion.WATER_Y - a.FLOAT_EYES) < 0.01,
+		"dive: off the board, splash, and up to tread water")
+	h1.queue_free()
+	h2.queue_free()
 
 
 ## Hand tracking with the controllers down, fed from fake trackers: friends see the fingers,

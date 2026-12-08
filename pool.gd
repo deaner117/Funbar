@@ -9,6 +9,7 @@ extends Node3D
 
 const Kit := preload("res://kit.gd")
 const ArcadeKit := preload("res://arcade_kit.gd")
+const Mansion := preload("res://mansion.gd")
 
 var main: Node
 ## How many splashes this headset has had, the last one's strength, and how many of them made
@@ -16,9 +17,12 @@ var main: Node
 var splashes := 0
 var last_k := -1.0
 var sprays := 0
+## Whether your eyes are under the pool's water (a blue-green veil round your head then).
+var underwater := false
 var _snd: AudioStreamPlayer3D
 var _drop_quad: QuadMesh
 var _foam_quad: QuadMesh
+var _veil: MeshInstance3D
 
 
 func _ready() -> void:
@@ -26,6 +30,42 @@ func _ready() -> void:
 	_snd.max_distance = 30.0
 	_drop_quad = _quad(0.09)
 	_foam_quad = _quad(0.5)
+
+
+func _process(_delta: float) -> void:
+	var cam: Node3D = main.camera
+	if cam == null:
+		return
+	var c := cam.global_position
+	var under := c.y < Mansion.WATER_Y and Mansion.POOL.has_point(Vector2(c.x, c.z))
+	if under == underwater:
+		return
+	underwater = under
+	if _veil == null:
+		_veil = _make_veil(cam)
+	_veil.visible = under
+
+
+## A small sphere round the camera, seen from inside, tinting everything the water's colour.
+## Made the first time you go under (after startup, so the room culling leaves it alone).
+static func _make_veil(cam: Node3D) -> MeshInstance3D:
+	var s := SphereMesh.new()
+	s.radius = 0.3
+	s.height = 0.6
+	s.radial_segments = 12
+	s.rings = 6
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_FRONT
+	m.albedo_color = Color(0.1, 0.42, 0.52, 0.55)
+	var v := MeshInstance3D.new()
+	v.mesh = s
+	v.material_override = m
+	v.layers = Kit.VIS_ALL | Kit.VIS_UPPER
+	v.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cam.add_child(v)
+	return v
 
 
 ## You went into the water at `at` falling at `speed` m/s: splash here and for everyone.

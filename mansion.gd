@@ -23,6 +23,7 @@ const Illusions := preload("res://illusions.gd")
 const HotTub := preload("res://hot_tub.gd")
 const Facade := preload("res://facade.gd")
 const Upstairs := preload("res://upstairs.gd")
+const DiveTower := preload("res://dive_tower.gd")
 
 const NAME := "SAM AND DEAN WORLDWIDE"
 const WALL_T := 0.2
@@ -31,6 +32,10 @@ const DOOR_H := 3.0
 const POOL := Rect2(2, 11, 6, 8)   # x, z, width, length
 const WATER_Y := -0.12
 const POOL_FLOOR := -1.3
+## The deep end under the diving tower (dive_tower.gd): the floor slopes from POOL_FLOOR at
+## z DEEP_Z.x down to DEEP_FLOOR at z DEEP_Z.y and stays there to the pool's south end.
+const DEEP_FLOOR := -3.8
+const DEEP_Z := Vector2(13.6, 15.0)
 ## The ladder on the pool's west side (its rails 0.5 m apart round z LADDER_Z). You walk in and
 ## out between its rails: a ramp (pool_floor) from the coping, LADDER_TOP west of the pool's
 ## edge, down to the pool's floor LADDER_FOOT east of it.
@@ -157,6 +162,9 @@ var pool_nodes: Array = []
 ## The invisible wall round the pool that stops you walking in. main turns it off while you're
 ## in the air (so you can jump in) or in the pool, and back on once you're clear of it.
 var pool_blocker: StaticBody3D
+## The diving tower's two ladders (DiveTower.Ladder: the patio to the 6 ft deck, the deck to the
+## 20 ft platform).
+var ladders: Array = []
 ## The facade's carving, which "Facade detail" off hides: its merged marble and accent meshes
 ## (columns, pilasters, mouldings, cornices, the pediment, the fan over the door) and the
 ## balusters (roof, balcony, niches), leaving the flat stone skin with its arches and the doorway.
@@ -181,6 +189,7 @@ func build() -> void:
 	_patio()
 	Upstairs.build_balcony(self)
 	_pool()
+	ladders = DiveTower.build(self)
 	_string_lights()
 	_grounds()
 	Kit.vis_layers = Kit.VIS_INDOOR
@@ -445,11 +454,14 @@ func _pivot(pos: Vector3, yaw: float) -> Node3D:
 	return n
 
 
-## How far the floor at p (x, z) is below the ground for the pool: POOL_FLOOR in it, 0 round it,
-## and between the ladder's rails a ramp from the coping down to the pool's floor (eased at both
-## ends), so walking that way takes you in or out.
+## How far the floor at p (x, z) is below the ground for the pool: POOL_FLOOR in it, sloping down
+## to DEEP_FLOOR in the deep end, 0 round it, and between the ladder's rails a ramp from the
+## coping down to the pool's floor (eased at both ends), so walking that way takes you in or
+## out. (In the deep end you float: main._float_feet.)
 static func pool_floor(p: Vector2) -> float:
-	var h := POOL_FLOOR if POOL.has_point(p) else 0.0
+	var h := 0.0
+	if POOL.has_point(p):
+		h = lerpf(POOL_FLOOR, DEEP_FLOOR, clampf((p.y - DEEP_Z.x) / (DEEP_Z.y - DEEP_Z.x), 0.0, 1.0))
 	var dz := absf(p.y - LADDER_Z)
 	var x0 := POOL.position.x - LADDER_TOP
 	var x1 := POOL.position.x + LADDER_FOOT
@@ -1497,25 +1509,37 @@ func _pool() -> void:
 	var depth := -POOL_FLOOR
 	var tile := Kit.tmat(Color(0.62, 0.86, 0.95), "tiles", 1.0, 0.3)
 	var band := Kit.tmat(Color(0.12, 0.35, 0.6), "tiles", 4.0, 0.3)
-	# Basin: floor and four walls, a band of dark tiles at the waterline.
-	_s(Kit.add_box(self, Vector3(w, 0.1, l), c + Vector3(0, POOL_FLOOR - 0.05, 0), tile, Kit.LAYER_STRUCTURE))
-	for side: Array in [[Vector3(w + 0.2, depth, 0.1), Vector3(0, -depth / 2.0, -l / 2.0 - 0.05)], [Vector3(w + 0.2, depth, 0.1), Vector3(0, -depth / 2.0, l / 2.0 + 0.05)],
-			[Vector3(0.1, depth, l), Vector3(-w / 2.0 - 0.05, -depth / 2.0, 0)], [Vector3(0.1, depth, l), Vector3(w / 2.0 + 0.05, -depth / 2.0, 0)]]:
+	# Basin: the shallow floor, a steep slope down to the deep end under the diving tower, its
+	# floor, and the walls (as deep as the deep end, but for the shallow end's), a band of dark
+	# tiles at the waterline.
+	var z0 := POOL.position.y
+	var z1 := POOL.end.y
+	_s(Kit.add_box(self, Vector3(w, 0.1, DEEP_Z.x - z0), Vector3(c.x, POOL_FLOOR - 0.05, (z0 + DEEP_Z.x) / 2.0), tile, Kit.LAYER_STRUCTURE))
+	_s(Kit.add_box(self, Vector3(w, 0.1, z1 - DEEP_Z.y), Vector3(c.x, DEEP_FLOOR - 0.05, (DEEP_Z.y + z1) / 2.0), tile, Kit.LAYER_STRUCTURE))
+	var drop := Vector2(DEEP_Z.y - DEEP_Z.x, POOL_FLOOR - DEEP_FLOOR)
+	var tilt := atan2(drop.y, drop.x)   # about x: its +z end goes down
+	var mid := Vector3(c.x, (POOL_FLOOR + DEEP_FLOOR) / 2.0, (DEEP_Z.x + DEEP_Z.y) / 2.0) - Basis(Vector3.RIGHT, tilt) * Vector3(0, 0.05, 0)
+	_s(Kit.add_box(self, Vector3(w, 0.1, drop.length()), mid, tile, Kit.LAYER_STRUCTURE, Vector3(tilt, 0, 0)))
+	var deep := -DEEP_FLOOR
+	for side: Array in [[Vector3(w + 0.2, depth, 0.1), Vector3(0, -depth / 2.0, -l / 2.0 - 0.05)], [Vector3(w + 0.2, deep, 0.1), Vector3(0, -deep / 2.0, l / 2.0 + 0.05)],
+			[Vector3(0.1, deep, l), Vector3(-w / 2.0 - 0.05, -deep / 2.0, 0)], [Vector3(0.1, deep, l), Vector3(w / 2.0 + 0.05, -deep / 2.0, 0)]]:
 		var west: bool = side[1].x < 0.0
 		_s(Kit.add_box(self, side[0], c + side[1], tile, 0 if west else Kit.LAYER_STRUCTURE))
 	# The west wall stops you but for a gap at the ladder, where its ramp takes you up and out.
 	var gap := Vector2(LADDER_Z - LADDER_HALF - 0.1, LADDER_Z + LADDER_HALF + 0.1)
 	for zr: Vector2 in [Vector2(POOL.position.y, gap.x), Vector2(gap.y, POOL.end.y)]:
-		_collider(self, Vector3(0.1, depth, zr.y - zr.x), Vector3(POOL.position.x - 0.05, -depth / 2.0, (zr.x + zr.y) / 2.0), Kit.LAYER_STRUCTURE)
+		_collider(self, Vector3(0.1, deep, zr.y - zr.x), Vector3(POOL.position.x - 0.05, -deep / 2.0, (zr.x + zr.y) / 2.0), Kit.LAYER_STRUCTURE)
 	for side: Array in [[Vector3(w, 0.15, 0.01), Vector3(0, -0.1, -l / 2.0 + 0.005)], [Vector3(w, 0.15, 0.01), Vector3(0, -0.1, l / 2.0 - 0.005)],
 			[Vector3(0.01, 0.15, l), Vector3(-w / 2.0 + 0.005, -0.1, 0)], [Vector3(0.01, 0.15, l), Vector3(w / 2.0 - 0.005, -0.1, 0)]]:
 		_s(Kit.add_box(self, side[0], c + side[1], band))
 	# Lane line and lights in the walls.
-	_s(Kit.add_box(self, Vector3(0.2, 0.01, l - 1.0), c + Vector3(0, POOL_FLOOR + 0.006, 0), Kit.tmat(Color(0.1, 0.3, 0.55), "tiles", 4.0, 0.3)))
+	var lane := Kit.tmat(Color(0.1, 0.3, 0.55), "tiles", 4.0, 0.3)
+	_s(Kit.add_box(self, Vector3(0.2, 0.01, DEEP_Z.x - z0 - 0.5), Vector3(c.x, POOL_FLOOR + 0.006, (z0 + 0.5 + DEEP_Z.x) / 2.0), lane))
+	_s(Kit.add_box(self, Vector3(0.2, 0.01, z1 - DEEP_Z.y - 0.5), Vector3(c.x, DEEP_FLOOR + 0.006, (DEEP_Z.y + z1 - 0.5) / 2.0), lane))
 	for sz: float in [-1.0, 1.0]:
 		var lp := c + Vector3(w / 2.0 - 0.005, -0.6, sz * 2.0)
 		_s(Kit.add_cylinder(self, 0.1, 0.02, lp, Kit.mat(Color(0.7, 0.95, 1.0), 0.3, 0.0, 3.0), 0, -1.0, 16, Vector3(0, 0, PI / 2)))
-	var under := Kit.omni(self, c + Vector3(0, -0.7, 0), Color(0.5, 0.9, 1.0), 1.2, 4.2)
+	var under := Kit.omni(self, c + Vector3(0, -1.2, 1.0), Color(0.5, 0.9, 1.0), 1.2, 5.0)
 	under.omni_attenuation = 2.0
 	pool_nodes.append(under)
 	# Water.
