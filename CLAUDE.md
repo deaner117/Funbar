@@ -56,6 +56,19 @@ history, the gotchas and what's next. This file is the short version.
   The APK packs it, so rebuild after changing it. See docs/HANDOFF.md section 4.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.
 
+## Performance comes first
+The Quest 3 has little headroom at 90 fps, and every feature so far has had to be trimmed to
+fit. Build each new feature with its cost in mind from the start, not as a cleanup later:
+- Count what it adds per frame: draw calls (merge static parts, MultiMesh repeats), lights
+  (a mesh takes at most 8 omni lights, and every light that reaches it costs its shader; keep
+  a lamp's range small and on its room's layer), transparent overdraw, and `_process` /
+  `_physics_process` work (skip it when far away or out of view, run it every few frames,
+  stop it when idle).
+- No shadows, no screen-reading shaders, no per-frame allocations or node searches.
+- Measure it: the Stats line and `vrstats.ps1` on the headset, or the perf overlay, before and
+  after. Give anything costly a Debug switch (menu > Debug, above) so it can be turned off to compare.
+- If the cheap way looks worse, say so and ask the owner before trading quality for speed.
+
 ## Rules of thumb
 - Verify visual changes with `--shots` screenshots, and on the headset with `screenshot.ps1`
   when you can.
