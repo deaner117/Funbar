@@ -11,8 +11,17 @@ extends XRController3D
 ## - a pinch where there's no button to press, dragged, is the thumbstick (the left one walks,
 ##   the right one turns), with a dot where the pinch started;
 ## - the left palm turned toward your face and a pinch is the menu button.
-## The headset's own aim ray for hands (the hand interaction profile) points the laser; if the
-## runtime gives none, a ray from the shoulder through the pinch does.
+## The laser comes out of the index finger: with a bare hand from its knuckle along the finger
+## (the way it points in the hand's frame, held still through a pinch so clicking doesn't swing
+## it), with a controller where the controller points, from the index fingertip. The node's
+## own transform is the aim pose: the headset's aim ray for hands (the hand interaction
+## profile), or if the runtime gives none a ray from the shoulder through the pinch; held things
+## and the range grab go by it.
+##
+## The laser on a window's bar (the menu's Grip) and the trigger (a pinch) carries the window
+## along the laser until you let go. With Settings > Range grab on, the grip at nothing near
+## picks up a free thing from afar along the aim ray: it flies to the hand (Flight) and is held
+## as if grabbed there; half a grip aims, with a faint line and a glow on what you'd get.
 
 signal menu_pressed
 signal jump_pressed   # A or X (no bare-hand gesture for it)
@@ -35,8 +44,29 @@ const J_WRIST := 1
 const J_THUMB_PROXIMAL := 3
 const J_THUMB_TIP := 5
 const J_INDEX_PROXIMAL := 7
+const J_INDEX_INTERMEDIATE := 8
 const J_INDEX_TIP := 10
+const J_MIDDLE_PROXIMAL := 12
+const J_LITTLE_PROXIMAL := 22
 const J_OTHER_TIPS := [15, 20, 25]   # middle, ring, little
+## The index fingertip's bone in the hand mesh (a controller's laser starts there).
+const BONE_INDEX_TIP := 9
+## The bare-hand laser's direction follows the finger at this rate (1/s), faster when it turns
+## quickly (up to RAY_FAST), so a still hand's pointer doesn't shake and a quick one keeps up.
+const RAY_EASE := 12.0
+const RAY_FAST := 60.0
+## The pinch past which the bare-hand laser's direction is held (in the hand's frame).
+const RAY_HOLD_PINCH := 0.05
+## Range grab: how far, how far off the aim ray (radians), half a grip to aim, and the flight
+## to the hand (seconds: FLY_MIN, plus FLY_PER_M a metre, at most FLY_MAX).
+const RANGE_MIN := 0.2
+const RANGE_MAX := 6.0
+const RANGE_CONE := 0.16
+const AIM_GRIP := 0.15
+const AIM_EVERY := 3   # physics ticks between aiming scans
+const FLY_MIN := 0.22
+const FLY_PER_M := 0.03
+const FLY_MAX := 0.4
 
 var main: Node
 ## The thing this hand holds (a node in the "grabbable" group), or null.
@@ -57,6 +87,21 @@ var _anchor: MeshInstance3D
 var _hover: Node = null
 var _hover_at := Vector3.ZERO   # where the laser meets _hover
 var _slider: Node3D = null      # a slider being dragged (trigger held since pressing it)
+var _carry: Node3D = null       # a window's bar carried on the laser (trigger held since)
+var _carry_len := 0.0           # how far along the laser it's held
+## The laser: where it starts and which way it points (world), worked out each physics tick.
+var ray_from := Vector3.ZERO
+var ray_dir := Vector3.FORWARD
+var _finger_dir := Vector3.ZERO   # bare hands: the index finger's way in the hand's frame
+var _ray_dir_o := Vector3.ZERO    # bare hands: the smoothed ray direction, origin space
+## Range grab.
+var _aim_list: Array = []   # what could be range-grabbed, gathered as aiming starts
+var _aiming := false
+var _aim_tick := 0
+var _aim_target: Node3D = null
+var _aim_line: MeshInstance3D
+var _aim_glow: MeshInstance3D
+var _flight: Flight
 var _samples: Array = []   # [time_s, grab point]
 var _trigger := false
 var _grip := false
@@ -82,9 +127,25 @@ func _ready() -> void:
 	cyl.radial_segments = 6
 	_laser.mesh = cyl
 	_laser.material_override = Kit.flat(Color(0.6, 0.85, 1.0, 0.7))
-	_laser.rotation.x = -PI / 2
+	_laser.top_level = true   # placed along ray_from/ray_dir (_place_line)
 	_laser.visible = false
 	add_child(_laser)
+	# Range grab's aiming hint: a fainter, warmer line and a glow round the thing you'd get.
+	_aim_line = MeshInstance3D.new()
+	_aim_line.mesh = cyl
+	_aim_line.material_override = Kit.flat(Color(1.0, 0.85, 0.55, 0.35))
+	_aim_line.top_level = true
+	_aim_line.visible = false
+	add_child(_aim_line)
+	_aim_glow = MeshInstance3D.new()
+	_aim_glow.mesh = Kit.sphere_mesh(1.0, 12)
+	_aim_glow.material_override = Kit.halo_mat(Color(1.0, 0.8, 0.45), 0.6)
+	_aim_glow.top_level = true
+	_aim_glow.visible = false
+	add_child(_aim_glow)
+	_flight = Flight.new()
+	_flight.hand = self
+	add_child(_flight)
 	_dot = MeshInstance3D.new()
 	_dot.mesh = Kit.sphere_mesh(0.008, 8)
 	_dot.material_override = Kit.flat(Color(1, 1, 1))
@@ -189,6 +250,8 @@ func _update_hand_tracking() -> void:
 			hand_tracked = false
 			_pinch = 0.0
 			_grasp = 0.0
+			_finger_dir = Vector3.ZERO
+			_ray_dir_o = Vector3.ZERO
 			_end_drag()
 			model.use_controller_pose()
 		return
@@ -277,7 +340,8 @@ func _update_stick() -> void:
 	_stick = Vector2.ZERO if l < STICK_DEAD else v / l * clampf((l - STICK_DEAD) / (STICK_FULL - STICK_DEAD), 0.0, 1.0)
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
+	_update_ray(delta)
 	# Hand speed over the last ~80 ms.
 	var now := Time.get_ticks_msec() / 1000.0
 	var p := grab_point()
@@ -299,6 +363,11 @@ func _physics_process(_delta: float) -> void:
 			if _hover.has_method("drag_to"):
 				_slider = _hover
 				_slider.drag_to(_hover_at)
+		elif _hover and _hover.has_method("laser_grab") and _hover.laser_grab(self, _hover_at):
+			# A window's bar: it rides the laser, this far along it, until the trigger lets go.
+			_carry = _hover
+			_carry_len = ray_from.distance_to(_hover_at)
+			buzz(0.3, 0.04)
 		elif hand_tracked:
 			if _palm_to_face():
 				menu_pressed.emit()
@@ -307,6 +376,7 @@ func _physics_process(_delta: float) -> void:
 	elif _trigger and t < LET_GO:
 		_trigger = false
 		_slider = null
+		_drop_carry()
 		_end_drag()
 	if _drag:
 		if hand_tracked and held == null:
@@ -324,8 +394,44 @@ func _physics_process(_delta: float) -> void:
 		_grip = false
 		if main and held != null:
 			main.release(self)
+	_update_aim(g)
 
 	_update_laser()
+
+
+## Where the laser starts and points (ray_from, ray_dir), this tick.
+## A bare hand: from the index knuckle along the finger's first bone. That direction is kept in
+## the hand's own frame (wrist and knuckles) and held there while a pinch closes, so the click
+## doesn't drag the pointer down, though turning the hand still steers it; it eases toward the
+## finger, faster the quicker it turns, so tracking jitter doesn't shake it.
+## A controller: where it points (the aim pose), from the hand mesh's index fingertip.
+func _update_ray(delta: float) -> void:
+	if not hand_tracked:
+		ray_dir = -global_basis.z
+		ray_from = global_position
+		if model and model.skeleton:
+			# (4 cm beside the aim line and 6 cm ahead of the aim pose, on the mesh's index tip
+			# curled round the trigger.)
+			ray_from = model.skeleton.global_transform * model.skeleton.get_bone_global_pose(BONE_INDEX_TIP).origin
+		return
+	var w := (_local[J_WRIST] as Transform3D).origin
+	var kn := (_local[J_INDEX_PROXIMAL] as Transform3D).origin
+	var frame := HandModel.hand_frame(w, (_local[J_MIDDLE_PROXIMAL] as Transform3D).origin, kn,
+		(_local[J_LITTLE_PROXIMAL] as Transform3D).origin, 1.0)
+	var bone := (_local[J_INDEX_INTERMEDIATE] as Transform3D).origin - kn
+	if _finger_dir == Vector3.ZERO or (_pinch < RAY_HOLD_PINCH and not _trigger):
+		if bone.length_squared() > 1e-6:
+			_finger_dir = (frame.transposed() * bone).normalized()   # (frame is orthonormal)
+	var want := (frame * _finger_dir).normalized() if _finger_dir != Vector3.ZERO else -frame.z
+	if _ray_dir_o == Vector3.ZERO:
+		_ray_dir_o = want
+	else:
+		var turn := _ray_dir_o.angle_to(want)
+		var rate := lerpf(RAY_EASE, RAY_FAST, clampf(turn / 0.15, 0.0, 1.0))
+		_ray_dir_o = _ray_dir_o.slerp(want, 1.0 - exp(-rate * delta)).normalized()
+	var ox := _origin_xf()
+	ray_from = ox * kn
+	ray_dir = (ox.basis * _ray_dir_o).normalized()
 
 
 func _update_laser() -> void:
@@ -336,18 +442,23 @@ func _update_laser() -> void:
 		# Dragging a slider: the laser goes on to where it meets the slider's plane, even off its
 		# ends (the value just stops there).
 		var n := _slider.global_basis.z
-		var dir := -global_transform.basis.z
-		var den := dir.dot(n)
+		var den := ray_dir.dot(n)
 		if absf(den) > 0.05:
-			var at := global_position + dir * ((_slider.global_position - global_position).dot(n) / den)
+			var at := ray_from + ray_dir * ((_slider.global_position - ray_from).dot(n) / den)
 			_slider.drag_to(at)
 			_show_laser(at)
 			return
+	if _carry and (not is_instance_valid(_carry) or not _carry.is_visible_in_tree() or held != null):
+		_drop_carry()
+	if _carry:
+		# Carrying a window: it holds the point the laser grabbed this far along it.
+		var at := ray_from + ray_dir * _carry_len
+		_carry.laser_move(self, at)
+		_show_laser(at)
+		return
 	var hit := {}
 	if held == null and not _drag and is_tracked():
-		var from := global_position
-		var to := from - global_transform.basis.z * RAY_LENGTH
-		var q := PhysicsRayQueryParameters3D.create(from, to, Kit.LAYER_UI)
+		var q := PhysicsRayQueryParameters3D.create(ray_from, ray_from + ray_dir * RAY_LENGTH, Kit.LAYER_UI)
 		hit = get_world_3d().direct_space_state.intersect_ray(q)
 	if hit.is_empty() or not (hit.collider as Node3D).is_visible_in_tree():
 		_laser.visible = false
@@ -360,10 +471,181 @@ func _update_laser() -> void:
 	_show_laser(hit.position)
 
 
+func _drop_carry() -> void:
+	if _carry and is_instance_valid(_carry):
+		_carry.laser_release(self)
+	_carry = null
+
+
 func _show_laser(to: Vector3) -> void:
-	var length := global_position.distance_to(to)
-	_laser.visible = true
-	_laser.scale = Vector3(1, length, 1)
-	_laser.position = Vector3(0, 0, -length / 2.0)
+	_place_line(_laser, ray_from, to)
 	_dot.visible = true
 	_dot.global_position = to
+
+
+## Stretches a unit cylinder (along its y) from a to b.
+static func _place_line(line: MeshInstance3D, a: Vector3, b: Vector3) -> void:
+	var d := b - a
+	var length := d.length()
+	if length < 0.001:
+		line.visible = false
+		return
+	var y := d / length
+	var x := y.cross(Vector3.FORWARD if absf(y.z) < 0.9 else Vector3.RIGHT).normalized()
+	line.global_transform = Transform3D(Basis(x, y * length, x.cross(y)), (a + b) / 2.0)
+	line.visible = true
+
+
+# ---------------------------------------------------------------- range grab
+
+## Half a grip (Settings > Range grab on, nothing held): aiming. What's on offer is gathered
+## once as it starts; every few ticks the best of it on the aim ray gets the hint.
+func _update_aim(g: float) -> void:
+	var on: bool = main != null and main.get("range_grab") == true and held == null and not _grip \
+		and not _drag and _carry == null and _slider == null and is_tracked() and g > AIM_GRIP
+	if on != _aiming:
+		_aiming = on
+		_aim_tick = 0
+		if on:
+			_aim_list = main.range_grabbables()
+		else:
+			_aim_target = null
+			_aim_line.visible = false
+			_aim_glow.visible = false
+	if not _aiming:
+		return
+	if _aim_tick % AIM_EVERY == 0:
+		_aim_target = _range_pick()
+	_aim_tick += 1
+	if _aim_target == null or not is_instance_valid(_aim_target):
+		_aim_line.visible = false
+		_aim_glow.visible = false
+		return
+	var at := _aim_target.global_position
+	_place_line(_aim_line, grab_point(), at)
+	_aim_glow.global_position = at
+	_aim_glow.scale = Vector3.ONE * (_size_of(_aim_target) + 0.05)
+	_aim_glow.visible = true
+
+
+## How far a thing reaches out from its middle (where a grab at its middle would be its surface).
+static func _size_of(g: Node3D) -> float:
+	return maxf(0.0, -float(g.grab_distance(g.global_position)))
+
+
+## The free thing nearest the aim ray (within RANGE_CONE of it, RANGE_MIN to RANGE_MAX away, in
+## sight, not held by anyone), or null.
+func _range_pick() -> Node3D:
+	var from := global_position
+	var dir := -global_basis.z
+	var space := get_world_3d().direct_space_state
+	var cone := cos(RANGE_CONE)
+	var skip1: Node3D = null   # the nearest ones that were out of sight
+	var skip2: Node3D = null
+	for _attempt in 3:
+		var best: Node3D = null
+		var best_s := INF
+		for n: Variant in _aim_list:
+			if not is_instance_valid(n) or n == skip1 or n == skip2:
+				continue
+			var g := n as Node3D
+			if not g.is_visible_in_tree():
+				continue
+			if g.get("hand") != null or g.get("remote_held") == true:
+				continue
+			var to := g.global_position - from
+			var d := to.length()
+			if d < RANGE_MIN or d > RANGE_MAX:
+				continue
+			var cos_a := to.dot(dir) / d
+			if cos_a < cone:
+				continue
+			var s := acos(minf(cos_a, 1.0)) + d * 0.005   # nearest the ray; a little for nearness
+			if s < best_s:
+				best_s = s
+				best = g
+		if best == null:
+			return null
+		# In sight (no wall between), and not out of play (a prop that's gone is INF away).
+		var q := PhysicsRayQueryParameters3D.create(from, best.global_position, Kit.LAYER_STRUCTURE)
+		if space.intersect_ray(q).is_empty() and is_finite(float(best.grab_distance(best.global_position))):
+			return best
+		if skip1 == null:
+			skip1 = best
+		else:
+			skip2 = best
+	return null
+
+
+## The grip found nothing within reach: picks up the thing on the aim ray, if any. It's put in
+## the hand and grabbed there (on_grab, so it's held, owned and sent as any grab is), then
+## Flight shows it flying in from where it was. True if it got one.
+func range_grab() -> bool:
+	if not _aiming:
+		_aim_list = main.range_grabbables()
+	var g := _range_pick()
+	_aim_list.clear()
+	if g == null:
+		return false
+	var was := g.global_transform
+	var gp := grab_point()
+	var toward := (was.origin - gp).normalized()
+	g.global_transform = Transform3D(was.basis, gp + toward * _size_of(g) * 0.8)
+	if not g.on_grab(self):
+		g.global_transform = was
+		return false
+	held = g
+	buzz(0.4, 0.05)
+	var t := clampf(FLY_MIN + FLY_PER_M * gp.distance_to(was.origin), FLY_MIN, FLY_MAX)
+	_flight.start(g, was, t)
+	return true
+
+
+## Shows a range-grabbed thing flying from where it was into the hand: ease-out (fast, then
+## settling), over `time`. Its owner script keeps it in the hand as usual (in physics ticks, or a
+## frame's processing); this runs after those (process_priority) and draws it part of the way
+## there. When no physics tick ran this frame it's still where this put it, so the hand's
+## position from the last tick (`_true`) is used.
+class Flight extends Node:
+	var hand: Node
+	var thing: Node3D = null
+	var from := Transform3D.IDENTITY
+	var time := 0.3
+	var t := 0.0
+	var _set := Transform3D.IDENTITY
+	var _true := Transform3D.IDENTITY
+
+	func _ready() -> void:
+		process_priority = 100
+		set_process(false)
+
+	func start(g: Node3D, was: Transform3D, seconds: float) -> void:
+		thing = g
+		from = was
+		time = seconds
+		t = 0.0
+		_true = g.global_transform
+		_set = Transform3D(Basis(), Vector3(INF, INF, INF))
+		set_process(true)
+
+	func flying() -> bool:
+		return thing != null
+
+	func _process(delta: float) -> void:
+		if thing == null or not is_instance_valid(thing) or hand.held != thing:
+			thing = null
+			set_process(false)
+			return
+		var now := thing.global_transform
+		if not now.is_equal_approx(_set):
+			_true = now
+		t += delta
+		var u := clampf(t / time, 0.0, 1.0)
+		if u >= 1.0:
+			thing.global_transform = _true
+			thing = null
+			set_process(false)
+			return
+		var e := 1.0 - pow(1.0 - u, 3.0)
+		_set = from.interpolate_with(_true, e)
+		thing.global_transform = _set

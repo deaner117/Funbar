@@ -20,7 +20,9 @@ GitHub account you're using is his.
 
 - **What**: a multiplayer social VR mansion for Meta Quest 3. Friends join with a room code and
   get voice chat, avatars with skinned hands (controllers or bare-hand tracking: pinch,
-  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu), a jump on A/X (onto the bars,
+  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu;
+  a laser from the index finger, which also carries the menu by its bar; Settings > Range grab
+  flies a thing you aim at into your hand), a jump on A/X (onto the bars,
   tables, loungers and cornhole boards, over the balcony's railing, into the pool, out by its
   ladder), games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
@@ -51,7 +53,7 @@ GitHub account you're using is his.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `249 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `265 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and

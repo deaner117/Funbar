@@ -68,7 +68,8 @@ src/core/          The frame of the game
   room_cull.gd     Hides what's in rooms you can't see into (only through lined-up doorways)
 
 src/player/        You and your friends
-  hand.gd          The local XRController3D: grab/release, trigger presses via laser, throw
+  hand.gd          The local XRController3D: grab/release, trigger presses via a laser from the
+                   index finger, carrying the menu on the laser, Range grab (things fly in), throw
                    velocity, haptics; shows a HandModel whose fingers follow grip/trigger. With
                    the controller down, the tracked bare hand: gestures stand in for trigger,
                    grip, stick and menu (trigger_value/grip_value/stick_value)
@@ -82,9 +83,9 @@ src/player/        You and your friends
 src/ui/            The menu and the laser widgets
   menu.gd          Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
                    colour), Music (songs, Prev/Play/Next, every zone's volume), Settings
-                   (turning, speed, mute, passthrough, eye height, hand moving), Debug
+                   (turning, speed, mute, passthrough, eye height, hand moving, range grab), Debug
                    (performance monitor, render scale, switches that turn costly things off),
-                   Tune (sliders)
+                   Tune (sliders); its Grip bar moves it, by hand or on the laser
   button3d.gd      Laser-pressable 3D button
   slider3d.gd      Laser-draggable 3D slider (hand.gd drags it while the trigger is held)
   zone_control.gd  One row of zone controls (name, Vol -, level bar, Vol +, Mute), used on the
@@ -176,7 +177,7 @@ models/strip_import.gd  Import script for the three guest models: drops the part
 models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thumbs.jpg;
                    source/ (not in git) keeps the downloaded GLBs they came from
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 249 checks across every system
+                   local relay; 265 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
@@ -306,7 +307,7 @@ it. The startup log prints what it read (`local.env: ...`). A clean checkout has
 whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`249 passed, 0 failed`):
+`265 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -415,6 +416,29 @@ menu (Home page) and press Join.
 `main.try_grab(hand)` picks the nearest node in group `grabbable` (each must implement
 `grab_distance(p)`, `on_grab(hand) -> bool` and `on_release(hand)`) within 16 cm of the palm.
 On release the throw velocity is the hand's smoothed velocity × 1.05.
+
+**Range grab** (Settings > Range grab, saved as `comfort/range_grab`, `main.range_grab`, off at
+first; history item 36): when `try_grab` finds nothing within reach, `hand.range_grab()` picks
+up a free thing the hand aims at and flies it in.
+- What it can take: grabbables with `range_grab` true, from `main.range_grabbables()`: the props
+  (not the secret book, whose glow would give it away), the basketballs and the Connect Four
+  tray discs. Not the menu's bar, ladders, chairs, the bookshelf door, mallets or hookah hoses.
+  A new grabbable that is a free thing gets `var range_grab := true`.
+- Aiming: the node's aim pose (the runtime's aim ray for hands, steady with a fist; the
+  controller's aim), not the index-finger laser. `_range_pick` takes the one nearest the ray
+  within `RANGE_CONE` (about 9°), 0.2 to 6 m away, not held by anyone (`hand`, `remote_held`),
+  in sight (a ray on `LAYER_STRUCTURE`; the nearest three tried) and in play (`grab_distance`
+  finite). Half a grip (over `AIM_GRIP` 0.15, under the press) is aiming: the list is gathered
+  once as it starts and scanned every `AIM_EVERY` (3) ticks, and a faint warm line and a
+  `Kit.halo_mat` glow (2 draw calls, only while aiming) show what you'd get.
+- The grab: the thing is put in the hand (its middle just off the palm, toward where it was),
+  `on_grab(hand)` is called there, so it's held, owned and sent exactly as a grab by hand is
+  (props' `pr_b`, balls' `bb_b`) and a prop's `hold` is as if picked up in the hand. Then
+  `Hand.Flight` (a child node with `process_priority` 100, so it runs after the owner script has
+  put the thing in the hand) draws it from where it was to the hand with a cubic ease-out over
+  0.22 s plus 0.03 s a metre (at most 0.4 s). Friends see it reach the hand through the
+  usual stream (about 0.15 s of their smoothing). Let go mid-flight and it's thrown from where
+  it is.
 
 ### Props (props.gd), all one module with prefix `pr`
 - Built by `setup(mansion.anchors)` in a fixed order, so prop indices match on every headset.
@@ -551,11 +575,21 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
     do; a dot marks the start;
   - the left palm turned to your face (palm normal within about 57° of your head) and a
     pinch is the menu button;
-  - the laser uses the runtime's aim pose for hands (`hand_interaction_ext` is in the action
-    map, pinch bound to `trigger`, grasp to `grip`); without one, a ray from about the
-    shoulder through the pinch.
+  - the node is placed by the runtime's aim pose for hands (`hand_interaction_ext` is in the
+    action map, pinch bound to `trigger`, grasp to `grip`); without one, a ray from about the
+    shoulder through the pinch. Held things and Range grab go by it.
   - `main.hand_input()` is true in the headset or with a hand tracked, and `stick()`,
     `trigger()`, locomotion and the pose message read the hands through it.
+- **The laser** (`hand._update_ray`, each physics tick, into `ray_from`/`ray_dir`; history
+  item 36): with a bare hand it starts at the index knuckle (joint 7) and points along the
+  finger's first bone (7 to 8). That direction is kept in the hand's own frame
+  (`HandModel.hand_frame` of the wrist and knuckles) and held there while a pinch closes
+  (`RAY_HOLD_PINCH`) or the trigger is down, so pinching to click doesn't pull the pointer down
+  and dragging a slider or carrying the menu still steers with the hand. It eases toward the
+  finger at 12/s, up to 60/s when it turns quickly, against tracking jitter. With a
+  controller it points along the aim pose from the hand mesh's index fingertip (bone 9: about
+  4 cm beside the aim line and 6 cm ahead of the aim pose). The laser and its dot are top-level
+  meshes placed along that ray (`_place_line`).
 - Project settings: `openxr/extensions/hand_tracking`, `hand_tracking_unobstructed_data_source`
   and `hand_interaction_profile` are on; the export asks for hand tracking as optional
   (`meta_xr_features/hand_tracking=1`, low frequency).
@@ -747,6 +781,12 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - **Moving the menu**: the plain bar under it (`menu.gd`'s `Grip`, a grabbable) takes
   the menu along with your hand while you hold it (grip, or a fist with a bare hand), kept
   upright, and leaves it where you let go: say beside a guest, to watch her while you tune.
+  Or point the laser at the bar (its `GripHit`, a 32 x 5 cm target on `LAYER_UI`, off while
+  the menu's shut) and hold the trigger or pinch: `hand.gd` keeps it as `_carry` and each tick
+  hands the bar the point the same distance along the laser (`laser_move`); the bar keeps the
+  spot it was taken by there, turns the menu's middle to face your eyes, upright, and eases
+  after it at 18/s, until you let go (history item 36). The bar lights up while the laser is on
+  it or it's held. A hand grabbing it takes over from a laser.
   Opening the menu again puts it back in front of you.
 - **Not saved**: a restart goes back to the code's values. The owner reads the values off the
   page (or the log) and they go into the code; then take the `tune.add` lines out again, or
@@ -1897,6 +1937,34 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    Checked by loading every script and rendering every `--shots` view against the shots from
    before the move. Other branches that add `preload` lines need the new paths when they are
    merged (the paused `detect-test`).
+36. **The laser from the index finger, the menu on the laser, Range grab (2026-12-09, branch
+   `claude/range-grab-7ec431`)**. Three hand changes the owner asked for:
+   - **The laser came out of the wrist** with bare hands (Meta's aim pose for hands starts
+     there), which looked strange. It now starts at the index knuckle and points along the
+     finger, held through a pinch so the click doesn't move it, and smoothed (section 5,
+     Hands, "The laser"). With a controller it starts at the hand mesh's index fingertip, along
+     the controller's aim. Everything else (held things, the old fallback aim) still goes by
+     the node's aim pose.
+   - **The menu rides the laser**: point at its bar and hold the trigger or pinch (section 5,
+     Tune page, "Moving the menu"). The bar has a laser target (`GripHit`) and lights up.
+     The menu is the only window with a bar (the Tune page is one of its pages).
+   - **Settings > Range grab** (On/Off, saved, off at first): the grip or a fist at nothing near
+     picks up a free thing you aim at, up to 6 m off, and it flies to the hand along an
+     ease-out; half a grip shows what you'd get (section 5, Grabbing). The grab itself is the
+     ordinary `on_grab`, so ownership and messages are as before. The Settings rows are 5.8 cm
+     apart now (`SET_STEP`, was 6.8) so seven fit.
+   - Cost: a few vector sums per hand per tick for the laser; nothing for Range grab unless
+     it's on and you're half gripping (a scan of the free things every 3 ticks, one ray,
+     2 draw calls); the bar's `_process` sleeps unless lit or moving it.
+   - `tests/_multi.gd` `_test_reach` (16 checks): the laser from the knuckle along the finger
+     and held through a pinch that bends it, carrying the menu by its bar (follows, faces you,
+     upright, stays when let go), Range grab off by default, aiming, the flight, owning it and
+     Bob seeing it held, letting go. Checked solo (15 of them, all but Bob's); the two-player
+     run itself not yet.
+   - **Not yet tried on the headset**: how the finger laser feels (the hold threshold, the
+     smoothing), whether a pinch on the 2.4 cm bar is easy to hit, the controller laser's
+     start on the fingertip, Range grab's cone and flight time, and the half-grip hint with
+     a controller's grip and a half-closed bare hand.
 
 ---
 
