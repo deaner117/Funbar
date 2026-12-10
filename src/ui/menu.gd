@@ -12,6 +12,7 @@ const Jukebox := preload("res://src/hangout/jukebox.gd")
 const Debug := preload("res://src/debug/debug.gd")
 const Slider3D := preload("res://src/ui/slider3d.gd")
 const Tune := preload("res://src/debug/tune.gd")
+const TuneList := preload("res://src/ui/tune_list.gd")
 
 const W := 0.84
 const H := 0.62
@@ -493,160 +494,28 @@ func _refresh_debug() -> void:
 
 # ---------------------------------------------------------------- tune
 
-## The Tune page: a row per number on offer (main.tune, tune.gd): its name, - (a step down), a
-## slider over its range, + (a step up), its value (gold once moved) and Reset (back to the
-## code's value). TUNE_SHOWN rows show at a time; with more, the column on the right scrolls
-## them (^, a scrollbar to drag, v). The bottom line lists what's been changed.
-const TUNE_SHOWN := 6
-const TUNE_STEP := 0.068
-const TUNE_X := W / 2 - 0.03     # the scroll column's middle
-
-var _tune_rows: Node3D
-var _tune_ui: Array = []         # per row: [entry, slider, value label, row node, reset button]
-var _tune_built := ""            # what the rows were built for (the registry's version, its size)
-var _tune_scroll := 0            # the first row shown
-var _tune_info: Label3D
-var _tune_bar: Slider3D
-var _tune_up: Button3D
-var _tune_down: Button3D
+## The Tune page: a row per number on offer (main.tune, tune.gd) that isn't sent to a panel of
+## its own (tune_panel.gd): its name, - (a step down), a slider over its range, + (a step up),
+## its value (gold once moved) and Reset (back to the code's value); a button's row runs it. Six
+## rows show at a time; with more, the column on the right scrolls them (^, a scrollbar to drag,
+## v). The bottom line lists what's been changed. The rows are a TuneList (tune_list.gd).
+var _tune: TuneList
 
 
 func _build_tune(p: Node3D) -> void:
-	_tune_rows = Node3D.new()
-	p.add_child(_tune_rows)
-	var top := _tune_y(0) + ROW_H / 2.0
-	var bottom := _tune_y(TUNE_SHOWN - 1) - ROW_H / 2.0
-	_tune_up = _button(p, "^", Vector2(0.03, 0.035), Vector3(TUNE_X, top - 0.0175, 0), KEY, _on_tune_scroll.bind(-1))
-	_tune_down = _button(p, "v", Vector2(0.03, 0.035), Vector3(TUNE_X, bottom + 0.0175, 0), KEY, _on_tune_scroll.bind(1))
-	# The scrollbar: a slider stood on its end (its right end at the top).
-	_tune_bar = Slider3D.new(top - bottom - 0.08, 0.03, func(v: float) -> void:
-		_set_tune_scroll(roundi((1.0 - v) * _tune_most())))
-	_tune_bar.position = Vector3(TUNE_X, (top + bottom) / 2.0, 0)
-	_tune_bar.rotation.z = PI / 2.0
-	p.add_child(_tune_bar)
-	_tune_info = _text(p, "", 0.016, Vector3(0, -H / 2 + 0.035, 0), Color(0.6, 0.6, 0.65), W - 0.06)
-	_tune_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_tune = TuneList.new()
+	_tune.main = main
+	_tune.position = Vector3(-W / 2, TOP - 0.035, 0)
+	p.add_child(_tune)
+	_tune.build()
+	_tune.info.position = Vector3(0, -H / 2 + 0.035, 0) - _tune.position
+	_tune.info.width = (W - 0.06) / _tune.info.pixel_size
+	_tune.info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
-## The middle of the k-th row shown.
-func _tune_y(k: int) -> float:
-	return TOP - 0.035 - k * TUNE_STEP
-
-
-## How far the rows can scroll (rows past the first TUNE_SHOWN).
-func _tune_most() -> int:
-	return maxi(0, _tune_ui.size() - TUNE_SHOWN)
-
-
-func _on_tune_scroll(d: int) -> void:
-	_set_tune_scroll(_tune_scroll + d)
-
-
-func _set_tune_scroll(first: int) -> void:
-	_tune_scroll = clampi(first, 0, _tune_most())
-	_place_tune_rows()
-
-
-## Puts the rows shown in their places and hides the rest (hidden, they can't be pressed).
-func _place_tune_rows() -> void:
-	for i in _tune_ui.size():
-		var row: Node3D = _tune_ui[i][3]
-		var k := i - _tune_scroll
-		row.visible = k >= 0 and k < TUNE_SHOWN
-		row.position.y = _tune_y(clampi(k, 0, TUNE_SHOWN - 1))
-	var scrolls := _tune_most() > 0
-	_tune_bar.visible = scrolls
-	_tune_up.visible = scrolls
-	_tune_down.visible = scrolls
-	_tune_up.enabled = _tune_scroll > 0
-	_tune_down.enabled = _tune_scroll < _tune_most()
-	_tune_bar.set_value(1.0 - float(_tune_scroll) / maxf(_tune_most(), 1))
-
-
-## Rebuilds the rows when the registry has changed, then shows the values.
 func _refresh_tune() -> void:
-	var tune: Node = main.get("tune")
-	if tune == null or _tune_rows == null:
-		return
-	var all: Array[Dictionary] = tune.live()
-	var acts: Array[Dictionary] = tune.live_actions()
-	var key := "%d/%d/%d" % [tune.version, all.size(), acts.size()]
-	if key != _tune_built:
-		_tune_built = key
-		for c in _tune_rows.get_children():
-			c.queue_free()
-		_tune_ui.clear()
-		for a: Dictionary in acts:
-			_tune_action_row(a)
-		for e: Dictionary in all:
-			_tune_row(e)
-	_set_tune_scroll(_tune_scroll)
-	_tune_values()
-
-
-func _tune_row(e: Dictionary) -> void:
-	var tune: Node = main.tune
-	var row := Node3D.new()
-	_tune_rows.add_child(row)
-	# (Not wrapped: a wrapped label's lines are centred as a block on its position.)
-	var name_l := _text(row, "%s:\n%s" % [e.section, e.label], 0.017, Vector3(-W / 2 + 0.025, 0, 0), Color(0.8, 0.8, 0.85))
-	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_button(row, "-", Vector2(0.04, 0.045), Vector3(-0.135, 0, 0), KEY, func() -> void:
-		tune.nudge(e, -1.0)
-		_tune_values())
-	var s := Slider3D.new(0.24, 0.045, func(v: float) -> void:
-		tune.set_value(e, lerpf(e.lo, e.hi, v))
-		_tune_values())
-	s.position = Vector3(0.01, 0, 0)
-	row.add_child(s)
-	_button(row, "+", Vector2(0.04, 0.045), Vector3(0.155, 0, 0), KEY, func() -> void:
-		tune.nudge(e, 1.0)
-		_tune_values())
-	var val := _text(row, "", 0.021, Vector3(0.225, 0, 0), Color.WHITE)
-	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	var reset := _button(row, "Reset", Vector2(0.07, 0.045), Vector3(0.315, 0, 0), KEY, func() -> void:
-		tune.reset(e)
-		_tune_values())
-	_tune_ui.append([e, s, val, row, reset])
-
-
-## An action's row (tune.add_action): its name and a button that runs it. In _tune_ui as
-## [action, null, null, row node, button].
-func _tune_action_row(a: Dictionary) -> void:
-	var tune: Node = main.tune
-	var row := Node3D.new()
-	_tune_rows.add_child(row)
-	var name_l := _text(row, "%s:\n%s" % [a.section, a.label], 0.017, Vector3(-W / 2 + 0.025, 0, 0), Color(0.8, 0.8, 0.85))
-	name_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var go := _button(row, str(a.get("button", "Start / stop")), Vector2(0.2, 0.045), Vector3(0.09, 0, 0), KEY, func() -> void:
-		tune.run(a))
-	_tune_ui.append([a, null, null, row, go])
-
-
-## The rows' sliders, values and Reset buttons, and the line of changes at the bottom.
-func _tune_values() -> void:
-	var tune: Node = main.get("tune")
-	if tune == null:
-		return
-	var changed := PackedStringArray()
-	for row: Array in _tune_ui:
-		if row[1] == null:
-			continue   # (an action)
-		var e: Dictionary = row[0]
-		var v: float = tune.value(e)
-		var moved := not is_equal_approx(v, e.default)
-		(row[1] as Slider3D).set_value(inverse_lerp(e.lo, e.hi, v))
-		(row[2] as Label3D).text = Tune.text(e, v)
-		(row[2] as Label3D).modulate = Color(1.0, 0.85, 0.45) if moved else Color.WHITE
-		(row[4] as Button3D).active = moved
-		if moved:
-			changed.append("%s %s" % [e.prop, Tune.text(e, v)])
-	if _tune_ui.is_empty():
-		_tune_info.text = "Nothing to tune right now (a script offers a number with main.tune.add)."
-	elif changed.is_empty():
-		_tune_info.text = "Drag a slider (hold the trigger or pinch) or use - and +. Not saved: a restart goes back to the code's values."
-	else:
-		_tune_info.text = "Changed: " + ", ".join(changed)
+	if _tune != null:
+		_tune.refresh()
 
 
 # ---------------------------------------------------------------- moving it

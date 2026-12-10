@@ -3,16 +3,18 @@ extends RefCounted
 ## - the west wall is a library, wall to wall and floor to ceiling: eleven bays of shelves full of
 ##   books (now and then a gap, or a few lying in a pile), a cornice, and a library ladder
 ##   hooked on a brass rail;
-## - the east wall is a wine and whisky cellar: three runs of cubby racks with a bottle lying
-##   in nearly every cubby, neck out and tilted up a little as they're kept (dark green, brown
-##   and black glass, coloured foils; a few clear ones of white and rosé), with big bottles
+## - the east wall is a wine and whisky cellar: three runs of diamond-bin racks (slats crossing
+##   at 45 degrees, over panelled cupboards) with a few round bottles lying in a pile in most
+##   bins, neck out and tilted up a little as they're kept (dark green, brown and black glass, coloured foils; a few clear ones of white and rosé), with big bottles
 ##   standing on the shelves above; and between the runs two glass display cases of rare
 ##   spirits, backlit (an emissive back panel, no extra lamp), on cupboards: decanters, square
 ##   and tall bottles and a few odd shapes, each with its label and its spirit to its own level.
 ##
 ## Cost: the shelves, racks and cases are plain boxes merged with the rest of the room (a few
 ## draw calls, per material); the books are one MultiMesh (about 1,900 boxes, 8 triangles each);
-## every bottle is in one mesh with one material (about 75,000 triangles); the cases' glass is
+## every bottle is in one mesh with one material (about 64,000 triangles: about 160 lying, whole,
+## with a base and a label, 12
+## sides round, and the standing ones); the cases' glass is
 ## one see-through MultiMesh (thin panes, one layer of overdraw). All drawn only while the
 ## secret room can be seen (room_cull), and the books and bottles go with the Debug page's
 ## "Facade, cellar" switch.
@@ -44,8 +46,11 @@ const RAIL_Y := 2.78
 
 ## The cellar, south to north: [kind, width].
 const RUNS := [["rack", 2.2], ["case", 1.5], ["rack", 2.01], ["case", 1.5], ["rack", 2.21]]
-## The racks' cubbies (pitch) and slats, up to RACK_TOP; display shelves above.
-const CELL := 0.118
+## The racks' diamond bins (their side, and so their width and height corner to corner) and
+## slats, from RACK_BASE (a panelled cupboard under them) up to RACK_TOP; display shelves above.
+const BIN := 0.27
+const DIAG := BIN * 1.41421356
+const RACK_BASE := 0.93   # (the display cases' cupboards and stone tops reach the same height)
 const SLAT := 0.012
 const RACK_TOP := 2.3
 const FRAME := 0.03   # each run's end panels
@@ -239,7 +244,7 @@ static func _cellar(m: Node3D, wood: Material, brass: Material, rng: RandomNumbe
 		_box(m, t, Vector3(w - 0.006, CORNICE - 0.03, 0.05), Vector3(w / 2.0, TOP + 0.034 + (CORNICE - 0.03) / 2.0, DEPTH + 0.003), wood)
 		_box(m, t, Vector3(w - 2.0 * FRAME, TOP - 0.002, 0.012), Vector3(w / 2.0, TOP / 2.0 + 0.001, 0.006), dark)
 		if RUNS[i][0] == "rack":
-			_rack(m, t, w, wood, rng, bottles)
+			_rack(m, t, w, wood, dark, rng, bottles)
 		else:
 			_case(m, t, w, wood, stone, glow, brass, rng, bottles, panes)
 		z += w
@@ -248,39 +253,83 @@ static func _cellar(m: Node3D, wood: Material, brass: Material, rng: RandomNumbe
 	m._collider(m, Vector3(DEPTH, TOP, SOUTH - NORTH), Vector3(EAST - OFF - DEPTH / 2.0, TOP / 2.0, (NORTH + SOUTH) / 2.0), Kit.LAYER_STRUCTURE)
 
 
-## A run of cubbies up to RACK_TOP, a bottle lying in nearly every one, and two shelves of big
-## bottles standing above.
-static func _rack(m: Node3D, t: Transform3D, w: float, wood: Material, rng: RandomNumberGenerator, bottles: Bottles) -> void:
+## A run of diamond bins from RACK_BASE up to RACK_TOP (slats crossing at 45 degrees, as a wine
+## rack's), over a panelled cupboard as high as the display cases' cupboards, with a few bottles
+## lying in a pile in the bottom of most bins; and two shelves of big bottles standing above.
+static func _rack(m: Node3D, t: Transform3D, w: float, wood: Material, dark: Material, rng: RandomNumberGenerator, bottles: Bottles) -> void:
 	var inner := w - 2.0 * FRAME
-	var cols := floori(inner / CELL)
-	var cw := inner / cols
-	var rows := floori((RACK_TOP - SHELF_0) / CELL)
-	var ch := (RACK_TOP - SHELF_0) / rows
-	# The plinth, the dividers (full depth, fronts flush) and the slats across (set back 3 mm).
-	_box(m, t, Vector3(inner - 0.004, SHELF_0 - SLAT - 0.004, DEPTH - 0.04), Vector3(w / 2.0, (SHELF_0 - SLAT) / 2.0, 0.014 + (DEPTH - 0.04) / 2.0), wood)
-	for k in range(1, cols):
-		_box(m, t, Vector3(SLAT, RACK_TOP - SHELF_0 - 0.03, DEPTH - 0.014), Vector3(FRAME + k * cw, (SHELF_0 + RACK_TOP - 0.03) / 2.0, 0.014 + (DEPTH - 0.014) / 2.0), wood)
-	for j in rows + 1:
-		var y := SHELF_0 + j * ch
-		var thick := SLAT if j < rows else 0.03
-		_box(m, t, Vector3(inner - 0.002, thick, DEPTH - 0.017), Vector3(w / 2.0, y - thick / 2.0, 0.014 + (DEPTH - 0.017) / 2.0), wood)
-	# The bottles, necks out, tilted up as they're kept.
+	var h := RACK_TOP - RACK_BASE
+	# The cupboard and its raised panels (about half a metre wide each).
+	var cup := RACK_BASE - 0.03
+	_box(m, t, Vector3(inner - 0.004, cup - 0.004, DEPTH - 0.014), Vector3(w / 2.0, cup / 2.0, 0.014 + (DEPTH - 0.014) / 2.0), wood)
+	var panels := maxi(2, roundi(inner / 0.55))
+	var pw := inner / panels
+	for k in panels:
+		_box(m, t, Vector3(pw - 0.07, cup - 0.22, 0.012), Vector3(FRAME + (k + 0.5) * pw, cup / 2.0 + 0.02, DEPTH + 0.004), wood)
+		# A dark groove round it (so it reads in the dim room).
+		_box(m, t, Vector3(pw - 0.05, cup - 0.2, 0.004), Vector3(FRAME + (k + 0.5) * pw, cup / 2.0 + 0.02, DEPTH + 0.001), dark)
+	# The cupboard's top (standing out over its panels) and the rack's top.
+	_box(m, t, Vector3(inner - 0.002, 0.028, DEPTH + 0.01), Vector3(w / 2.0, RACK_BASE - 0.014, 0.012 + (DEPTH + 0.01) / 2.0), wood)
+	_box(m, t, Vector3(inner - 0.002, 0.03, DEPTH - 0.017), Vector3(w / 2.0, RACK_TOP - 0.015, 0.014 + (DEPTH - 0.017) / 2.0), wood)
+	# The slats: lines x - y = c (rising to the right) and x + y = c (rising to the left) in the
+	# rack's own x (from its left end) and y (from its foot), c every DIAG; they meet on its foot
+	# with a corner in the middle of the run. The ones rising left stand 3 mm back, so their
+	# fronts don't meet the others' where they cross.
+	var top := h - 0.03
+	var x0 := fposmod(inner / 2.0, DIAG)
+	for rising: float in [1.0, -1.0]:
+		var c := x0 - (ceilf((top + x0) / DIAG) + 1.0) * DIAG
+		while c < inner + top + DIAG:
+			# Where the line (y = (x - c) rising, c - x falling) is inside the rack: x from a to b.
+			var a := maxf(0.0, c) if rising > 0.0 else maxf(0.0, c - top)
+			var b := minf(inner, c + top) if rising > 0.0 else minf(inner, c)
+			var p0 := Vector2(a, (a - c) * rising)
+			var p1 := Vector2(b, (b - c) * rising)
+			c += DIAG
+			if b - a < 0.01:
+				continue
+			var mid := (p0 + p1) / 2.0
+			var len := p0.distance_to(p1) + SLAT
+			var d := DEPTH - (0.014 if rising > 0.0 else 0.017)
+			Kit.add_box(m, Vector3(d, SLAT, len), t * Vector3(FRAME + mid.x, RACK_BASE + mid.y, 0.014 + d / 2.0), wood, 0,
+				Vector3(-(PI / 4.0 if rising > 0.0 else 3.0 * PI / 4.0), 0, 0))
+	# The bottles: a pile in the V at the bottom of a bin (one, or two side by side over it, or
+	# three...), necks out, tilted up a little; now and then a bin's empty. The bins cut off by
+	# the rack's foot (their floor flat) get one or none.
 	var wines := [[Color(0.06, 0.14, 0.08), 0.0], [Color(0.1, 0.06, 0.03), 0.0], [Color(0.03, 0.03, 0.03), 0.0],
 		[Color(0.08, 0.12, 0.06), 0.0], [Color(0.85, 0.78, 0.5), 1.0], [Color(0.9, 0.55, 0.5), 1.0]]
 	var foils := [Color("5a0f1a"), Color("141414"), Color("b8922e"), Color("9a9a9a"), Color("8c1c1c"), Color("1d2d55"), Color("e8e0d0")]
-	for j in rows:
-		var y := SHELF_0 + j * ch   # (the slat under this row's top)
-		for k in cols:
-			if rng.randf() < 0.08:
-				continue
-			var wine: Array = wines[rng.randi() % wines.size()] if rng.randf() < 0.9 else wines[4 + rng.randi() % 2]
-			var foil: Color = foils[rng.randi() % foils.size()]
-			var tilt := deg_to_rad(rng.randf_range(4.0, 7.0) if j < rows - 1 else 2.5)   # (the top row has less room)
-			var b := Basis(Vector3.RIGHT, PI / 2.0 - tilt)
-			var spin := Basis(Vector3.UP, rng.randf() * TAU)
-			var neck_out := DEPTH + 0.015
-			var p := Vector3(FRAME + (k + 0.5) * cw, y + Bottles.WINE_R + 0.001 + 0.006, neck_out - Bottles.WINE_LEN * cos(tilt))
-			bottles.wine(t * Transform3D(b * spin, p), wine[0], foil, wine[1] > 0.5)
+	var papers := [Color(0.9, 0.86, 0.76), Color(0.95, 0.94, 0.9), Color(0.08, 0.08, 0.08), Color(0.82, 0.72, 0.5), Color(0.55, 0.12, 0.14)]
+	var r := Bottles.WINE_R + 0.003
+	var slots := [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(2, 0), Vector2(0, 2)]
+	var v := 0
+	while v * DIAG / 2.0 < top:
+		var vy := v * DIAG / 2.0
+		var vx := x0 + (DIAG / 2.0 if v % 2 == 1 else 0.0) - DIAG
+		while vx < inner + DIAG:
+			var piles: Array[Vector2] = []
+			# The V whose corner is here, and on the foot the flat-floored bin beside it.
+			var n: int = [0, 0, 1, 1, 1, 1, 2, 2, 3][rng.randi() % 9]
+			if vx < 0.0 or vx > inner:
+				n = 0   # (a bin cut off by the run's end: its V is outside, nothing to rest in)
+			for i in n:
+				var u: float = (2.0 * slots[i].x + 1.0) * r
+				var q: float = (2.0 * slots[i].y + 1.0) * r
+				piles.append(Vector2(vx + (u - q) / sqrt(2.0), vy + SLAT / sqrt(2.0) + (u + q) / sqrt(2.0)))
+			if v == 0 and rng.randf() < 0.4:
+				piles.append(Vector2(vx + DIAG / 2.0, 0.003 + r))
+			var tilt := deg_to_rad(rng.randf_range(3.0, 5.0))
+			for p: Vector2 in piles:
+				if p.x - r < 0.004 or p.x + r > inner - 0.004 or p.y + r + 0.02 > top:
+					continue
+				var wine: Array = wines[rng.randi() % wines.size()] if rng.randf() < 0.9 else wines[4 + rng.randi() % 2]
+				var foil: Color = foils[rng.randi() % foils.size()]
+				var paper: Color = papers[absi(hash(p)) % papers.size()]   # (not from rng: the racks stay as they were)
+				var b := Basis(Vector3.RIGHT, PI / 2.0 - tilt) * Basis(Vector3.UP, rng.randf() * TAU)
+				var at := Vector3(FRAME + p.x, RACK_BASE + p.y, DEPTH + 0.015 - Bottles.WINE_LEN * cos(tilt))
+				bottles.wine(t * Transform3D(b, at), wine[0], foil, paper, wine[1] > 0.5)
+			vx += DIAG
+		v += 1
 	# Two shelves of big bottles standing above.
 	for j in 2:
 		var y := RACK_TOP + j * 0.55
@@ -289,11 +338,11 @@ static func _rack(m: Node3D, t: Transform3D, w: float, wood: Material, rng: Rand
 		var x := FRAME + rng.randf_range(0.06, 0.12)
 		while x < w - FRAME - 0.1:
 			var kind := rng.randi() % 4
-			var r := bottles.radius(kind)
-			if x + r > w - FRAME - 0.02:
+			var br := bottles.radius(kind)
+			if x + br > w - FRAME - 0.02:
 				break
-			bottles.spirit(kind, t * Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(x + r, y + 0.001, DEPTH * 0.5)), rng, 0.15)
-			x += 2.0 * r + rng.randf_range(0.04, 0.12)
+			bottles.spirit(kind, t * Transform3D(Basis(Vector3.UP, rng.randf() * TAU), Vector3(x + br, y + 0.001, DEPTH * 0.5)), rng, 0.15)
+			x += 2.0 * br + rng.randf_range(0.04, 0.12)
 
 
 ## A glass display case on a cupboard: four glass shelves of rare spirits, backlit.
@@ -345,17 +394,19 @@ static func _case(m: Node3D, t: Transform3D, w: float, wood: Material, stone: Ma
 class Bottles:
 	const WINE_R := 0.037
 	const WINE_LEN := 0.3
+	## Sides round a round bottle (12 looks round from a metre off; 6 was a hexagon).
+	const ROUND := 12
 	## The display bottles: [profile [[radius, height, part]...] (bottom up), sides, turned (rad),
 	## where the label runs (heights), the shoulder's height (the spirit's highest level)].
 	const SPIRITS := [
 		# a tall round bottle
-		[[[0.036, 0.0], [0.036, 0.215], [0.031, 0.235], [0.015, 0.268], [0.014, 0.285], [0.016, 0.288], [0.016, 0.31], [0.0, 0.312]], 8, 0.0, [0.05, 0.15], 0.22],
+		[[[0.036, 0.0], [0.036, 0.215], [0.031, 0.235], [0.015, 0.268], [0.014, 0.285], [0.016, 0.288], [0.016, 0.31], [0.0, 0.312]], ROUND, 0.0, [0.05, 0.15], 0.22],
 		# a square one
 		[[[0.042, 0.0], [0.042, 0.19], [0.03, 0.215], [0.014, 0.235], [0.014, 0.255], [0.017, 0.258], [0.017, 0.285], [0.0, 0.287]], 4, PI / 4.0, [0.04, 0.14], 0.2],
 		# a decanter with a ball stopper
-		[[[0.055, 0.0], [0.07, 0.03], [0.074, 0.08], [0.062, 0.13], [0.03, 0.165], [0.018, 0.18], [0.024, 0.19], [0.016, 0.195], [0.03, 0.215], [0.028, 0.235], [0.0, 0.245]], 10, 0.0, [], 0.13],
+		[[[0.055, 0.0], [0.07, 0.03], [0.074, 0.08], [0.062, 0.13], [0.03, 0.165], [0.018, 0.18], [0.024, 0.19], [0.016, 0.195], [0.03, 0.215], [0.028, 0.235], [0.0, 0.245]], ROUND, 0.0, [], 0.13],
 		# a curvy gourd
-		[[[0.042, 0.0], [0.05, 0.05], [0.04, 0.1], [0.034, 0.125], [0.046, 0.17], [0.032, 0.215], [0.013, 0.25], [0.013, 0.275], [0.015, 0.278], [0.015, 0.3], [0.0, 0.302]], 8, 0.0, [0.13, 0.2], 0.2],
+		[[[0.042, 0.0], [0.05, 0.05], [0.04, 0.1], [0.034, 0.125], [0.046, 0.17], [0.032, 0.215], [0.013, 0.25], [0.013, 0.275], [0.015, 0.278], [0.015, 0.3], [0.0, 0.302]], ROUND, 0.0, [0.13, 0.2], 0.2],
 	]
 	var v := PackedVector3Array()
 	var n := PackedVector3Array()
@@ -369,13 +420,16 @@ class Bottles:
 			r = maxf(r, p[0])
 		return r * (1.42 if kind == 1 else 1.0)   # (the square one's corners)
 
-	## A wine bottle lying (placed by xf: its axis +y), glass colour glass, foil colour foil;
-	## clear ones show their wine.
-	func wine(xf: Transform3D, glass: Color, foil: Color, clear: bool) -> void:
+	## A wine bottle lying (placed by xf: its axis +y, its base on the origin), the whole of it:
+	## its base (rounded at the edge), its body with a paper label (colour paper), its shoulder,
+	## neck and foil (colour foil); glass colour glass, clear ones show their wine.
+	func wine(xf: Transform3D, glass: Color, foil: Color, paper: Color, clear: bool) -> void:
 		var g := glass
-		var rings := [[WINE_R, 0.17, g, GLASS], [WINE_R, 0.2, g, GLASS], [0.02, 0.24, g, GLASS],
+		var rings := [[0.0, 0.0, g, GLASS], [WINE_R - 0.004, 0.0, g, GLASS], [WINE_R, 0.005, g, GLASS],
+			[WINE_R, 0.05, g, GLASS], [WINE_R, 0.05, paper, LABEL], [WINE_R, 0.15, paper, LABEL], [WINE_R, 0.15, g, GLASS],
+			[WINE_R, 0.2, g, GLASS], [0.02, 0.24, g, GLASS],
 			[0.0145, 0.258, g, GLASS], [0.0145, 0.258, foil, FOIL], [0.0145, 0.296, foil, FOIL], [0.0, 0.3, foil, FOIL]]
-		_lathe(xf, rings, 6, 0.0, 0.15 if clear else 0.0)
+		_lathe(xf, rings, ROUND, 0.0, 0.15 if clear else 0.0)
 
 	## A display bottle of kind (SPIRITS), placed by xf (standing on its origin): a spirit of a
 	## random colour to a random level, a label, a cap; glow is how backlit it is (0 to 1).

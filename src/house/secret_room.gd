@@ -26,12 +26,15 @@ const Button3D := preload("res://src/ui/button3d.gd")
 const Props := preload("res://src/hangout/props.gd")
 const Mansion := preload("res://src/house/mansion.gd")
 const SecretGuest := preload("res://src/characters/secret_guest.gd")
+const SecretDesk := preload("res://src/house/secret_desk.gd")
 
 const CODE := "69420"
-## The guest's spot: in the west half, off the walk from the bookshelf to the stair tower's door,
-## facing the bookshelf's doorway (so she's the first thing you see as it opens).
-const GUEST_POS := Vector3(-18.6, 0, -11.6)
-const GUEST_YAW := 0.3727   # atan2(1.8, 4.6): toward the doorway's middle, (-16.8, -7)
+## The guest's spot: inside the glass reception desk's curve (secret_desk.gd), 30 cm back from its
+## inner edge a third of the way round from the rack, facing out across it (south-west) toward
+## the room and the bookshelf's doorway (so she's the first thing you see as it opens): at
+## SecretDesk.CENTRE + dir(30 degrees) * 1.15 m.
+const GUEST_POS := Vector3(-15.575, 0, -12.104)
+const GUEST_YAW := -0.5236   # (facing dir(30 degrees))
 ## The book: thickness (x), height (y), depth (z, spine at +z); cover board thickness.
 const W := 0.05
 const H := 0.30
@@ -143,6 +146,13 @@ func setup(anchor: Array, props_module: Node) -> void:
 	guest.main = main
 	add_child(guest)
 	guest.setup(GUEST_POS, GUEST_YAW)
+	if guest.poser != null:
+		# The glass desk in front of her, for her hands, elbows, breasts and hips to touch.
+		guest.poser.desk = SecretDesk.shape()
+	# Its glass draws in front of her see-through clothes and hair while it's between you and her.
+	if main != null and main.get("mansion") != null and main.mansion.secret_desk != null:
+		guest.glass = main.mansion.secret_desk
+		guest.glass_shape = SecretDesk.shape()
 	_isolate_lights.call_deferred()
 
 

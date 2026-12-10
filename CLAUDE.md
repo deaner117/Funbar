@@ -67,6 +67,8 @@ GitHub account you're using is his.
   obj, "PROP", lo, hi, step)` (a float var), to tune on the headset without rebuilding; not
   saved, the owner reads the values off the page; it scrolls, and its bar underneath moves the
   menu (`tune.gd`, docs/HANDOFF.md section 5). Once a value is set, make it a const again.
+  For many rows, `main.tune.use_panel(obj, "Name")` first sends obj's rows to a big movable
+  panel of their own (`tune_panel.gd`), opened with `main.toggle_tune_panel("Name")`.
 - Debug start spot and hot tub guests: `local.env` (git ignores it; copy `local.env.example`).
   The APK packs it, so rebuild after changing it. See docs/HANDOFF.md section 4.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.

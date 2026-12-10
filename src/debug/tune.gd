@@ -20,15 +20,51 @@ var _to_print := {}   # entry index -> true: changed since the last print
 const SAVE_TO := "user://tune.txt"
 
 
+var _seq := 0         # counts what's added (the order of the rows at the top)
+var _panel_of := {}   # target -> the panel its rows go to (use_panel)
+
+
+## Sends the rows target adds from now on to a panel of their own (tune_panel.gd, a bigger one
+## you can move, opened with main.toggle_tune_panel(name)) instead of the menu's Tune page.
+## "" sends them back to the page.
+func use_panel(target: Object, panel: String) -> void:
+	_panel_of[target] = panel
+
+
 ## Offers target.prop (a float var) for tuning between lo and hi, in steps of step (0: a
 ## hundredth of the range). section groups entries on the page (a character, a system).
-## Adding the same target and prop again replaces the old entry.
-func add(section: String, label: String, target: Object, prop: String, lo: float, hi: float, step := 0.0) -> void:
+## top: at the top of the page, with the other top rows (buttons too) in the order added.
+## Adding the same target and prop again replaces the old entry, in its place (a panel lists rows
+## in the order added: a row re-added at the end would start its section again there).
+func add(section: String, label: String, target: Object, prop: String, lo: float, hi: float, step := 0.0, top := false) -> void:
+	var seq := -1
+	for e: Dictionary in entries:
+		if e.target == target and e.prop == prop:
+			seq = e.seq
 	remove(target, prop)
+	if seq < 0:
+		_seq += 1
+		seq = _seq
 	entries.append({"section": section, "label": label, "target": target, "prop": prop,
 		"lo": lo, "hi": hi, "step": step if step > 0.0 else (hi - lo) / 100.0,
-		"default": float(target.get(prop))})
+		"default": float(target.get(prop)), "top": top, "seq": seq, "panel": _panel_of.get(target, "")})
 	version += 1
+
+
+## Offers a choice among names: target.prop is the chosen one's index (a float), and the page
+## shows its name.
+func add_choice(section: String, label: String, target: Object, prop: String, names: PackedStringArray, top := false) -> void:
+	add(section, label, target, prop, 0.0, float(names.size() - 1), 1.0, top)
+	entries[-1]["names"] = names
+
+
+## Changes a choice's names (say one added), keeping its place on the page.
+func set_names(target: Object, prop: String, names: PackedStringArray) -> void:
+	for e: Dictionary in entries:
+		if e.target == target and e.prop == prop:
+			e.names = names
+			e.hi = float(names.size() - 1)
+			version += 1
 
 
 func remove(target: Object, prop: String) -> void:
@@ -54,10 +90,26 @@ var actions: Array[Dictionary] = []
 
 ## Offers a button (its text button) that calls target.method(args...), say to start a movement on command
 ## while its numbers are tuned. Adding the same target, method and args again replaces the old one.
-func add_action(section: String, label: String, target: Object, method: String, args := [], button := "Start / stop") -> void:
+func add_action(section: String, label: String, target: Object, method: String, args := [], button := "Start / stop", top := false) -> void:
+	var seq := -1
+	for a: Dictionary in actions:
+		if a.target == target and a.method == method and a.args == args:
+			seq = a.seq
 	remove_action(target, method, args)
-	actions.append({"section": section, "label": label, "target": target, "method": method, "args": args, "button": button})
+	if seq < 0:
+		_seq += 1
+		seq = _seq
+	actions.append({"section": section, "label": label, "target": target, "method": method, "args": args, "button": button,
+		"top": top, "seq": seq, "panel": _panel_of.get(target, "")})
 	version += 1
+
+
+## Changes an action's name on the page (say to show a count), keeping its place.
+func relabel_action(target: Object, method: String, label: String) -> void:
+	for a: Dictionary in actions:
+		if a.target == target and a.method == method and a.label != label:
+			a.label = label
+			version += 1
 
 
 func remove_action(target: Object, method: String, args := []) -> void:
@@ -74,6 +126,25 @@ func live_actions() -> Array[Dictionary]:
 		if is_instance_valid(a.target):
 			out.append(a)
 	return out
+
+
+## A page's rows in order (panel "": the menu's Tune page, else that panel's): the top ones
+## (buttons and numbers, in the order added), then the other buttons, then the other numbers. A
+## panel's rows are all in the order added. A button's row has a "method".
+func rows(panel := "") -> Array[Dictionary]:
+	var top: Array[Dictionary] = []
+	var rest: Array[Dictionary] = []
+	for list: Array[Dictionary] in [live_actions(), live()]:
+		for r: Dictionary in list:
+			if r.get("panel", "") != panel:
+				continue
+			if r.get("top", false) or panel != "":
+				top.append(r)
+			else:
+				rest.append(r)
+	top.sort_custom(func(x: Dictionary, y: Dictionary) -> bool: return x.seq < y.seq)
+	top.append_array(rest)
+	return top
 
 
 func run(a: Dictionary) -> void:
@@ -106,9 +177,13 @@ func reset(e: Dictionary) -> void:
 
 ## The value as text, with as many decimals as its step needs.
 static func text(e: Dictionary, v: float) -> String:
+	if e.has("names"):
+		var names: PackedStringArray = e.names
+		return names[clampi(roundi(v), 0, names.size() - 1)]
 	var s: float = e.step
 	var places := 0
-	while places < 5 and absf(s - roundf(s)) > 0.0001:
+	# (A tiny tolerance: at 0.0001 the old one, 0.0001, gave 0 places and showed it as "0".)
+	while places < 5 and absf(s - roundf(s)) > 1e-6:
 		s *= 10.0
 		places += 1
 	return ("%." + str(places) + "f") % v

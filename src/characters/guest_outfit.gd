@@ -8,8 +8,9 @@ extends Node
 ## mesh, from none to fishnet) are on the Tune page, as are every size and colour.
 ##
 ## How it fits:
-## - The shirt is her own skin, lifted off it: the triangles of her body and arm meshes, cut
-##   cleanly along its hem, neckline and cuffs, moved out along their normals by its ease. Each
+## - The shirt is her own skin, lifted off it: the triangles of her body and arm meshes (and
+##   her head's, at the base of her neck), cut cleanly along its hem, neckline (and "on the
+##   shoulders" line) and cuffs, moved out along their normals by its ease. Each
 ##   of its vertices keeps the bones and weights of the skin under it, so it follows her exactly.
 ##   "Shirt: stretch" pulls it straight across the hollows (between and under her breasts, down
 ##   her spine) instead of into them, toward her convex outline at each height.
@@ -24,7 +25,8 @@ extends Node
 ## Settings: every number in look, on the menu's Tune page under "Guest outfit" (see TUNE). The
 ## colours, see-through and net change at once; the shapes refit on a worker thread and swap in
 ## when done. "Shirt", "Skirt" and "Glasses" at 0 leave that piece off. Nothing is saved: once
-## the values are settled, write them into look.
+## the values are settled, write them into look. Keep the Tune entries (unlike other tuned
+## values, these stay on the page): the owner is still changing her outfit (2026-12-08).
 ##
 ## Cost: 3 draw calls: the shirt and skirt in one see-through mesh (back faces culled, so one
 ## layer of blending over her), the glasses' frame, and their lenses (faint, see-through).
@@ -36,37 +38,38 @@ const Kit := preload("res://src/core/kit.gd")
 ## Every setting (bind-pose metres, her mesh's own frame: y up from her soles, +z her front).
 var look := {
 	"shirt": 1.0,
-	"shirt_hem": 1.1,        # tucked into the skirt (its top is skirt_top)
-	"neck_depth": 0.11,      # how far the neckline dips in front, from the base of her neck
-	"neck_width": 0.075,     # the neckline's half-width
-	"neck_round": 0.6,       # 0 a V, 1 a scoop
-	"sleeve_len": 0.5,       # shoulder to cuff (the wrist is at about 0.52)
+	"shirt_hem": 1.31,       # (below skirt_top: tucked in; above: cropped)
+	"neck_depth": 0.12,      # how far the neckline dips in front, from the base of her neck
+	"neck_width": 0.11,      # the neckline's half-width
+	"neck_round": 0.4,       # 0 a V, 1 a scoop
+	"shoulders": 0.82,       # how far up her shoulders its top comes: 1 all the way to her neck, 0 down by her armpits
+	"sleeve_len": 0.38,      # shoulder to cuff (the wrist is at about 0.52)
 	"shirt_ease": 0.003,     # how far it stands off her skin
-	"shirt_stretch": 0.6,    # 0 into every hollow, 1 straight across them
-	"shirt_opacity": 0.55,
-	"shirt_net": 0.0,        # 0 solid fabric, toward 1 a net that's mostly holes
-	"shirt_h": 0.1, "shirt_s": 0.04, "shirt_v": 0.95,
+	"shirt_stretch": 0.85,   # 0 into every hollow, 1 straight across them
+	"shirt_opacity": 0.92,
+	"shirt_net": 0.4,        # 0 solid fabric, toward 1 a net that's mostly holes
+	"shirt_h": 0.59, "shirt_s": 0.75, "shirt_v": 0.75,
 	"skirt": 1.0,
-	"skirt_top": 1.14,       # the waistband's top
-	"skirt_len": 0.31,       # waistband to hem
-	"skirt_flare": 0.02,     # extra width at the hem (A-line)
+	"skirt_top": 1.18,       # the waistband's top
+	"skirt_len": 0.400,      # waistband to hem
+	"skirt_flare": 0.005,    # extra width at the hem (A-line)
 	"skirt_ease": 0.004,
-	"skirt_opacity": 0.92,
-	"skirt_net": 0.0,
-	"skirt_h": 0.62, "skirt_s": 0.14, "skirt_v": 0.17,
-	"net_size": 70.0,        # net cells per metre (both garments)
+	"skirt_opacity": 1.0,
+	"skirt_net": 0.3,
+	"skirt_h": 0.0, "skirt_s": 0.0, "skirt_v": 0.0,
+	"net_size": 180.0,       # net cells per metre (both garments)
 	"glasses": 1.0,
-	"lens_w": 0.05,
-	"lens_h": 0.031,
-	"lens_apart": 0.064,     # between the lenses' centres
-	"lens_round": 0.45,      # 0 square, 1 oval
+	"lens_w": 0.049,
+	"lens_h": 0.049,
+	"lens_apart": 0.069,     # between the lenses' centres
+	"lens_round": 1.0,       # 0 square, 1 oval
 	"rim_cover": 1.0,        # how far round the lenses the frame goes: 1 all round, 0.5 the top half, 0 rimless
-	"cat_eye": 0.5,          # how far the outer top corners sweep up
-	"glasses_up": 0.0,
-	"glasses_fwd": 0.0,
-	"rim": 0.0022,           # the frame's thickness (radius)
-	"frame_h": 0.05, "frame_s": 0.55, "frame_v": 0.1,
-	"lens_alpha": 0.12,
+	"cat_eye": 0.0,          # how far the outer top corners sweep up
+	"glasses_up": -0.006,
+	"glasses_fwd": -0.005,
+	"rim": 0.001,            # the frame's thickness (radius)
+	"frame_h": 0.05, "frame_s": 0.53, "frame_v": 0.63,
+	"lens_alpha": 0.1,
 }
 ## The Tune page's entries: [key, label, low, high, step].
 const TUNE := [
@@ -77,6 +80,7 @@ const TUNE := [
 	["neck_depth", "Shirt: neckline depth (m)", 0.0, 0.25, 0.005],
 	["neck_width", "Shirt: neckline width (m)", 0.03, 0.14, 0.005],
 	["neck_round", "Shirt: neckline (0 V, 1 scoop)", 0.0, 1.0, 0.05],
+	["shoulders", "Shirt: on the shoulders (1 to neck, 0 armpits)", 0.0, 1.0, 0.02],
 	["sleeve_len", "Shirt: sleeve length (m)", 0.0, 0.52, 0.01],
 	["shirt_ease", "Shirt: ease (m)", 0.001, 0.02, 0.001],
 	["shirt_stretch", "Shirt: stretch over hollows", 0.0, 1.0, 0.05],
@@ -135,8 +139,24 @@ const RING := 0.015
 ## The neckline: its height at the back of her neck and its top in front (before it dips).
 const NECK_TOP := 1.555
 const NECK_FRONT := 1.535
-## Out past this (|x|, m) the shirt covers her shoulders up to its top: the sides of its neckline.
-const NECK_SIDE := 0.068
+## Her head's mesh comes down to the base of her neck: the shirt can cover it below this.
+const NECK_MESH := 1.575
+## Her neck's middle (z, m): the neckline's front is what faces ahead from it.
+const NECK_Z := -0.005
+## Out past NECK_R (m) from the middle of her neck the neckline's back height climbs NECK_RISE m
+## a metre, up over the backs of her shoulders.
+const NECK_R := 0.065
+const NECK_RISE := 2.0
+## "Shirt: stretch" fades out up to here (m), below the tops of her shoulders.
+const STRETCH_TOP := 1.47
+## Off the shoulders ("shoulders" below 1): its top comes down from OFF_TOP, over the tops of
+## her shoulders, to her armpits (ARMPIT, m up), level across her chest and back; round each upper arm it runs from her armpit up to the top of her
+## arm SH_RING out from her shoulder joint (as if her arm's rings were heights, SH_TOP at the
+## joint down to ARMPIT there).
+const ARMPIT := 1.435
+const SH_TOP := 1.55
+const SH_RING := 0.08
+const OFF_TOP := 1.6
 ## The net's pattern runs round her body at about this radius (m; how a shirt's angle round
 ## her turns into metres), and round her arms at ARM_R.
 const BODY_R := 0.16
@@ -335,9 +355,17 @@ func _read_body() -> void:
 			for k in 4:
 				_vb.append(b[i * per + k] if k < per else 0)
 				_vw.append(w[i * per + k] if k < per else 0.0)
+		var ix: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
 		if part == PART_BODY or part == PART_ARM:
-			for i: int in arr[Mesh.ARRAY_INDEX]:
+			for i in ix:
 				_tris.append(base + i)
+		elif part == PART_HEAD:
+			# The base of her neck and the tops of her shoulders by it are her head's mesh.
+			for k in range(0, ix.size(), 3):
+				# (Any that reach below: some of its big triangles there run on up her neck.)
+				if minf(v[ix[k]].y, minf(v[ix[k + 1]].y, v[ix[k + 2]].y)) < NECK_MESH:
+					for e in 3:
+						_tris.append(base + ix[k + e])
 	var zsum := 0.0
 	var zn := 0
 	for i in _pts.size():
@@ -388,7 +416,8 @@ static func _along_arm(arm: Array[Vector3], p: Vector3) -> float:
 	for k in 2:
 		var a := arm[k]
 		var b := arm[k + 1]
-		var t := clampf((p - a).dot(b - a) / (b - a).length_squared(), 0.0, 1.0 if k == 0 else 4.0)
+		# (Before her shoulder joint too, less than 0: her arm's mesh reaches over her shoulder.)
+		var t := clampf((p - a).dot(b - a) / (b - a).length_squared(), -1.0 if k == 0 else 0.0, 1.0 if k == 0 else 4.0)
 		var d := p.distance_squared_to(a.lerp(b, t))
 		if d < best:
 			best = d
@@ -682,11 +711,21 @@ static func _mesh(arr: Array) -> ArrayMesh:
 func _shirt(g: Geo) -> void:
 	var L := _L
 	var hem: float = L.shirt_hem
-	var t := _table(hem - 0.03, NECK_TOP, PART_BODY)
+	var t := _table(hem - 0.03, NECK_TOP, PART_BODY | PART_HEAD)
 	var ys: PackedFloat32Array = t[0]
 	var radii: Array[PackedFloat32Array] = []
 	radii.assign(t[1])
 	_straighten(ys, radii, 1.0)
+	# The net's rows run up her body by the length of her outline from its hem, not by height:
+	# over the tops of her shoulders, nearly level, height hardly changes and its cells smeared.
+	var arcs: Array[PackedFloat32Array] = []
+	for j in ys.size():
+		var row := PackedFloat32Array()
+		row.resize(COLS)
+		for k in COLS:
+			row[k] = ys[0] if j == 0 else arcs[j - 1][k] + Vector2(ys[j] - ys[j - 1], radii[j][k] - radii[j - 1][k]).length()
+		arcs.append(row)
+	var off_y := lerpf(ARMPIT, OFF_TOP, L.shoulders) if L.shoulders < 0.999 else INF
 	var n := _pts.size()
 	var pos := PackedVector3Array()
 	pos.resize(n)
@@ -706,10 +745,18 @@ func _shirt(g: Geo) -> void:
 		var dz := p.z - _cz
 		# The neckline: low in front (a V or a scoop), up at the back of her neck. (Her arms'
 		# mesh reaches up over her shoulders, so it's cut there too.)
-		var front := smoothstep(-0.04, 0.02, dz)
+		# (Only on the front of her, seen from her neck: over her shoulders it comes up to her neck.)
+		var front := 1.0 - smoothstep(deg_to_rad(55.0), deg_to_rad(85.0), atan2(absf(p.x), p.z - NECK_Z))
 		var dip: float = L.neck_depth * (1.0 - pow(clampf(absf(p.x) / L.neck_width, 0.0, 1.0), p_round))
-		# Out over her shoulders it's cut across them (by x), not along their nearly level top.
-		var neck := maxf(lerpf(NECK_TOP, NECK_FRONT - dip, front) - p.y, absf(p.x) - maxf(L.neck_width, NECK_SIDE))
+		# (At the back and over her shoulders, NECK_TOP only round her neck: the backs of her
+		# shoulders are higher than that.)
+		var round_neck := NECK_TOP + maxf(Vector2(p.x, p.z - NECK_Z).length() - NECK_R, 0.0) * NECK_RISE
+		var neck := lerpf(round_neck, NECK_FRONT - dip, front) - p.y
+		# Off the shoulders (see ARMPIT).
+		var h := p.y
+		if _part[i] & PART_ARM:
+			h = minf(h, lerpf(SH_TOP, ARMPIT, _along[i] / SH_RING))
+		neck = minf(neck, off_y - h)
 		if _part[i] & PART_ARM:
 			inside[i] = minf(L.sleeve_len - _along[i], neck)
 			uvs[i] = _arm_uv(i)
@@ -718,10 +765,12 @@ func _shirt(g: Geo) -> void:
 			var r := Vector2(p.x, dz).length()
 			var a := atan2(p.x, dz)
 			if p.y > ys[0] and p.y < ys[-1] and r > 1e-4:
-				var r2 := lerpf(r, maxf(_r_at(ys, radii, p.y, a), r), L.shirt_stretch)
+				# (Not up over her shoulders: it would hold the shirt off the slope to her neck.)
+				var st: float = L.shirt_stretch * (1.0 - smoothstep(STRETCH_TOP - 0.05, STRETCH_TOP, p.y))
+				var r2 := lerpf(r, maxf(_r_at(ys, radii, p.y, a), r), st)
 				p = Vector3(p.x * r2 / r, p.y, _cz + dz * r2 / r)
 			inside[i] = minf(p.y - hem, neck)
-			uvs[i] = Vector2(a * BODY_R, p.y)
+			uvs[i] = Vector2(a * BODY_R, _r_at(ys, arcs, p.y, a) + maxf(p.y - ys[-1], 0.0) + minf(p.y - ys[0], 0.0))
 		pos[i] = p
 	# Normals of the lifted surface (shared where her meshes' vertices meet), then the ease.
 	var acc := {}

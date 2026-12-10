@@ -85,6 +85,10 @@ src/ui/            The menu and the laser widgets
                    (turning, speed, mute, passthrough, eye height, hand moving), Debug
                    (performance monitor, render scale, switches that turn costly things off),
                    Tune (sliders)
+  tune_list.gd     Rows of Tune sliders and buttons in columns, scrolled: the menu's Tune page
+                   and the big Tune panels use it
+  tune_panel.gd    A big Tune panel of its own (3 columns, as long as its rows need, movable by its bar):
+                   the rows a script sends to it with tune.use_panel; main.toggle_tune_panel
   button3d.gd      Laser-pressable 3D button
   slider3d.gd      Laser-draggable 3D slider (hand.gd drags it while the trigger is held)
   zone_control.gd  One row of zone controls (name, Vol -, level bar, Vol +, Mute), used on the
@@ -112,6 +116,12 @@ src/house/         The building and its grounds
                    (module sr)
   secret_cellar.gd The secret room's long walls (static, called by mansion._secret_room): a
                    library with a ladder (west) and wine racks and whisky cases (east)
+  secret_desk.gd   The secret room's curved glass reception desk round the guest (static,
+                   called by mansion._secret_room): a bevelled top and apron on three
+                   crossed-crescent X legs and two twisted two-fluted spiral columns, on a
+                   glass rail along the floor; its Shape (shape()) tells guest_poser.gd's
+                   desk contact and secret_guest.gd's draw order where it is; one mesh,
+                   one draw call
   illusions.gd     The optical-illusion artworks, drawn by one shader, and their plaques
   sky.gd           The sky (prefix "sky"): nine choices on a lectern on the patio, each setting
                    the background, the sun or moon and the ambient light; panoramas load on a
@@ -161,7 +171,28 @@ src/characters/    The people who live here (all from models/, see CREDITS.md)
                    while the room can be seen; made by secret_room.gd; local only
   guest_outfit.gd  The secret room guest's sheer shirt, miniskirt and glasses: built in code
                    round her body, skinned to her skeleton, fitted on a worker thread; all of it
-                   (see-through, net, sizes, colours) on the Tune page ("Guest outfit")
+                   (see-through, net, sizes, colours, on the shoulders) on the Tune page
+                   ("Guest outfit")
+  guest_makeup.gd  The secret room guest's makeup (foundation, eye shadow over and under,
+                   blush, eyeliner, mascara, lipstick): her head's own shader, every amount and
+                   colour on the Tune page ("Guest makeup")
+  guest_poser.gd   Posing the secret room guest by hand from her big Tune panel ("Guest
+                   pose": play / pause, a part and its bend / turn / tilt, reach), held to
+                   real joint limits; "Guest breasts" and their gravity and jiggle (a
+                   SkeletonModifier3D); saving key frames to user://guest_keyframes.jsonl and
+                   loading them back; her desk contact (hands, fingers, elbows, breasts and
+                   hips against the glass desk, in the same modifier) and "Hands on desk";
+                   Curl and Spread for hands, fingers and thumbs, one finger at a time too
+  guest_ghost.gd   A see-through copy of the secret room guest in a saved key frame's pose, to
+                   pose the next key frame against (the poser's "Ghost" choice)
+  guest_face.gd    The secret room guest's face: her 148 expression shapes named, plus the
+                   tongue's and eyes', set from her panel ("Guest face"), kept in key frames;
+                   ready-made expressions and your own saved ones; blinking and eye darts
+  guest_anim.gd    Sequences for the secret room guest, played on her to preview (her panel,
+                   "Guest animation"): key frames blended in, moves cut from her clip (steps,
+                   turns, a spin, a knee raise, each side), and walks with leg IK; her node
+                   carries her travel; kept in user://guest_sequence.json; mirrored key
+                   frames, fidgets she picks at random, and baking a sequence to an Animation
   gaze.gd          Where an NPC looks: newcomers first, then people, other guests and spots in
                    turn
 
@@ -746,7 +777,9 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
 - To tune something on the headset without rebuilding each time, offer it up from its script:
   `main.tune.add("Section", "Label", obj, "PROP", lo, hi, step)`. `obj.PROP` must be a float
   `var` (not a const); the code's value at that moment is its default. The menu's Tune tab
-  shows a row per entry, in the order added: its name, - (a step), a slider over lo..hi, +
+  shows a row per entry, in the order added (buttons first, except rows added with `top`,
+  which come before everything; `add_choice` offers a pick from names; history item 39): its
+  name, - (a step), a slider over lo..hi, +
   (a step), its value (gold once moved) and Reset (back to the code's value). Six rows show at
   a time; with more, the column on the right scrolls them (^, a scrollbar to drag: a
   `Slider3D` stood on its end, v), and rows scrolled out are hidden (so not pressable). The
@@ -766,7 +799,15 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
   (or pinch); while it's held `hand.gd` keeps it as `_slider` and moves it to where the laser
   meets its plane (`drag_to`), even off its ends, until you let go. A press anywhere on the
   track jumps there.
-- On it now: nothing (the page is empty). An action can pass arguments and name its button
+- **Big panels** (`tune_panel.gd`, history item 41): `tune.use_panel(obj, "Name")` before
+  obj's `tune.add` calls sends its rows to a panel of their own instead of the page: three
+  columns, each section's name over its rows (never left at a column's foot), the columns as
+  long as it takes to show every row at once (25 at least, 40 at most: `_fit_shown`; the panel
+  grows taller, not wider, which would leave your view), scrolled a column at a time only past that, moved by its bar, shut with X. `main.toggle_tune_panel("Name", title)` opens or shuts it (made the first time;
+  a page button calls it). Open, the guest's costs about 420 draw calls (each label and button
+  is one; the menu's Tune page about 320); shut, nothing.
+- On it now: "Her controls" (opens the secret room guest's panel: "Guest pose", "Guest
+  face", "Guest animation") and "Guest outfit" (history items 38-41). An action can pass arguments and name its button
   (`tune.add_action(..., args, button)`); `hold_fidget` is kept for holding a fidget still while
   it's tuned. Set with it so far: the hot tub guests' fidget timings (`TEAL_TIMES`,
   `EDGE_TIMES`, `BATHER_TIMES`) and the swim-up bartender's resting pose (`hot_tub.gd`
@@ -1941,8 +1982,8 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      crossfading 0.8 s at each loop (it ends 6 cm and a few degrees off its start). To animate
      her further, set her blend shapes, or pose bones after `_ap.advance` in `_process`. In
      `--shots` she stands still at the clip's start, so culling-on and `--nocull` shots match
-     (new view: `secret_guest`). An invisible post (`LAYER_BLOCKER`) keeps you from walking
-     through her.
+     (new view: `secret_guest`). An invisible post (`LAYER_BLOCKER`) kept you from walking
+     through her; removed 2026-12-09 at the owner's request, to look at her poses up close.
    - Checked with a scratch script: hidden and still from the lounge with the shelf shut and
      from the Grand Hall, and with Multiplayer off; shown and moving with the shelf open, from
      inside with it shut, and from the stair tower. Not yet measured on the headset: her face
@@ -1993,13 +2034,14 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      MultiMesh of a box with only its spine, top and sides: 8 triangles each), now and then a gap
      or a pile lying flat, a cornice, a brass rail and a library ladder (its foot is solid).
    - **The cellar** (east wall), south to north: rack, case, rack, case, rack. The racks are
-     cubbies up to 2.3 m with a wine bottle in nearly every one, neck out and tilted up 4 to 7
-     degrees (less on the top row), in dark green, brown and black glass with coloured foils
+     diamond bins (since item 44; they were square cubbies from the floor) from 0.93 m, over a
+     panelled cupboard, up to 2.3 m, with a pile of 1 to 3 wine bottles in most bins, neck out
+     and tilted up 3 to 5 degrees, in dark green, brown and black glass with coloured foils
      (some clear, white or rosé), and big bottles standing on two shelves above. The cases are
      cupboards with stone tops under glass: four glass shelves of spirits in four shapes (tall,
      square, decanter, gourd), each with its label, cap and its spirit to a random level,
      backlit by an emissive panel (no extra lamp). Every bottle is in one static mesh with one
-     shader (vertex colours; UV.x says glass, label or foil): about 75,000 triangles, 1 draw
+     shader (vertex colours; UV.x says glass, label or foil): about 50,000 triangles, 1 draw
      call. The glass panes are one see-through MultiMesh.
    - **Cost and switches**: the woodwork merges with the room (per material); the walls add 9
      draw calls in all when in view. Books and bottles go with the Debug page's "Facade, cellar"
@@ -2010,6 +2052,644 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    - Noticed, not changed: looking east from inside the secret room draws about 290 draw calls of
      things beyond its east wall (`secret_cellar` view: 293 with the cellar left out), against 36
      looking west. Worth a look with room_cull and the perf overlay on the headset.
+39. **Posing the secret room guest by hand, and key frames (2026-12-08, branch
+   `secret-room-guest`)**. The owner wants to make new animations for her: a play / pause for
+   her clip, sliders at the top of the Tune page to move her limbs and bones, and a way to save
+   a pose as a key frame to build animations from or to (`guest_poser.gd`, made by
+   `secret_guest.gd`; its header says how to use it).
+   - **Controls** (section "Guest pose", at the top of the page): Play / pause; Save key frame;
+     "Part to move" (29 parts: whole body, pelvis, waist, chest, upper chest, neck, head, jaw,
+     eyes, and each side's collarbone, upper arm, forearm, hand, fingers, thumb, thigh, calf,
+     foot, toes); Bend, Turn and Tilt (degrees about her own x, y and z as she stands, from the
+     paused pose); Load next (the saved key frames in turn); Reset pose; Body up, ahead and
+     left (moves her hips, so the legs too: to crouch, bend her legs as well).
+   - **How**: paused, her clip doesn't advance (the AnimationPlayer is advanced by hand), so
+     bones set from code stay. A part's rotation is applied in her frame with each bone's
+     parent as it was when paused (new local = parent⁻¹ · offset · parent · old local), so a
+     child keeps its own offset and rides along when its parent moves. Moving a pose slider
+     pauses her; Play drops the changes. Her outfit is skinned, so it follows.
+   - **Key frames**: `user://guest_keyframes.jsonl`, one JSON line per key frame, kept across
+     runs (and reinstalls): every bone's local rotation and position (rounded to 5 places), the
+     changes as named parts and degrees, the body offset, and her clip and the time it was
+     paused at. Read on the PC with `adb shell run-as com.homebrew.hangoutmansion cat
+     files/guest_keyframes.jsonl`. Playing them as sequences: item 40.
+   - **Tune page additions** (`tune.gd`, `menu.gd`): `add(..., top)` and
+     `add_action(..., top)` put a row at the top, with the other top rows in the order added
+     (buttons and numbers mixed; `tune.rows()` gives the page's order); `add_choice` offers a
+     pick from a list of names (shown in place of the value, smaller); `relabel_action`
+     renames a button's row in place (the key frame count). After a button, the page refreshes.
+40. **Animating the secret room guest from key frames (2026-12-08, branch
+   `secret-room-guest`)**. The owner asked what turning key frames into animation needs, to
+   have it built ahead of time to preview with, to be able to move her across the floor
+   (stepping and turning), and for walks and turns taken from her own clip
+   (`guest_anim.gd`, made by `secret_guest.gd`; its header says how to use it).
+   - **Her clip has no walk cycle.** Traced (hips, facing, both feet every 0.1 s), its 22.5 s
+     hold one step ahead with the right foot (0.0-1.7 s), one back (2.1-3.5), a 120 degree
+     turn right (3.5-5.3), a half turn left (6.3-8.1), another turn right (9.6-10.8, not used),
+     a knee raise (11.2-13.1) and a full spin right (13.7-16.3). Those are the moves (MOVES),
+     each also mirrored for the other side. A walk is made in code instead.
+   - **Controls** (section "Guest animation", below "Guest pose"; now on her own panel, item 41):
+     Play / stop (the sequence, from her spot); Add (a key frame, a move or Walk) and Add step;
+     Blend in, Hold (key frames), Speed (moves, walks), Upper body (a move's: her waist up
+     holds her pose, or does the clip's), Walk ahead (m, back if below 0), Walk turn (deg, + is
+     to her left; with 0 m she turns on the spot); Remove (the last step); At the end (stop or
+     loop). Stopped or done, she stays paused as she is, so the poser can change or save that
+     pose; touching the poser stops a sequence; the poser's Play takes her home.
+   - **Her root bone's turn is unreliable**: CC_Base_BoneRoot carries her drift over the floor,
+     but its yaw only ever turns one way (|yaw|), her hips making up the difference. So where
+     a pose "stands" her is worked out instead: between her ankles, facing her hips' way.
+     While a sequence plays every pose is moved by that bone to stand at the skeleton's
+     origin, and the travel goes to her node: key frames are postures wherever she is (their
+     clip drift dropped), moves and walks end with her somewhere else.
+   - **Mirroring**: each bone takes its twin's turn from rest, reflected (skeleton x to -x,
+     quaternion (x, -y, -z, w)), times its own rest, so the bones' own axes don't matter.
+   - **Walks**: a path (an arc turning her by the turn as she goes the distance), steps of at
+     most 0.35 m or 45 degrees alternating feet (the first on the side she turns to, else the
+     right), then one bringing her feet together. Planted feet stay where they are in the world;
+     a stepping foot lifts 6 cm. Each leg reaches its foot by two-bone IK (knee forward), her
+     hips dip and sway over the standing foot, her arms swing 8 degrees; the rest holds her pose.
+   - Tested on the PC (a scratch script, deleted): every move's travel and turn, the mirrored
+     steps' feet, walks straight, on the spot, round an arc and backwards (planted feet slide
+     under 6 mm), IK on target, key frames reached and not moving her, looping, home. Rendered
+     part way through to check the walk's look.
+   - **Her skeleton is in centimetres** (the model scales it by 0.01). The poser's Body sliders
+     were moving her by centimetres, not metres: fixed (`guest_poser._unit()`).
+   - Not built yet: baking a sequence into an `Animation` for good (bone tracks plus her node's
+     travel) for her to play in the app. The key frames file and `user://guest_sequence.json`
+     hold everything needed; run the same code on the PC to bake it. She walks through walls
+     and furniture, and room_cull sorted her into the secret room at startup, so keep her
+     walks in there.
+
+41. **The secret room guest's own Tune panel, her face, tongue, neck and breasts (2026-12-09,
+   branch `secret-room-guest`)**. The owner asked for her controls on a big panel to move
+   around, apart from the menu, showing more at a time; then her facial expressions, and the
+   tongue, neck and breast bones to move.
+   - **The panel** (`tune_panel.gd`, its rows a `tune_list.gd` shared with the menu's Tune page,
+     whose own row code moved there): 1.65 x 1.06 m, two columns of 15 rows, section headers,
+     scrolled, a bar under it to move it (menu.gd's `Grip`), X to shut. "Her controls" on the
+     menu's Tune page opens it 1.1 m in front of you. `tune.use_panel` sends a script's rows
+     to it (secret_guest.gd sends the poser's, the face's and guest_anim's). Screenshot view
+     `secret_guest_panel`.
+   - **New parts** (`guest_poser.gd`): Breasts (both), L/R breast, Upper neck (NeckTwist02),
+     Tongue (its three bones, each turned by the same, so it curls) and Tongue tip (the last
+     two).
+   - **Her face** (`guest_face.gd`, section "Guest face"; expressions added in item 42): "Shape" picks any of 169 shapes and
+     "Its amount" sets it; quick sliders for Blink, Smile, Mouth open, Brows up, Frown, Pucker
+     and Tongue out; Reset face. Key frames save the shapes (`"face"`), Load next shows them,
+     a sequence's key frame steps blend them; her clip's Play drops them.
+   - **Naming the shapes**: Sketchfab's glTF dropped the morph names (`morph_<n>`). Her skin,
+     nails and lashes were one mesh, so they share CC's "Extended" numbering (148); the
+     tongue, eyes and the overlays round the eyes number their own. Named by measuring where
+     each moves her face (side, region, direction) and rendering the doubtful ones; the
+     overlays' shapes were matched to the face's by how the head's nearest vertices move. Names
+     past the obvious ones (blink, smile, brows, frown, pucker, cheek puff, mouth sideways) are
+     best guesses. Each shape is set only on the meshes it really moves (`MOVED`): most move
+     only the head, so her arms' 4700 vertices aren't blended for nothing.
+   - **Her jaw opens by its bone**: shape 127 only reshapes her chin, so "Mouth open" also
+     bends the Jaw part (up to 22 degrees, `guest_poser.open_jaw`), which pauses her clip.
+   - Tested on the PC (a scratch script, deleted): the new parts, every shape reaching a mesh,
+     the sliders, the face saved, loaded and blended by a sequence, a face slider stopping a
+     sequence, Play and Reset face. Rendered each quick slider. Not yet on the headset.
+
+42. **Expressions, your own, blinking and eye darts for the secret room guest (2026-12-09,
+   branch `secret-room-guest`)**. Asked whether whole expressions would be easier than 148
+   shapes, and how to make fidgets and sequences without too much work, the advice was: work
+   with expressions (presets, plus saving your own), let blinking and eye darts run by
+   themselves, use few key frames per fidget and mirror them, mix fidgets with a random picker,
+   and bake what's final. The owner asked for the first three (`guest_face.gd`'s header says
+   how they work):
+   - **Her model has no expressions of its own** (only the raw shapes; her clip doesn't move her
+     face), so PRESETS are 12 made from the shapes and checked in renders: Happy, Laugh, Smirk,
+     Wink, Kiss, Surprised, Shy, Flirty, Thinking, Sad, Annoyed, Sleepy. "jaw" in one opens her
+     jaw by its bone. With her jaw open her tongue sat over her lower teeth: the open ones add
+     "Tongue in" (t10; "Tongue back", t28, didn't help).
+   - **Yours**: "Save as mine" (user://guest_expressions.json); `tune.set_names` changes a
+     choice's names in place (a new `tune.add_choice` would move the row to the end).
+   - **Blinking** sets the blink shapes' mesh values over the face's weights (`_blink_v`), so key
+     frames never save a blink. **Eye darts** turn the eye bones about her head's axes (their
+     parent's rest frame); the turn is taken off before her clip's step and put back after, so
+     it can't pile up.
+   - The Brows up, Frown and Pucker quick sliders went (Surprised, Sad and Kiss cover them).
+   - Tested on the PC (a scratch script, deleted): presets' shapes exist, amounts, switching,
+     shapes set by hand kept, jaw opening and shutting, saving, reloading and deleting yours,
+     blinks over the weights and stopping when paused, darts under 3 degrees and undone exactly.
+   - Then the owner asked for those three sliders back (done), a bigger panel (3 x 18 rows) and
+     the rest of the advice: item 43.
+
+43. **Mirroring, fidgets and baking for the secret room guest (2026-12-09, branch
+   `secret-room-guest`)** (`guest_anim.gd`'s header says how to use them).
+   - **Mirroring**: "Mirror pose" (poser) flips her pose and face left to right where she
+     stands; "Key frames mirrored" adds key frame steps that play mirrored. The face's twins
+     (`guest_face._twin`) come from the shapes' names with L / R and left / right swapped.
+   - **Fidgets**: kept copies of the sequence (user://guest_fidgets.json). While her clip plays,
+     `secret_guest._process` calls `anim.idle_tick`, which now and then starts one at random;
+     its run ends with a "back" step blending to her clip's pose at the time it paused (bones the
+     clip doesn't move to how they were), her face as it was, and her spot, then
+     `poser.resume()` runs her clip on. A fidget that walks glides back over 0.8 s, so keep
+     fidgets on the spot or walk her back in them.
+   - **Baking** ("Bake it"): the sequence played through at 30 fps in one frame and kept as an
+     Animation: a rotation track per bone (one key if it doesn't move), positions where they
+     move, her travel on her root bone (from where the sequence started, folded, so it plays
+     wherever she stands), and blend shape tracks for her face (the face's keys on her head
+     mesh's `morph_<n>`, the tongue's and eyes' on theirs; `guest_face.mesh_of` / `key_of`).
+     Saved as user://guest_baked/baked_<n>.res and offered as a fidget; copied into
+     `models/npcobserver/baked/` (the command is printed) it's on every headset. Baked ones are
+     sampled onto her by guest_anim like any step, not played by her AnimationPlayer: once a
+     face or tongue track is in its library, the mixer would likely keep writing those (as 0)
+     while her clip runs, fighting the face's sliders and blinking.
+   - A choice of one name ("(none yet)") made a slider's range 0: `tune_list` guards it (it
+     was setting a NaN transform).
+   - Tested on the PC (a scratch script, deleted): twins, Mirror pose (her right hand to the
+     raised left's height, her feet not moving, the smile to her right), a mirrored key frame
+     step, a fidget started by itself and coming back to her clip's pose, face and spot, a
+     baked sequence (length, face tracks, a 0.6 m walk on her root bone) played as a fidget.
+     Not yet on the headset; the 420 draw calls of the open panel may cost frames there.
+
+44. **Fewer, round bottles in the secret cellar (2026-12-09, branch `secret-room-guest`)**. The
+   owner found the racks too full: about 60% fewer bottles lying, in bigger cubbies, some plain
+   wood panelling instead of racks from the floor up, and round bottles if that isn't much
+   dearer (`secret_cellar.gd`).
+   - The racks now stand on panelled cupboards as high as the display cases' (0.93 m, so their
+     tops line up), four raised panels a run with a dark groove round each (it shows in the dim
+     room; the groove reuses the walls' dark material, no new draw call). Cubbies 15 cm (were
+     11.8): 9 rows of 13 or 14 instead of 18 of 17 or 18, about 340 bottles instead of 880
+     (61% fewer).
+   - Round: the bottles' lathe has 12 sides (`Bottles.ROUND`; the wine bottles had 6, the round
+     spirits 8 or 10). All the bottles are still one mesh and one draw call, so round costs
+     only triangles: with fewer bottles the total went down a little (74,856 to 71,744).
+   - Draw calls the same (300 from the room's middle); no new coplanar faces (`--zfight` 54).
+     New screenshot view `secret_cellar_rack` (one rack close up).
+   - Then still too many: the cubbies became diamond bins 80% bigger (`BIN` 0.27 m a side, so
+     0.38 m corner to corner; slats at 45 degrees as wine racks have, meeting the rack's foot
+     with a corner in the middle of the run; the ones rising left stand 3 mm back so their
+     fronts don't meet where they cross). The bottles lie in a pile in the bin's V (0 to 3,
+     each touching the slats or the bottles under it), one now and then in the flat-floored
+     half bins along the foot, none in the bins cut off by the run's ends. About 160 lying
+     (from 880 at first, 82% fewer); bottle triangles 50,104. The slats are boxes turned in
+     the wall's plane, merged with the woodwork like the rest: draw calls unchanged.
+
+45. **Editing key frames, and the panel's doubled section (2026-12-09, branch
+   `secret-room-guest`)**. The owner asked how to delete or edit key frames, and found a section
+   twice on the Guest panel (scrolled down).
+   - The doubled section: guest_anim re-registers its "Add" choice when a key frame is saved
+     (to list it), and `tune.add` gave a re-added row a new place at the end, so a panel (rows in
+     the order added) started a second "Guest animation" with it, past the last column. Now
+     `add` and `add_action` keep a replaced row's place.
+   - Key frames: "Load previous" beside "Load next"; "Replace with this" overwrites the key
+     frame loaded with the pose now; "Delete key frame" deletes it, the ones after move up a
+     number, and `guest_anim.key_deleted` drops the steps that used it from the sequence and
+     your fidgets (a fidget left with no steps goes) and renumbers the rest. Baked animations
+     don't use key frames, so they keep.
+   - The panel is 21 rows high (was 18) so the 3 new rows fit without scrolling; about 510
+     draw calls while it's open.
+   - Checked in a scratch test in the real scene (save 3, delete the 2nd, the sequence and
+     fidgets renumbered, replace, load previous, the panel's rows unchanged) and a screenshot.
+
+46. **Moving her body parts: Move, Size, reaching and the squeeze (2026-12-09, branch
+   `secret-room-guest`)**. The owner wanted to move a part, not only turn it, with what's joined
+   to it following: say elbows down at her sides, forearms up so her hands are near her chest,
+   then the elbows squeezed in, her chest and breasts giving to it (`guest_poser.gd`).
+   - "Move left / up / ahead" (cm, her axes) and "Size" (%) for the part picked. On most parts
+     Move shifts the bone (children follow). On a hand or foot it's a reach: the arm or leg
+     bends to put it there (an exact two-bone solve: bend the elbow to the length needed, then
+     turn the limb about the shoulder; the hand keeps the way it faces; too far, the limb goes
+     straight). On a forearm or calf it swings the elbow or knee toward the moved spot, the
+     hand or foot staying put: the "squeeze my elbows in" control. The elbow's axis comes from
+     its bend, or the last one, so a straight arm still bends the right way.
+   - "Guest squeeze" (6 rows): as an elbow comes nearer her middle than "Starts" (16 cm, full 4
+     cm nearer; her elbows hang about 17.6 cm out), that side's breast goes together (2.5 cm),
+     forward (1.5), up (1.2) and fuller (10%), along her chest's axes. Only the change from the
+     paused or loaded pose is added (each elbow's distance then is kept), so loading a squeezed
+     key frame doesn't double it. Her rig has no side-of-ribcage or belly bones (the rib bones
+     are the breasts' roots, and moving the spine would move everything above it), so the
+     breasts are what gives. Head-on it's subtle (mostly forward); the sliders go to 5 cm, 30%.
+     Removed again (item 47): it didn't look the way the owner hoped.
+   - Everything is worked out again from the paused pose on each change (`_pose_all`: turns,
+     body, moves and sizes, reaches, squeeze), so nothing builds up; only while posing.
+   - Sizes are kept: key frames save a bone's scale ("s", when not 1) and the moves and sizes
+     made; Load restores them; guest_anim blends scale in sequences, mirrors it (each bone
+     takes its twin's), brings it back after a fidget, bakes scale tracks and plays them.
+     Play (her clip) puts every bone back to its rest first: her clip turns bones but moves
+     and sizes none bar her hips, so a moved or sized bone would otherwise stay so.
+   - The panel was 24 rows high for the 10 new rows (about 620 draw calls while open), and
+     screenshot views `secret_guest_squeeze` and `_off` showed it (both gone with it, item 47).
+   - Checked in a scratch test in the real scene (18 checks: the hand reaching exactly, the
+     shoulder staying, bone lengths kept, the hand's facing kept, the elbow swinging in with the
+     hand still, too far going straight, Reset, the squeeze and Squeeze 0, Size, a key frame
+     keeping sizes and moves, Play and Load, a sequence playing a size). Not on the headset.
+
+47. **No squeeze; her default face, and her mouth moving (2026-12-09, branch
+   `secret-room-guest`)**. The owner found the squeeze not what he'd hoped and asked to remove
+   it, and for her face by default, her clip playing too, to be Happy at 0.5 with her mouth
+   going between shut and 0.3 open.
+   - The squeeze is gone (its rows, code and the two screenshot views); Move, Size and reaching
+     stay. The view `secret_guest_reach` (hands at her chest, elbows swung in, from
+     `poser.demo_reach`) took their place. The panel is 22 rows high again (3 x 22).
+   - `guest_face.DEFAULT` (Happy, 0.5) goes on at the start, with her clip's Play and with
+     "Reset face" (was: every shape 0; Expression amount 0 is a bare face).
+   - "Mouth moving (while her clip plays)" (on): her mouth eases to a new opening between 0 and
+     `MOUTH` (0.3) every 0.5 to 1.8 s (0.15 since; the owner turned it down): the "Mouth open" shape (f127, over her face's own, never
+     in its weights, as the blink) and her jaw bone turned the same way as the eye darts
+     (before_clip / after_clip; her clip has no jaw track). `face.quiet()` takes darts and mouth
+     off when she's paused to pose or a sequence or fidget starts, so they're never kept in a
+     pose (this also stops a dart being kept in one, which could happen before).
+   - Checked in a scratch test with her clip running (the default face, 6 s of her mouth
+     between 0.02 and 0.17 and her jaw with it, nothing in her weights, all off when paused,
+     Play and Reset face back to Happy 0.5) and screenshots. Not on the headset.
+
+48. **Real joints, whole breasts and gravity; no walk-through post (2026-12-09, branch
+   `secret-room-guest`)**. The owner found the free controls gave unrealistic poses and
+   stretched joints, wanted each joint to move only as a real one does, and wanted the breasts to
+   move as a whole (a push-up bra's cleavage) and to hang with gravity as she leans; and to walk
+   into her to look closely. He approved scratch before/after shots first.
+   - Her mouth's opening while her clip plays went down to 0.15 (`guest_face.MOUTH`).
+   - Her invisible post (`secret_guest._blocker`, `LAYER_BLOCKER`) is gone: you can walk
+     through her.
+   - Joint limits (`guest_poser.LIMITS`, `limit()`): 53 joints. Elbows, knees, fingers (2 and 3),
+     thumbs (2 and 3) are hinges (a range from straight to most bent, a twist, and a few
+     degrees' lean off the line: an elbow's carrying angle, her rig's fanned fingers); the
+     spine, neck, head, collarbones, shoulders, hips, wrists, ankles, toes, thumb and finger
+     bases are ball joints (a range each way from her rest pose, an ellipse between, and a
+     twist). Measured "as if its parent stood at rest", so a turned upper arm carries the elbow's
+     hinge with it. Her rest pose is a relaxed stance (arms down, palms in), not a T-pose.
+     Only joints touched are held (`_pose_all`: parts turned and limbs reached), so her clip and
+     loaded key frames aren't changed; her clip was checked to sit inside every limit at six
+     points through it.
+   - Nothing stretches: "Move" became "Reach" (hands, feet, forearms and calves only, the IK as
+     before); Size is gone (key frames' saved scales still load).
+   - Breasts: moving a breast bone already carries the whole breast and her shirt (its skin
+     weights are broad); what looked wrong was turning it, which pivots near the tip. Now a
+     Breasts / L / R breast turn pivots `PIVOT_BACK` (9 cm) behind the bone, at her chest wall, and
+     stops at 25 deg. "Guest breasts": Together, Up, Forward (cm), Push-up (0 to 1: 2.2 cm in,
+     2 up, 0.8 forward, 7% fuller) and Fullness (%), in her chest's axes; each breast's rib root
+     takes half the move, so the side of her chest gives with it (`_breasts`, `move_breast`).
+     Saved in key frames as "breasts" (the bones hold them anyway).
+   - Gravity ("Gravity (always on)", 0 to 2): a `SkeletonModifier3D` (`GuestPoser.Gravity`) on
+     her skeleton, so it acts on whatever she's doing (her clip, a sequence, a fidget, a baked
+     animation, a pose) and is never stored: the skeleton puts its poses back after its
+     modifiers, so key frames, Mirror and Bake never see it. Her breasts swing toward the floor
+     about her chest wall by 0.45 of her chest's tip from upright (at most 40 deg) and sag 2 cm
+     that way. Only while she's seen (`poser.seen()`, from `secret_guest._process`). (Changed
+     in item 50: the swing pushed them toward her head when she bent over.)
+   - The panel is 24 rows high (3 x 24) for the new section; about 620 draw calls while open.
+   - Checked in a scratch test (15 checks: the elbow folding one way and stopping straight, it
+     leaning 10 deg at most off its hinge, the knee folding back only, her head and wrist
+     stopping, no bone changing length under extreme asks, Reach ignoring other parts,
+     Together, Up, Push-up, a breast tip moving the whole breast, a key frame holding no
+     gravity) and before/after screenshots. Not on the headset.
+
+49. **A ghost of a key frame to pose against (2026-12-09, branch `secret-room-guest`)**. The
+   owner wanted to see a chosen key frame while posing the next, to keep the step between them
+   right (not jumping, moving the right amount).
+   - "Ghost (a key frame to pose against)" in Guest pose: Off or a saved key frame (the list
+     follows saves, replaces and deletes; deleting its key frame turns it off).
+   - `guest_ghost.gd`: her model again (made the first time it's shown, then kept), with only
+     her skin (head, body, arms, legs: 4 draw calls) in an unshaded cyan that's faint inside and
+     bright at its outline, drawn after her outfit (priority 10), writing no depth, and shrunk
+     6 mm along its normals: where she and the key frame match it's inside her and unseen (no
+     flicker), so what shows is where they differ. Posed once from the key frame's bones; no
+     gravity on it (key frames hold none), so leaning, her breasts differ a little from it.
+   - Made after startup, so room_cull doesn't know it: `poser.seen()` hides it while she isn't
+     seen. On `VIS_SECRET`.
+   - Its `.uid` came from a headless editor scan (`--editor --quit`), which also rewrote
+     project.godot to match the last commit (it had shown as changed, with no setting in it
+     that differed).
+   - Checked in a scratch test (9 checks: the choice listing key frames, shown in key frame
+     1's pose while she's moved, 4 meshes, standing where she does, hidden when she isn't
+     seen and when Off, off when its key frame is deleted; the PC's key frames file put back)
+     and a screenshot. Not on the headset.
+
+50. **Gravity that hangs, whole breasts, and jiggle (2026-12-09, branch `secret-room-guest`)**.
+   The owner found gravity pulled her breasts sideways-forward (toward the room's door) when she
+   bent at the waist, and the nipples moving more than the rest of the breast; and asked for a
+   jiggle when her upper body moves, with a slider, that animations get by themselves.
+   - Gravity's swing is gone. It turned each breast toward the floor in her chest's frame, but
+     her model has her standing sag built in (toward her feet), so as she bent over that undid
+     the sag and pushed them toward her head, which is ahead of her then. Now each whole breast
+     drops straight toward the floor, `GRAV_SAG` (4 cm) times how far her chest has tipped
+     (1 - cos: 4 cm bent double, nothing upright).
+   - Whole breasts: her model hangs each breast on two bones: the breast bone (its middle and
+     nipple, weight 1) and its rib root (about a third of the rest: underside, outer side and the
+     side of her chest). `move_breast` moved them half and half and turned only the breast bone,
+     so the root's third lagged. Now it moves and turns the rib root, the breast bone with it,
+     so every part of the breast goes together (Breasts / L / R breast turns go through it too).
+     `weight_breasts` (at load, before her shirt copies her weights, and on the ghost) also
+     tops up the breast-and-root share over each mound (`MOUND*`), though her weights were
+     mostly fine already: the map showed it only changes the mound's edge.
+   - Jiggle ("Jiggle (always on)", 0 to 3, in Guest breasts): in the same modifier, each
+     breast is a weight on a spring (`JIGGLE_HZ` 2.6, `JIGGLE_DAMP` 0.2, at most `JIGGLE_MAX`
+     3 cm) hung, in the world, where her pose has it, so any move of her upper body (her clip,
+     a sequence, a fidget, a walk, a baked animation, a slider) leaves it lagging and bouncing
+     back; nothing to add to key frames. Up to 6 substeps a frame; starts at rest when she's
+     seen again or jumps 30 cm (a teleport, Play). Never stored, like gravity.
+   - Checked in a scratch test (gravity straight toward the floor bent at the waist, the whole
+     body tipped, turned 70 and bent; nothing upright; the spring lagging 2.8 cm after a 3 cm
+     jump, overshooting, about 2.5 bounces a second, settled in 1.6 s), the earlier joint,
+     breast and ghost tests again, and screenshots. Not on the headset.
+
+51. **Makeup (2026-12-09, branch `secret-room-guest`)**. The owner asked for simple makeup
+   (eye shadow over and under the eye, foundation, blush, eyeliner, mascara, lipstick) with
+   sliders beside the outfit's. `guest_makeup.gd` (made in `secret_guest.setup` right after
+   `_dress`, its rows added after the outfit's, under "Guest makeup"):
+   - Her head's material becomes our own shader: her skin texture and normal map as before
+     (`specular_disabled`, as `Kit.safe_lighting` left her skin), plus the makeup. Her head's
+     mesh is rebuilt once at load (blend shapes, material and name kept) with each vertex's
+     rest position in CUSTOM0, so the shader knows where on her face each pixel is as she
+     stands at rest: the makeup stays put through blinks, expressions and poses, and its edges
+     are as sharp as the sliders say (her head is only 4,354 vertices).
+   - Eye shapes: each eye's opening measured off her eye occlusion meshes (`EYE_*`: a line
+     through its corners and the lid margins bowing above and below it). Eye shadow is an oval
+     up from the upper margin (and down from the lower), deepest at the lashes; eyeliner a
+     band on the margin, thicker toward the outer corner, with a wing (length and lift) and a
+     lower-lid share. Blush is a tilted soft oval on her cheekbone (`CHEEK`), foundation an
+     oval over her face evening its colour toward a tone while keeping its light and dark.
+   - Lips: where her skin texture is red (green to red ratio, `LIP_RATIO`) inside a box round
+     her mouth in its UVs (`LIP_BOX`), so the lipstick follows her own lip line.
+   - Mascara: her lashes' cutout threshold drops (0.4 to 0.12: thicker) and they darken.
+   - Colours are hue, saturation and brightness; sizes in metres. Not saved (write settled
+     values into `look`). Cost: no draw calls (her head is still one), a few sums per pixel
+     on it, nothing per frame.
+   - Checked with close screenshots (none, the defaults, everything at 1), the earlier tests,
+     `--shots` and `--zfight` (54). Not on the headset.
+   - The owner then set its values on the headset; they're in `look` now (read from the
+     headset's user://tune.txt). Eyeliner thickness was lost: the Tune page showed any value
+     with a 0.0001 step as "0" (`tune.text`'s tolerance was the step itself; fixed), so it's
+     still 0.0012 until the owner reads it off again.
+   - 2026-12-10, from the headset again: blush 0.55, its size 1.6, eyeliner thickness 0.0015;
+     and her shirt's "on the shoulders" 0.82 (`guest_outfit.look`).
+
+52. **Her shirt's shoulders, and off the shoulders (2026-12-09, branch `secret-room-guest`)**.
+   The owner found the shirt stretched over her shoulders and wanted it to cover them like the
+   rest, plus a slider for how far down her shoulders it sits (neck to armpits).
+   - The stretch was the net's pattern: its rows went by height, and over the nearly level tops
+     of her shoulders height hardly changes, so its cells smeared into stripes. Now the body's
+     rows go by the length of her outline from the hem at each angle round her (`arcs` in
+     `_shirt`); and her arm mesh, which reaches over her shoulder, measures "along the arm"
+     on past her shoulder joint (negative) instead of stopping at it.
+   - Covering them: the old cut by x (`NECK_SIDE`, bare from her neck out to the neckline's
+     width) is gone; the scoop's dip only applies to what faces ahead from her neck
+     (`NECK_Z`), so over her shoulders the shirt comes up to her neck. Her neck's base and the
+     tops of her shoulders by it are her head's mesh, so its triangles below `NECK_MESH` are
+     in the shirt now too (any triangle reaching below it: its big ones run on up her neck).
+     "Shirt: stretch" fades out toward `STRETCH_TOP` (1.47): above it, it held the shirt off
+     the slope to her neck in flaps.
+   - The neckline's back height (`NECK_TOP`, 1.555) holds only round her neck (`NECK_R`) and
+     climbs `NECK_RISE` beyond it: her model stands with her shoulders a little hunched, so
+     their backs reach 1.57 to 1.58 and a level cut there left them bare (the owner saw gaps
+     on the headset; the old cut by x had hidden this).
+   - "Shirt: on the shoulders" (`shoulders`, 0 to 1, default 0.82 (the owner's), was 1; the owner's way round, 1
+     covered): below 1, a level cut that comes down from `OFF_TOP` (1.6) to her armpits
+     (`ARMPIT` 1.435) across her chest and back; on her arm it runs from her armpit up to the
+     top of her arm `SH_RING` (8 cm) out from her shoulder joint, so at 0 it's a band round
+     her chest and upper arms. At 1 there's no cut.
+   - Checked with screenshots from the front, above, the side and behind at 1, 0.5 and 0 (and
+     with her skin hidden, the shirt skinned on the CPU, to find the gaps). Not on the headset.
+
+53. **Changing a step in the middle of a sequence (2026-12-10, branch `secret-room-guest`)**.
+   The owner had to remove steps from the end back to one to change it. Now (`guest_anim.gd`,
+   "Guest animation"):
+   - "Step" picks one (Step 1... or "End", after the last; `at`). Picking a step puts its
+     numbers in the controls (Add's choice, Blend in, Hold, mirrored, Speed, Upper body, the
+     walk's; `_load_step`), so they can be changed.
+   - "Replace it" puts the controls' step in its place (`replace_step`); "Add step" now adds
+     before the step picked (at End, after the last, as before), the picked one staying
+     picked; "Delete it" deletes the picked one (at End, the last: the old "Remove", which is
+     gone); "Play from it" plays the sequence on from there (`play_from`).
+   - The Replace row says which step is picked and what it is now. Deleting a key frame keeps
+     the pick in range.
+   - Her panel is a row taller (`tune_panel.SHOWN` 25) so all of it still fits unscrolled.
+   - Checked in a scratch test (adding at End, picking loads its numbers, replacing changes
+     only that step, adding before it, deleting it and at End, playing from it; the saved
+     sequence restored after) and a panel screenshot. Not on the headset.
+
+54. **Stronger gravity and jiggle by default (2026-12-10)**: the owner asked for 1.3 times the
+   gravity and 1.5 times the jiggle, so their sliders now start at 1.3 and 1.5
+   (`guest_poser.gravity`, `.jiggle`; the GRAV_* and JIGGLE_* constants are as they were).
+
+55. **A glass reception desk, the guest behind it, and full-length cellar bottles (2026-12-10,
+   branch `secret-room-guest`)**.
+   - The desk (`src/house/secret_desk.gd`): a curved counter round her, part of a ring about
+     `CENTRE` (-15.0, -13.1) from `INNER` 1.45 to `OUTER` 2.1 m (0.65 deep), its top at 1.0 m
+     (`TOP_Y`). It starts at the cellar's middle rack (`START`, its end cut square 1 cm off the
+     rack's front, short of the bottles' necks) and sweeps out into the room and round to a
+     half-round open end to the north-west (`END`, 125 degrees from south), the way in for
+     her. The walk from the bookshelf door along the library to the tower stays about 3.2 m
+     wide. All glass (the owner wanted to see her through it): a 3 cm top bevelled all round
+     and an apron band under its edge; three X legs along the curve (`LEGS`), each two
+     crescent-shaped blades of 3 cm glass crossing (each a bowed cubic middle line,
+     `BLADE_MID`, given a width, `BLADE_W`, flaring to `BLADE_W_END` at floor and top; 1.4 cm
+     apart), after the owner's reference pictures of sculptural table legs; in each gap
+     between them a two-fluted spiral column (an oval, two-lobed cross-section, `LOBES`, wider
+     at foot and head, `FLARE`, a `TURNS` twist; the owner asked for "futuristic" ones in place
+     of balusters); and a glass rail along the floor under them all, tying them together
+     (`RAIL_W`, `RAIL_H`; the legs and columns stand `SINK` into it). One mesh, one shader by
+     vertex colour: the top's and the rail's faces clear with a Fresnel rim (the owner wanted
+     the rail like the top), the legs' and columns' faces as thicker, slightly frosted glass,
+     alike from every side (at first the flat blades looked far clearer than the round
+     columns), green cut edges; `Kit` adds its safe light(). About 7,100 triangles, one draw.
+     (A first blade outline crossed itself, so Godot's triangulation gave up and only its
+     edges drew; check `triangulate_polygon` isn't empty when changing `BLADE_MID`. Its ends
+     were then cut square to the line, so the heads stuck up in a point under the top: now the
+     line runs on `END_RUN` past each end and the outline is cut level at the floor and the
+     top, `Geometry2D.intersect_polygons`, for flat feet and flat heads the top sits on.) Colliders (ten boxes along the curve and the end's cap,
+     structure and furniture) and tops to jump onto. In `mansion.cellar_detail`, so the Debug
+     page's "Facade, cellar" switch hides it. (Earlier the same day: plain panes, then a
+     straight desk on a plinth with turned balusters; the owner asked for a larger curved
+     desk round her.)
+   - Her see-through clothes, hair and lashes (render_priority 0 to 2) and the glass all draw
+     after the opaque things, by priority then by their middles' distance; the desk's middle is
+     far from hers, so its glass drew under her clothes even in front of them. So
+     `secret_guest._order_glass` (every 4 frames while she's shown) gives its material priority
+     3 while the flat line from your eyes to her crosses the desk (`Shape.between`), else -1
+     (from inside the curve or past its open end, it's behind her).
+   - The guest (`secret_room.GUEST_POS` (-15.575, -12.104), `GUEST_YAW` -30 degrees): inside the
+     curve, 30 cm in from its inner edge a third of the way round from the rack, facing out
+     (south-west) toward the room and the bookshelf's doorway.
+   - Her desk contact (`guest_poser.gd`, run by the Gravity modifier while she's seen, so on
+     any clip, sequence or pose, never in a key frame; `desk` is `SecretDesk.shape()`, set by
+     secret_room.gd: `top`, `inside`, `edge_near`, `clear`, so it can be any shape; "Desk
+     contact (always on)" turns it off): her front (hips, belly, thighs, knees; `FRONT`) is
+     kept off the desk's edge on her side (the inner or outer curve) by moving her hips (only where
+     there's glass: the top's edge, and the apron 7 cm in under it; lower, her legs go under it); a hand coming down on
+     the top (within `NEAR` over it, or up to `THROUGH` into it; deeper, she's reaching under
+     it) turns palm-down (unless palm-up), its fingers straighten, its palm is put back at its
+     height or on the glass (`PALM_H`), higher if a knuckle's through, and each finger is
+     lifted off the glass by its knuckle; an elbow on it rests there (the arm swung about the
+     shoulder-to-hand line, the hand staying put); a breast on it is lifted onto it and
+     squashed along its bone's axis out of her chest (`BREAST_R`). The limb solver is now
+     `_two_bone` (Reach and the contact share it).
+   - "Hands on desk" (her pose section): leans her forward (`LEAN`, more each try until her
+     hands reach) and sets her hands' reaches to put her wrists just over the glass in front
+     of her, a shoulder's width apart; the contact lays them flat (at the edge nearest her hips, its normal
+     there). A pose to start from.
+   - The cellar's lying bottles were only their last 13 cm (shoulder, neck, foil; open behind),
+     so they looked short and stubby: now the whole 30 cm bottle, a rounded base and a paper
+     label (colour from the bottle's spot, so the racks' layout is unchanged); about 64,000
+     bottle triangles (was 50,000).
+   - Checked: a scratch test (her hands on the desk, pushed 20 cm into it, a deep lean with
+     her hips pushed 35 cm forward: palms on or over the glass, fingers over it, breasts not
+     through, her front off the edge, on the curved desk too), the gravity, ghost and sequence tests, `--zfight`
+     (54, unchanged), shots `secret_room`, `secret_guest`, `secret_desk_side`,
+     `secret_desk_lean` (new), `secret_rack`, `secret_cellar_rack`. The joint test's elbow
+     check fails at 165 against its 165 limit with her clip paused at 0.33 s, the same with
+     her old spot, so not from this. Not on the headset.
+   - The temple front round the stair tower's doorway (`upstairs._temple_front`, there since
+     it was built): the room's chair rail stands 6 cm off the wall and ran to the opening's
+     edge, under a casing only 5 cm deep, so its end showed across the casing on both sides;
+     the casing is now 7 cm deep. The raking cornice was two boxes that crossed at the apex
+     and stuck out over the peak; it's now one mitred chevron (`Facade._slab`). Shots
+     `secret_temple` and `secret_temple_side` (new).
+56. **Finger controls and three desk fidgets (2026-12-10)**: the owner found the guest's hands
+   hard to pose with Bend / Turn / Tilt (fingers only curl toward the palm or splay a little)
+   and wanted each finger on its own, plus fidgets of her own at the desk.
+   - **Curl and Spread** (guest_poser.gd, rows under Tilt): on a hand, "fingers", "thumb" or
+     the new single-finger parts ("index", "middle finger", "ring finger", "pinky", each
+     side). Curl turns each joint about its own hinge axis toward the palm (`CURL_SHARE`: the
+     last joint 0.8), worked out once from the rest pose (`_setup_curl`: the axis across the
+     finger in the palm's plane); Spread turns about the palm's normal, signed so plus is
+     toward the thumb, and on "fingers" it fans them (`SPREAD`: index 1, middle 0.15, ring
+     -0.6, pinky -1). They run after the reaches, before the joint limits, and are kept in key
+     frames (`_fing`, "<part> curl, spread" in the edits). Bend / Turn / Tilt on a finger or
+     thumb do nothing now and say so.
+   - **Desk fidgets** baked into `models/npcobserver/baked/` (loaded at startup as fidgets on
+     every headset, as any baked file there): `desk_hands_lean` (onto both straight arms, a
+     little wider than her shoulders, looks up at you, then bends further at her hips),
+     `desk_elbows` (down onto her forearms, back arched, then her chin on her right fist, a
+     glance aside), `desk_side_lean_right` / `_left` (mostly upright, one shoulder rolled
+     forward and that arm straight out to the glass, her hip popped the other way with that
+     hand on it). Made by `tests/_desk_fidgets.gd` with the poser's own controls: it poses
+     her, plants hands and elbows with Reach, saves key frames, plays them as sequences and
+     bakes them (keeping this PC's own key frames, sequence and baked files as they were).
+     The owner's direction (with reference photos): her back straight or arched in, not
+     rounded, her shoulders and head up; one leg straight. So she leans by `_hinge`: "Whole
+     body" tipped at her hips, her lower back arched in, her upper back straight above it, her
+     neck and head lifted to keep her face toward you. `_legs` holds her legs under her
+     whatever her body does: her left knee straight (175 degrees, her weight on it, its foot
+     flat), her right relaxed (150, its foot 6 cm behind on its toes), each ankle where it
+     stood across her (a third of a sideways Body move slants the legs, popping her hip), her
+     body raised or lowered to keep her left ankle at the floor. The searches pick how far
+     in her hands go and how far back her hips go for straight arms (`_straight_arms`), the
+     hip bend for her elbows on the glass (`_fit_elbows`: 65 degrees), and the hand's spot
+     and sway for the side lean (12 degrees, arm 176). The desk stays 1 m high: lower (0.9
+     was tried) helps the straight-arm lean but makes the elbow lean fold further and leaves
+     the side lean's hand 8 cm short of the glass standing upright (her hips are at 1.05 m).
+     The desk contact lays her hands flat as they play; checked part way into each: palms 2
+     to 3 cm over the glass, elbows on it. Rerun it after changing her rig, the desk or her
+     spot, then rebuild.
+   - **Her arms push her breasts aside** (`guest_poser._arm_breast`, in the gravity modifier
+     after gravity and jiggle, before the desk): each breast a ball (`BREAST_R` 6 cm, its middle
+     `BREAST_AHEAD` 1.5 cm ahead of its bone), each upper arm and forearm a capsule (`ARM_R`
+     4.5 and 3.5 cm), the breast moved off by the overlap (`ARM_PUSH` 5 cm at most). Standing,
+     her arms stay 16 cm or more from them, so it only acts in poses like the elbows one (her
+     arms had been 2 to 3 cm into them). That pose also pulls her elbows wider
+     (`ELBOW_OUT` 30 cm in the generator; 60% of it for the chin's arm). A few distance checks
+     a frame, while she's seen.
+   - **Thumbs**: a hand coming down flat on the desk had its thumb straightened to her rest pose,
+     which lays it along the index finger, so it pointed ahead under it; the desk contact now
+     swings it out (`THUMB_OUT` 25 degrees, Spread's axis: about 45 degrees off the index finger,
+     its tip 8 mm over the glass). The chin fist's thumb stuck out past her knuckles (Curl and
+     Spread swing a thumb about its own knuckle, so no setting wraps it): the generator now poses
+     its bones (`_fist_thumb`): its end joints bent till it's the right length, its base turned
+     to put its tip on the outside of the middle finger's middle bone and rolled to lay its last
+     joint by the index finger's. Close-ups: `secret_fidget_lean_hand_l` / `_r`,
+     `secret_fidget_chin_hand_r`, `secret_fidget_chin_side_hand_r` (8 degree view at the hand),
+     `secret_fidget_lean_hands`, `_elbows_hands`, `_chin_hands`, `_side_hands` (wider).
+   - **The elbows pose's hands** lie flat side by side (they used to meet inside each other):
+     `_fit_flat` searches the wrists' spacing and the fingers' turn in for the least wrist bend
+     with every bone of one hand 3 cm (`HANDS_GAP`) from the other's: 8 cm out each side,
+     turned in 25 degrees, 3.8 cm apart. The chin pose's left hand keeps that place.
+   - **Sway**: the hands lean and the side leans rock her shoulders gently, twice each way, after
+     she first settles (`_sway_keys`: chest and upper chest twisted 4 and 3 degrees, the
+     collarbones 4 more, her head turned back to stay on you, her hands re-planted), to set
+     her breasts moving; about 3 cm fore and aft at the shoulders, 3.4 s added to each.
+   - **Changing a baked fidget on the headset**: each baked file keeps the key frames and steps
+     it was made from (its `source` meta, set by `guest_anim.bake`; the left side lean now has
+     real mirrored key frames, not mirror flags). Tune, Guest fidgets: pick it, "Edit it" (its
+     key frames are added after yours and the sequence becomes its steps); pick a step and she
+     shows its key frame; change her (Guest pose rows), "Replace with this", "Play / stop";
+     "Bake it" (labelled "remakes <name>") saves `user://guest_baked/<name>.res`, which plays
+     in place of the project's on that headset, and prints the adb command to copy it into
+     `models/npcobserver/baked/`. "Delete it" on it goes back to the project's. Your own
+     fidgets: "Edit it" loads their steps, "Keep as fidget" puts them back. Rerunning
+     `tests/_desk_fidgets.gd` overwrites the project's four, so copy headset edits in after it.
+     The PowerShell `>` in that adb command corrupts a binary file: run it through `cmd /c "..."`.
+   - **Edit it, again** (owner, 2026-12-10: every "Edit it" added the fidget's key frames again,
+     so the list only grew): a baked fidget's key frames in your list are marked as its copies
+     (`fidget`, `fidget_key` in each, kept by "Replace with this", left out of a bake), and
+     "Edit it" takes you back to them, your changes kept (`guest_anim._copies_of`; key frames
+     from before the marks are found as the sequence's, if it's that fidget's steps, or as the
+     last run exactly like its own). "Edit it, from the start" puts them back as its file has
+     them, still adding none. Which fidget you're changing is saved in `guest_sequence.json`
+     (`editing`, `editing_own`), so "Bake it" still remakes it after a restart or a redeploy
+     (before, it then made a new `baked_n`).
+   - **Remove duplicates** (Guest pose, `guest_poser.remove_duplicates`): key frames that look
+     the same as another (`_look`: all but the number, when and from where it was saved, and
+     the marks) become one, the rest numbered again, and the sequence's and your fidgets' steps
+     follow (`guest_anim.keys_used`, `keys_renumbered`), so nothing plays differently. Kept
+     apart: a baked fidget's marked copies (one per fidget and key frame), and the ones a step
+     uses from the marked ones, so changing one never changes another; an unused copy goes into
+     whichever is kept. The owner's headset list (2026-12-10) goes from 33 to 21.
+   - **The owner's own fidgets** (2026-12-10): `models/npcobserver/baked/desk_elbows.res` is the
+     owner's, changed and baked on the headset (their breasts lifted and fuller: it has
+     position tracks on the rib roots and scale tracks on the breasts, 116 tracks) and copied in.
+     `tests/_desk_fidgets.gd` lists such fidgets in `OWNERS` and doesn't save over them (unless
+     run with `--all`). To make another headset bake the standard: copy it from
+     `files/guest_baked/<name>.res` on the headset (adb exec-out run-as ... cat, binary-safe:
+     Git Bash, or `cmd /c` in PowerShell, not PowerShell's `>`), check it loads (length,
+     tracks, its `source` meta, no NaN keys), put it over the project's and add it to `OWNERS`.
+   - **Breasts left lifted after a fidget** (owner, 2026-12-10): her clip turns and moves neither
+     breast bone nor its rib root (`CC_Base_*_Breast`, `*_RibsTwist`), so they stay as last
+     set. "Play it" while paused in a pose with her breasts changed: the way back put them where
+     they were when it began, so the lift stayed in her clip until Play / Pause (which puts
+     every bone at rest first). Fixed by the same change as the toes above (bones her clip doesn't
+     move go back to their rest). Up to 15 cm before, 0.05 cm after, by every way back (a scratch
+     test compares her breasts after the modifiers with Play / Pause's at the same clip time).
+   - **Her feet and calves after a fidget** (owner, 2026-12-10: misplaced and stretched): three
+     causes, all fixed.
+     - The mirror (`guest_anim._mirror_pose`, used by mirrored steps and Mirror pose) placed each
+       bone at its twin's place reflected, but turned it by its twin's turn from rest, mirrored;
+       her rig's left and right bones don't face as mirror images, so the two disagreed and the
+       left side lean (its key frames mirrored) carried 85 position tracks, her left calf 13 cm
+       off her thigh. Now a bone keeps its rest place, moved only as its twin is moved from its
+       own (the root alone is reflected): the left lean has none again.
+     - Coming back from a fidget, the bones her clip doesn't move (her toes, the toe base helper
+       bones...) kept their values from when it began, so after one played while she was paused
+       in a pose you were changing, they kept that pose in her clip. They go back to their rest now.
+     - In her clip, a step that reached her calf under the desk's edge slid her whole body back
+       (up to 3.8 cm, at once), feet and all: `SecretDesk.Shape.clear` took everything under
+       the top as desk. It only counts the top and the apron now (0 cm since).
+     Checked by scratch tests: every bone's offset from its parent through each fidget and 30 s
+     after, the baked files' position tracks, and a bent toe left from a paused pose.
+   - **Hands onto the desk, eased**: the desk contact used to flatten and lift a hand fully the
+     frame it counted as touching (from the side, or under the top, it snapped up and turned up
+     to 92 degrees in one frame). Each hand's and elbow's contact now has a weight eased in and
+     out (`_ease`, smoothstep) over `contact_ease` (0.12 s; Tune, Guest pose: "Hands onto the
+     desk, over"), scaling the turn, the fingers, the thumb and the lifts; just seen again, it's
+     straight on. Measured at 90 fps: at most 13 degrees a frame.
+   - **The elbows pose's fingers** are relaxed (Curl 10, Spread 6, as the hands lean's): at Curl
+     30 the contact lifting each off the glass crossed them like claws. Close-ups:
+     `secret_fidget_elbows_hand_l` / `_r`.
+   - **Her panel** grew a few rows (to 28 a column, 1.79 m tall) when these rows came, rather
+     than scroll.
+   - **Breast contact rows** (Tune, Guest breasts; not part of a pose): "Size against arms and
+     desk" (6 cm), "Arm thickness" (4.5 cm, the forearm 0.78 of it), "Arms push aside, most"
+     (5 cm), with Gravity and Jiggle as before.
+   - **When she fidgets** (`guest_anim.clip_ended`, called by secret_guest.gd where her clip
+     loops): her own 22.5 s clip is what she does; a fidget only starts as it comes round to its
+     end, after 1 to 2 whole plays of it (Tune, Guest fidgets: "Clip plays between, fewest" /
+     "most"; this replaced the 8 to 20 s timer, which cut into her clip and had her at the desk
+     about half the time), never the same fidget twice running; after it she blends back to that
+     pose and her clip goes round once more before the next can start. Checked over 3 simulated
+     minutes: 4 fidgets, each at the clip's end, 21 s or more of her clip before each.
+   - **Her ponytail** (`secret_guest._loose_tail`): the model has it all on her head bone, so
+     lifting her head as she bent forward swung its lower end into her back. As she's made,
+     its weights now go over from her head to her upper chest's bone (Spine02) down the 20 cm
+     under her skull (`TAIL_FADE`), so it lies down her back and moves with it. Once at
+     startup, nothing per frame; her ghost has no hair, so it's left as it is.
+   - `guest_anim.show_fidget(name, t)` holds a fidget at t seconds for screenshots; shots
+     `secret_fidget_lean`, `_lean_side`, `_lean_deep`, `_elbows`, `_elbows_front`, `_chin`,
+     `_side`, `_side_left`. Not on
+     the headset yet.
 
 ---
 
