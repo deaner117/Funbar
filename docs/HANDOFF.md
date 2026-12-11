@@ -2637,6 +2637,20 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      `files/guest_baked/<name>.res` on the headset (adb exec-out run-as ... cat, binary-safe:
      Git Bash, or `cmd /c` in PowerShell, not PowerShell's `>`), check it loads (length,
      tracks, its `source` meta, no NaN keys), put it over the project's and add it to `OWNERS`.
+   - **Axis lines** (owner, 2026-12-10: on a hand, Turn and Tilt seemed to turn it the same way):
+     while she's paused, the part picked shows, from its joint, a line for each turn slider
+     (Bend red, Turn green, Tilt blue; their rows say so) along the axis that slider turns it
+     about now, with a curved arrow the way a positive value turns (`guest_poser._update_axes`,
+     "Axis lines on the part, paused" turns them off). Not on fingers or thumbs (Curl and Spread
+     move them). Drawn over her (no depth test), 12 to 30 cm long by the part's bone, one
+     ImmediateMesh (about 700 triangles) drawn again only when the part, its turn or where she
+     stands changes. The three sliders are one Euler turn (YXZ), so Bend's axis turns with Turn
+     and Tilt's with both (and at Bend +-90 Tilt's lies on Turn's). Where a joint's limits hold it
+     (`_free`: the part's turn and limits worked out at its value and 2 degrees on), a line
+     shows the way that slider does turn it, greyed if it turns it less than half as far. The
+     owner's case: the right hand at Turn 118, Tilt 159 (key frame 15) is far past the wrist's
+     range (75 to 85 degrees one way, 30 the other, 60 of twist), so Bend and Tilt only twist it
+     about the forearm, as Turn does the other way: the grey lines lie along the green one.
    - **Breasts left lifted after a fidget** (owner, 2026-12-10): her clip turns and moves neither
      breast bone nor its rib root (`CC_Base_*_Breast`, `*_RibsTwist`), so they stay as last
      set. "Play it" while paused in a pose with her breasts changed: the way back put them where

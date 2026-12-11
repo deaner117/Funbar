@@ -7,6 +7,14 @@ extends Node
 ## - "Part to move" picks a part of her (a bone, or a few that move together, as her fingers),
 ##   and "Bend", "Turn" and "Tilt" rotate it about her own axes (as she stands: x to her left,
 ##   y up, z ahead), by degrees from where her paused clip had it. Children go with it.
+##   "Axis lines" shows which way each turns the part picked while she's paused (_update_axes):
+##   from its joint, a line along the axis each slider turns it about now (Bend red, Turn green,
+##   Tilt blue) with a curved arrow round it the way a positive value turns. The three are one
+##   turn made in a fixed order (Godot's Euler YXZ: Tilt, then Bend, then Turn), so only Turn's
+##   axis is always straight up: Bend's turns with Turn, and Tilt's with Turn and Bend (at Bend
+##   +-90 Tilt's lines up with Turn's, and the two do the same). A line is dim where its joint's
+##   limits stop a positive turn (pushed past a wrist's range, Turn and Tilt only slide the hand
+##   along its edge, so they look alike there).
 ## - Hands, fingers and thumbs: "Curl" bends them toward the palm (each finger's three joints
 ##   together, the last a little less; on a hand, the wrist toward the palm) and "Spread" swings
 ##   them sideways in the palm's plane (on "fingers" they fan out about the middle finger,
@@ -222,6 +230,12 @@ var _hinge: Array[Vector3] = []
 var _limb_part := {}    # part -> [limb, true if its end (hand or foot)]
 var _body := Vector3.ZERO
 var _part := 0
+## "Axis lines" (1 on): see _update_axes.
+var axis_lines := 1.0
+var _axes: MeshInstance3D
+var _axes_im: ImmediateMesh
+var _axes_at := [-1, Vector3.ZERO, Vector3.ZERO, Basis()]   # (drawn for: part, turn, joint, her turn)
+var _axes_free: Array[float] = [1.0, 1.0, 1.0]   # (each slider's, as last drawn: _free)
 var _shown := -1        # the key frame Load showed last
 var _ghost_i := 0       # the key frame the ghost shows (0: none)
 var _ghost: Node3D      # (made when first shown)
@@ -287,9 +301,10 @@ func setup(sk: Skeleton3D, ap: AnimationPlayer, main: Node) -> void:
 	t.add_action(SECTION, "Her clip", self, "toggle", [], "Play / pause", true)
 	t.add_action(SECTION, _save_label(), self, "save_key", [], "Save key frame", true)
 	t.add_choice(SECTION, "Part to move", self, "part", _names, true)
-	t.add(SECTION, "Bend (about x, deg)", self, "bend", -180.0, 180.0, 1.0, true)
-	t.add(SECTION, "Turn (about y, deg)", self, "turn", -180.0, 180.0, 1.0, true)
-	t.add(SECTION, "Tilt (about z, deg)", self, "tilt", -180.0, 180.0, 1.0, true)
+	t.add(SECTION, "Bend (about x, the red line; deg)", self, "bend", -180.0, 180.0, 1.0, true)
+	t.add(SECTION, "Turn (about y, the green line; deg)", self, "turn", -180.0, 180.0, 1.0, true)
+	t.add(SECTION, "Tilt (about z, the blue line; deg)", self, "tilt", -180.0, 180.0, 1.0, true)
+	t.add(SECTION, "Axis lines on the part, paused (1 on)", self, "axis_lines", 0.0, 1.0, 1.0, true)
 	t.add(SECTION, "Curl toward the palm (hand, fingers, thumb; deg)", self, "curl", -30.0, 100.0, 1.0, true)
 	t.add(SECTION, "Spread sideways (hand, fingers, thumb; deg)", self, "spread", -30.0, 30.0, 1.0, true)
 	t.add(SECTION, "Reach left (cm; hand, foot, forearm, calf)", self, "move_x", -40.0, 40.0, 0.5, true)
@@ -731,6 +746,7 @@ func move_breast(side: int, d: Vector3, q: Quaternion) -> void:
 func seen(shown: bool) -> void:
 	if _grav != null:
 		_grav.active = shown and (gravity > 0.0 or jiggle > 0.0 or _desk_live())
+	_update_axes(shown)
 	if shown != _seen:
 		_seen = shown
 		_show_ghost()
@@ -770,6 +786,165 @@ func _soft(dt: float) -> void:
 		_arm_breast(side)
 		if on and side < _b_axis.size():
 			_desk_breast(side)
+
+
+## The axis lines (a part's turn sliders, "Axis lines"): from the joint of the part picked, for
+## Bend, Turn and Tilt (red, green, blue) a line AXIS_LEN along the axis that slider turns it
+## about as the part is now, a curved arrow round its end the way a positive value turns (right
+## hand: thumb along the line, fingers curling). Over everything (no depth test), so a part
+## inside her shows too, and longer on a bigger part (AXIS_LEN, by its bone to its children).
+## Only while she's paused and seen and the part turns by them (not fingers or thumbs); one
+## small mesh (about 700 triangles, one draw call), drawn again only when the part, its turn or
+## where she is changes. Greyed (AXIS_DIM of the way to grey) where its joint's limits stop that slider turning it
+## (_free: a +2 degree nudge turns it less than half that, or about another axis).
+const AXIS_DIM := 0.75
+const AXIS_LEN := Vector2(0.12, 0.3)   # (m: shortest, longest; 1.6 times the part's bone)
+const AXIS_COLORS := [Color(1.0, 0.2, 0.2), Color(0.2, 1.0, 0.3), Color(0.3, 0.5, 1.0)]
+
+func _update_axes(shown: bool) -> void:
+	var want: bool = shown and paused and axis_lines > 0.5 and _part >= 0 and _part < _bones.size() \
+		and _bones[_part].size() > 0 and _curl_parts.get(_part, 0) != 2 and not (anim != null and anim.playing)
+	if not want:
+		if _axes != null and _axes.visible:
+			_axes.visible = false
+			_axes_at[0] = -1
+		return
+	if _axes == null:
+		_make_axes()
+	var b: int = _bones[_part][0]
+	var g := _sk.global_transform
+	var piv := g * _sk.get_bone_global_pose(b).origin
+	var o: Vector3 = _off.get(_part, Vector3.ZERO) * (PI / 180.0)
+	if _axes_at[0] == _part and (_axes_at[1] as Vector3).is_equal_approx(o) and (_axes_at[2] as Vector3).distance_to(piv) < 0.001 \
+			and (_axes_at[3] as Basis).is_equal_approx(g.basis):
+		return
+	_axes_at = [_part, o, piv, g.basis]
+	_axes.visible = true
+	# Each slider's axis now (skeleton space): Euler YXZ is the turn Y * X * Z, so Turn's is y,
+	# Bend's x turned by Turn, Tilt's z turned by Turn and Bend.
+	var qy := Quaternion(Vector3.UP, o.y)
+	var qx := Quaternion(Vector3.RIGHT, o.x)
+	var axes := [qy * Vector3.RIGHT, Vector3.UP, qy * qx * Vector3.BACK]
+	var big := 0.0
+	for c in _sk.get_bone_children(b):
+		big = maxf(big, (g * _sk.get_bone_global_pose(c).origin).distance_to(piv))
+	var l := clampf(big * 1.6, AXIS_LEN.x, AXIS_LEN.y)
+	var w := 0.002 + l * 0.012
+	var gq := g.basis.get_rotation_quaternion()
+	for i in 3:
+		var fr := _free(i, o, (axes[i] as Vector3).normalized())
+		_axes_free[i] = fr[0]
+		axes[i] = fr[1]   # (where its limits take it, the way it does turn it)
+	_axes_im.clear_surfaces()
+	_axes_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 3:
+		var a: Vector3 = (gq * (axes[i] as Vector3)).normalized()
+		var col: Color = AXIS_COLORS[i]
+		if _axes_free[i] < 0.5:
+			col = col.lerp(Color(0.6, 0.6, 0.6), AXIS_DIM)
+		var tip := piv + a * l
+		_axes_seg(piv, tip, w, col)
+		# Its arrowhead.
+		var u := a.cross(Vector3.UP if absf(a.y) < 0.9 else Vector3.RIGHT).normalized()
+		_axes_seg(tip, tip - a * l * 0.12 + u * l * 0.06, w, col)
+		_axes_seg(tip, tip - a * l * 0.12 - u * l * 0.06, w, col)
+		# The way a positive value turns: round it, from u toward a x u, three quarters of a turn.
+		var v := a.cross(u)
+		var c := piv + a * l * 0.7
+		var r := l * 0.13
+		var last := c + u * r
+		for k in range(1, 19):
+			var th := 1.5 * PI * k / 18.0
+			var p := c + (u * cos(th) + v * sin(th)) * r
+			_axes_seg(last, p, w, col)
+			last = p
+		var along := (-u * sin(1.5 * PI) + v * cos(1.5 * PI)).normalized()   # (the way it goes there)
+		var back := last - along * r * 0.45
+		_axes_seg(last, back + a * r * 0.3, w, col)
+		_axes_seg(last, back - a * r * 0.3, w, col)
+	_axes_im.surface_end()
+
+
+## What slider i (its axis ax, skeleton space) does to the part picked from o (its turn,
+## radians): [how freely, the axis it turns it about]. A 2 degree nudge: 1 and ax if its first
+## bone turns by that about ax; where its joint's limits take it, the axis it does turn about
+## and less (by how far it turns, and how far off ax; 0 if it doesn't). Only the part's turn and
+## its limits, worked out twice (at o and at o nudged) and put back.
+func _free(i: int, o: Vector3, ax: Vector3) -> Array:
+	var bones: PackedInt32Array = _bones[_part]
+	var b: int = bones[0]
+	if not _lim_of.has(b) or _breast.has(b):
+		return [1.0, ax]
+	var keep: Array[Quaternion] = []
+	for bb in bones:
+		keep.append(_sk.get_bone_pose_rotation(bb))
+	var had := _off.has(_part)
+	var was: Vector3 = _off.get(_part, Vector3.ZERO)
+	var got: Array[Quaternion] = []
+	for nudge in 2:
+		var o2 := o * (180.0 / PI)
+		if nudge == 1:
+			o2[i] += 2.0
+		_off[_part] = o2
+		_apply_part(_part)
+		for bb in bones:
+			if _lim_of.has(bb):
+				limit(_lims[_lim_of[bb]])
+		got.append(_sk.get_bone_pose_rotation(b))
+	if had:
+		_off[_part] = was
+	else:
+		_off.erase(_part)
+	for k in bones.size():
+		_sk.set_bone_pose_rotation(bones[k], keep[k])
+	var p := _sk.get_bone_parent(b)
+	var pq := _sk.get_bone_global_pose(p).basis.get_rotation_quaternion() if p >= 0 else Quaternion.IDENTITY
+	var d := (pq * got[1] * got[0].inverse() * pq.inverse()).normalized()
+	if d.w < 0.0:
+		d = -d
+	var ang := d.get_angle()
+	if ang < 1e-5:
+		return [0.0, ax]
+	var turned := d.get_axis().normalized()
+	return [clampf(ang / deg_to_rad(2.0), 0.0, 1.0) * clampf(turned.dot(ax), 0.0, 1.0), turned]
+
+
+func _make_axes() -> void:
+	_axes_im = ImmediateMesh.new()
+	_axes = MeshInstance3D.new()
+	_axes.mesh = _axes_im
+	_axes.top_level = true
+	_axes.layers = Kit.VIS_SECRET
+	_axes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_axes.extra_cull_margin = 1.0
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.vertex_color_use_as_albedo = true
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA   # (drawn after her, over her)
+	m.no_depth_test = true
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.render_priority = 100
+	_axes.material_override = m
+	get_parent().add_child(_axes)
+	_axes.global_transform = Transform3D.IDENTITY
+
+
+## A line a to b in the axis lines: a square rod w thick (a line itself is a pixel wide in the
+## headset).
+func _axes_seg(a: Vector3, b: Vector3, w: float, col: Color) -> void:
+	var d := b - a
+	if d.length() < 1e-5:
+		return
+	d = d.normalized()
+	var p1 := d.cross(Vector3.UP if absf(d.y) < 0.9 else Vector3.RIGHT).normalized() * w * 0.5
+	var p2 := d.cross(p1).normalized() * w * 0.5
+	var corners := [p1 + p2, p1 - p2, -p1 - p2, -p1 + p2]
+	_axes_im.surface_set_color(col)
+	for k in 4:
+		var c0: Vector3 = corners[k]
+		var c1: Vector3 = corners[(k + 1) % 4]
+		for v: Vector3 in [a + c0, b + c0, b + c1, a + c0, b + c1, a + c1]:
+			_axes_im.surface_add_vertex(v)
 
 
 ## A breast (side) pushed aside by her arms where they'd go into it (her elbows down on the desk,
