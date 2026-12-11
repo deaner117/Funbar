@@ -817,7 +817,10 @@ func seen(shown: bool) -> void:
 ## floor in her chest's frame undid it when she bent over and pushed them toward her head, which
 ## is ahead of her then.) Jiggle: each breast is a weight on a spring
 ## (JIGGLE_HZ, JIGGLE_DAMP) hung where her pose puts it, in the world, so any move of her
-## upper body (her clip, a sequence, a walk, a slider) leaves it lagging and bouncing back.
+## upper body (her clip, a sequence, a walk, a slider) leaves it lagging and bouncing back. It
+## lags at most JIGGLE_MAX: there it stops, as against the rest of her, and springs back (a hop
+## would take it 15 cm; cutting off only what it showed, it sat at the most and then flicked
+## across in two frames).
 func _soft(dt: float) -> void:
 	var on := _desk_live()
 	if on:
@@ -836,8 +839,9 @@ func _soft(dt: float) -> void:
 	for side in 2:
 		var j := Vector3.ZERO
 		if jiggle > 0.0:
-			j = to_sk.basis * _spring(side, _sk.global_transform * _sk.get_bone_global_pose(_breast[side]).origin, dt, fresh) * jiggle
 			var most := JIGGLE_MAX * _unit() / 100.0
+			var reach := (_sk.global_transform.basis * Vector3(most, 0, 0)).length() / jiggle   # (world)
+			j = to_sk.basis * _spring(side, _sk.global_transform * _sk.get_bone_global_pose(_breast[side]).origin, dt, fresh, reach) * jiggle
 			if j.length() > most:
 				j = j.normalized() * most
 		move_breast(side, d + j, Quaternion.IDENTITY)
@@ -1035,8 +1039,9 @@ func _arm_breast(side: int) -> void:
 
 
 ## Breast side's spring: its weight's lag behind anchor (where her pose has the breast, world
-## metres) this frame. Starts at rest when she's first seen again or jumps (a teleport, a Play).
-func _spring(side: int, anchor: Vector3, dt: float, fresh: bool) -> Vector3:
+## metres) this frame, at most reach (world m: the weight stops there, its speed away dropped).
+## Starts at rest when she's first seen again or jumps (a teleport, a Play).
+func _spring(side: int, anchor: Vector3, dt: float, fresh: bool, reach := INF) -> Vector3:
 	if fresh or (_jig_x[side] as Vector3).distance_to(anchor) > 0.3:
 		_jig_x[side] = anchor
 		_jig_v[side] = Vector3.ZERO
@@ -1053,6 +1058,11 @@ func _spring(side: int, anchor: Vector3, dt: float, fresh: bool) -> Vector3:
 		var av := (anchor - a0) / maxf(dt, 1e-4)
 		v += (-w * w * (x - at) - 2.0 * JIGGLE_DAMP * w * (v - av)) * h
 		x += v * h
+		var off := x - at
+		if off.length() > reach:
+			var n := off.normalized()
+			x = at + n * reach
+			v -= n * maxf((v - av).dot(n), 0.0)
 	_jig_x[side] = x
 	_jig_v[side] = v
 	_jig_a[side] = anchor

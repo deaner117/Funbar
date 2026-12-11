@@ -9,7 +9,9 @@ extends SceneTree
 ##   side by side, then props her chin on her right fist;
 ## - desk_side_lean_right / _left: standing mostly upright, she reaches one straight arm out to the
 ##   desk, her hip popped the other way with her other hand on it, and sways her shoulders
-##   (the left one mirrored).
+##   (the left one mirrored);
+## - stand_hops (not at the desk): standing, three little hops on the spot, laughing, her head
+##   tossed one way and the other, then a last toss of her hair (_hops).
 ## Each keeps its key frames and steps (guest_anim.bake's "source" meta), so "Edit it" can change
 ## it on the headset. The desk contact (guest_poser.gd) lays her hands flat and rests her elbows when they play.
 ## This PC's own key frames, sequence and baked files are kept as they were.
@@ -17,10 +19,11 @@ extends SceneTree
 ## project): it makes them but doesn't save them over the project's, unless run with --all.
 ## Run (from the repo root):
 ##   tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_desk_fidgets.gd -- --solo
+## (--only=stand_hops,desk_elbows makes just those.)
 
 const OUT := "res://models/npcobserver/baked"
 ## Fidgets the owner changed on the headset, whose project files are theirs now (name -> when).
-const OWNERS := {"desk_elbows": "2026-12-10", "desk_side_lean_left": "2026-12-10", "desk_side_lean_right": "2026-12-10"}
+const OWNERS := {"desk_elbows": "2026-12-10", "desk_side_lean_left": "2026-12-10", "desk_side_lean_right": "2026-12-10", "stand_hops": "2026-12-10"}
 const KEEP := ["user://guest_keyframes.jsonl", "user://guest_sequence.json"]
 const Desk := preload("res://src/house/secret_desk.gd")
 const STRAIGHT := 175.0     # her standing knee (deg)
@@ -38,6 +41,14 @@ const THUMB_TIP := 0.025     # a thumb's tip past its last joint (m)
 const SIDE_ARM := 168.0     # the side lean's arm (deg)
 const SIDE_POP := 13.0      # the side lean's hips, tipped up on her standing side (deg)
 const SIDE_BODY := Vector3(0.09, 0, 0)   # her hips out that way (m)
+## The hops (stand_hops): her crouch (hips down and back, m; leaning ahead, deg; knees pulled
+## ahead, cm), her toes and heels off the floor at the top (m) and her toes pointed (deg).
+const HOP_DOWN := 0.09
+const HOP_BACK := 0.03
+const HOP_LEAN := 8.0
+const HOP_KNEE := 15.0
+const HOP_UP := 0.05
+const HOP_TOES := 20.0
 
 var n := 0
 var m: Node
@@ -120,11 +131,24 @@ func _make() -> void:
 		stand_ankle[i] = g * p._bone_o(l[2])
 		stand_toe[i] = (g * p._bone_o(_toe(l))).y
 		foot_pitch[i] = _pitch(l)
-	_bake("desk_hands_lean", _hands_lean(), false)
-	_bake("desk_elbows", _elbows(), false)
-	var side := _side_lean()
-	_bake("desk_side_lean_right", side, false)
-	_bake("desk_side_lean_left", side, true)
+	if _wanted("desk_hands_lean"):
+		_bake("desk_hands_lean", _hands_lean(), false)
+	if _wanted("desk_elbows"):
+		_bake("desk_elbows", _elbows(), false)
+	if _wanted("desk_side_lean_right") or _wanted("desk_side_lean_left"):
+		var side := _side_lean()
+		_bake("desk_side_lean_right", side, false)
+		_bake("desk_side_lean_left", side, true)
+	if _wanted("stand_hops"):
+		_bake("stand_hops", _hops(), false)
+
+
+## Whether to make fidget name (--only=a,b makes just those).
+func _wanted(name: String) -> bool:
+	for a: String in OS.get_cmdline_user_args():
+		if a.begins_with("--only="):
+			return name in a.substr(7).split(",")
+	return true
 
 
 ## Steps [key, blend, hold] from standing, back to standing; baked as name.
@@ -664,3 +688,104 @@ func _side_turns(t: float, look: float) -> Dictionary:
 	return {"Pelvis": Vector3(0, 0, SIDE_POP), "Waist": Vector3(3, 0, t), "Chest": Vector3(0, 0, t * 0.4),
 		"R collarbone": Vector3(0, 18, 8), "Neck": Vector3(0, look * 0.4, -t * 0.5),
 		"Head": Vector3(-3, look * 0.6, -t * 0.7)}
+
+
+## stand_hops: standing, three little hops on the spot (down into a crouch, up off the floor on
+## pointed toes, down into the crouch again), laughing, her arms out a little and bouncing; her
+## head swung over to her right on the second hop and tossed back to her left on the third,
+## then a last toss of her hair as she straightens up (her head flicked back over to her
+## right, chin up), smiling at you. The bounce of her breasts is the jiggle's
+## (guest_poser.gd), from her going up and down. (Her hair is fixed to her head, so a toss of
+## it is her head's.)
+func _hops() -> Array:
+	_neutral()
+	var crouch := {"Whole body": Vector3(HOP_LEAN, 0, 0), "Neck": Vector3(-HOP_LEAN * 0.5, 0, 0),
+		"Head": Vector3(-HOP_LEAN * 0.5, 0, 0)}
+	_hop_arms(crouch, 10.0, 8.0, -25.0)
+	_hop_crouch(crouch)
+	_smile("Laugh", 0.6)
+	var c := _save()
+	var tops := []
+	for head: Array in [[Vector3(-5, 0, 0), Vector3(-6, 0, 0)], [Vector3(-2, 6, 8), Vector3(-3, 8, 14)],
+			[Vector3(-8, -6, -8), Vector3(-10, -10, -16)]]:
+		var air := {"Upper chest": Vector3(-4, 0, 0), "Neck": head[0], "Head": head[1],
+			"L foot": Vector3(HOP_TOES, 0, 0), "R foot": Vector3(HOP_TOES, 0, 0)}
+		_hop_arms(air, -8.0, 20.0, -40.0)
+		_hop_air(air)
+		_smile("Laugh", 0.9)
+		tops.append(_save())
+	# The last toss: standing again, her head flicked back over to her right, chin up, her
+	# shoulders back.
+	var toss := {"Upper chest": Vector3(-3, 0, 0), "Neck": Vector3(-6, 6, 8), "Head": Vector3(-12, 10, 16)}
+	_hop_arms(toss, 4.0, 6.0, -12.0)
+	_pose_stand(toss)
+	_smile("Happy", 1.0)
+	var t := _save()
+	p.face.default_face()
+	return [[c, 0.45, 0.0], [tops[0], 0.2, 0.0], [c, 0.2, 0.0], [tops[1], 0.2, 0.0], [c, 0.2, 0.0],
+		[tops[2], 0.2, 0.0], [c, 0.24, 0.05], [t, 0.4, 0.9]]
+
+
+## Her arms in offs: upper arms back by back (deg; ahead if less than 0) and out to her sides by
+## out, her elbows bent by bend (less than 0 bends them).
+func _hop_arms(offs: Dictionary, back: float, out: float, bend: float) -> void:
+	offs["L upper arm"] = Vector3(back, 0, out)
+	offs["R upper arm"] = Vector3(back, 0, -out)
+	offs["L forearm"] = Vector3(bend, 0, 0)
+	offs["R forearm"] = Vector3(bend, 0, 0)
+
+
+## Her pose from standing with her legs as they stand (no Body move).
+func _pose_stand(offs: Dictionary) -> void:
+	p.reset_pose()
+	for k: String in offs:
+		p._off[p._names.find(k)] = offs[k]
+	p._pose_all()
+
+
+## Crouched: her hips HOP_DOWN lower and HOP_BACK back, her feet where they stood (each reached
+## there, its knee pulled ahead), flat as they stood.
+func _hop_crouch(offs: Dictionary) -> void:
+	_pose_stand(offs)
+	p._body = Vector3(0, -HOP_DOWN, -HOP_BACK)
+	p._pose_all()
+	for k in 3:
+		for i in 2:
+			var l: Array = p._limbs[1 + 2 * i]
+			p._mov.erase(l[3])
+			p._mov.erase(l[4])
+		p._pose_all()
+		for i in 2:
+			var l: Array = p._limbs[1 + 2 * i]
+			p._mov[l[3]] = (gi * (stand_ankle[i] as Vector3) - p._bone_o(l[2])) / cm
+			p._mov[l[4]] = Vector3(0, 0, HOP_KNEE)
+		p._pose_all()
+		for i in 2:
+			var l: Array = p._limbs[1 + 2 * i]
+			var fi: int = p._names.find(("L" if i == 0 else "R") + " foot")
+			_newton(fi, func() -> float: return _pitch(l) - (foot_pitch[i] as float))
+	for i in 2:
+		var l: Array = p._limbs[1 + 2 * i]
+		print("Hops crouch: %s ankle off by %.3f m, knee %.0f, foot slope %.2f (stood %.2f)" % [
+			"L" if i == 0 else "R", (g * p._bone_o(l[2])).distance_to(stand_ankle[i]), _knee(l), _pitch(l), foot_pitch[i]])
+
+
+## In the air: her lowest toes and heels HOP_UP off the floor.
+func _hop_air(offs: Dictionary) -> void:
+	_pose_stand(offs)
+	for k in 2:
+		var low := INF
+		for i in 2:
+			var l: Array = p._limbs[1 + 2 * i]
+			low = minf(low, (g * p._bone_o(_toe(l))).y - (stand_toe[i] as float))
+			low = minf(low, (g * p._bone_o(l[2])).y - (stand_ankle[i] as Vector3).y)
+		p._body.y += HOP_UP - low
+		p._pose_all()
+	print("Hops top: her hips up %.3f m" % p._body.y)
+
+
+## Her face: expression name at amount a.
+func _smile(name: String, a: float) -> void:
+	var f: Node = p.face
+	f._expr = f._expr_names().find(name)
+	f._apply_expr(a)

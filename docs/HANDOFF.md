@@ -2628,7 +2628,7 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      in place of the project's on that headset, and prints the adb command to copy it into
      `models/npcobserver/baked/`. "Delete it" on it goes back to the project's. Your own
      fidgets: "Edit it" loads their steps, "Keep as fidget" puts them back. Rerunning
-     `tests/_desk_fidgets.gd` overwrites the project's four, so copy headset edits in after it.
+     `tests/_desk_fidgets.gd` overwrites the project's fidgets (not those in `OWNERS`, below).
      The PowerShell `>` in that adb command corrupts a binary file: run it through `cmd /c "..."`.
    - **Edit it, again** (owner, 2026-12-10: every "Edit it" added the fidget's key frames again,
      so the list only grew): a baked fidget's key frames in your list are marked as its copies
@@ -2835,6 +2835,28 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    so `merge_static` merges it into that room's floor and room_cull culls it with the room: from
    the lounge with the bookshelf shut it isn't drawn. Checked: shots from inside (shut, culling
    on), from the lounge (shut and open), and `--zfight` (55 before and after).
+60. **The hops fidget (2026-12-10)**: the owner asked for a new fidget for everyone: from
+   standing, three little hops that set her body jiggling, smiling and tossing her hair.
+   `stand_hops` (models/npcobserver/baked/, 5.3 s), made by tests/_desk_fidgets.gd (`_hops`;
+   `--only=stand_hops` makes it alone) from 5 key frames, so "Edit it" works on it: a crouch
+   (hips 9 cm down and 3 cm back, leaning 8 degrees, each foot reached back to where it stood,
+   flat as it stood), three tops (toes pointed, toes and heels 5 cm off the floor, arms out and
+   bouncing, laughing), the second with her head over to her right and the third tossed back
+   to her left, and a last toss standing (head flicked back over to her right, chin up, a big
+   smile). Blends of 0.2 s between crouch and top (eased, so she stops at the bottom and the
+   top as a real hop does): about 2.5 hops a second. Her feet never go more than 1 cm under
+   where they stood (bones, sampled every 0.1 s).
+   - Her hair has no bones (it's fixed to her head), so the toss is her head's.
+   - The jiggle is the poser's spring, not key frames. A hop's push (about 2.4 g) would lag her
+     breasts 15 cm or more, and the old limit only cut off what was shown at `JIGGLE_MAX` (3
+     cm), so they sat at the limit and flicked across in two frames (4 cm in one frame).
+     `_spring` now stops the weight itself at the limit (its speed away from it dropped) and it
+     springs back from there: the biggest jump in a frame is 1.9 cm in the hops; the desk
+     fidgets barely change (they mostly stay under the limit).
+   - Shot `secret_fidget_hops` (the top of the first hop).
+   - The owner then reworked it on the headset (4.77 s, smaller hops); that bake was copied in
+     the same day and is in `OWNERS` (its feet at most 4 mm under where she stood; the
+     jiggle still reaches its limit).
 
 ---
 

@@ -1509,6 +1509,7 @@ static func shot_views() -> Array:
 		["secret_fidget_lean_side", Vector3(-17.125, 0, -12.42), -1.77, -0.25],
 		["secret_fidget_lean_deep", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
 		["secret_fidget_elbows_front", Vector3(-16.6, 0, -10.3), -0.52, -0.25],
+		["secret_fidget_hops", Vector3(-16.6, 0, -10.3), -0.52, -0.15],   # at the top of her first hop
 		# Her hands close up (aimed at them, zoomed in): the same views as the fidgets above.
 		["secret_fidget_lean_hands", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
 		["secret_fidget_elbows_hands", Vector3(-16.6, 0, -10.3), -0.52, -0.25],
@@ -1759,7 +1760,7 @@ func _take_shots(dir: String) -> void:
 			modules["sr"].demo("cracked" if shot.begins_with("secret_cracked") else "open" if shot in ["secret_open", "secret_room", "secret_room_back", "secret_guest", "secret_guest_panel", "secret_guest_reach", "secret_desk_side", "secret_desk_lean"] or shot.begins_with("secret_fidget_") else "shut")
 		if shot.begins_with("secret_fidget_"):
 			var fid: Array = {"secret_fidget_lean": ["desk_hands_lean", 2.5], "secret_fidget_lean_side": ["desk_hands_lean", 13.5], "secret_fidget_lean_deep": ["desk_hands_lean", 13.5], "secret_fidget_elbows": ["desk_elbows", 6.0],
-				"secret_fidget_elbows_front": ["desk_elbows", 2.8], "secret_fidget_chin": ["desk_elbows", 6.0],
+				"secret_fidget_elbows_front": ["desk_elbows", 2.8], "secret_fidget_hops": ["stand_hops", 1.0], "secret_fidget_chin": ["desk_elbows", 6.0],
 				"secret_fidget_side": ["desk_side_lean_right", 3.0], "secret_fidget_side_left": ["desk_side_lean_left", 10.0],
 				"secret_fidget_lean_hands": ["desk_hands_lean", 2.5], "secret_fidget_elbows_hands": ["desk_elbows", 2.8],
 				"secret_fidget_chin_hands": ["desk_elbows", 6.0], "secret_fidget_side_hands": ["desk_side_lean_right", 3.0],
