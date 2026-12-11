@@ -52,6 +52,9 @@ const J_LITTLE_PROXIMAL := 22
 const J_OTHER_TIPS := [15, 20, 25]   # middle, ring, little
 ## The index fingertip's bone in the hand mesh (a controller's laser starts there).
 const BONE_INDEX_TIP := 9
+## A controller's index curled round its trigger less than this (hand_model.gd) counts as up:
+## the laser's start follows the fingertip then.
+const TIP_UP := 0.05
 ## The bare-hand laser's direction follows the finger at this rate (1/s), faster when it turns
 ## quickly (up to RAY_FAST), so a still hand's pointer doesn't shake and a quick one keeps up.
 const RAY_EASE := 12.0
@@ -95,6 +98,7 @@ var ray_from := Vector3.ZERO
 var ray_dir := Vector3.FORWARD
 var _finger_dir := Vector3.ZERO   # bare hands: the index finger's way in the hand's frame
 var _ray_dir_o := Vector3.ZERO    # bare hands: the smoothed ray direction, origin space
+var _tip_at := Vector3.ZERO       # a controller: the index fingertip, this node's frame, trigger up
 ## Range grab.
 var _aim_list: Array = []   # what could be range-grabbed, gathered as aiming starts
 var _aiming := false
@@ -416,15 +420,18 @@ func _physics_process(delta: float) -> void:
 ## the hand's own frame (wrist and knuckles) and held there while a pinch closes, so the click
 ## doesn't drag the pointer down, though turning the hand still steers it; it eases toward the
 ## finger, faster the quicker it turns, so tracking jitter doesn't shake it.
-## A controller: where it points (the aim pose), from the hand mesh's index fingertip.
+## A controller: where it points (the aim pose), from the hand mesh's index fingertip as it is
+## with the trigger up (kept in this node's frame): pulling the trigger curls that finger round
+## it, and the laser started from where it went, shifting a few cm, off a small button.
 func _update_ray(delta: float) -> void:
 	if not hand_tracked:
 		ray_dir = -global_basis.z
 		ray_from = global_position
 		if model and model.skeleton:
-			# (4 cm beside the aim line and 6 cm ahead of the aim pose, on the mesh's index tip
-			# curled round the trigger.)
-			ray_from = model.skeleton.global_transform * model.skeleton.get_bone_global_pose(BONE_INDEX_TIP).origin
+			# (About 4 cm beside the aim line and 6 cm ahead of the aim pose.)
+			if _tip_at == Vector3.ZERO or model.index_curl() < TIP_UP:
+				_tip_at = global_transform.affine_inverse() * (model.skeleton.global_transform * model.skeleton.get_bone_global_pose(BONE_INDEX_TIP).origin)
+			ray_from = global_transform * _tip_at
 		return
 	var w := (_local[J_WRIST] as Transform3D).origin
 	var kn := (_local[J_INDEX_PROXIMAL] as Transform3D).origin

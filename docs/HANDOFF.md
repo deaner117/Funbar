@@ -221,7 +221,7 @@ models/strip_import.gd  Import script for the guest models: drops the parts they
 models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thumbs.jpg;
                    source/ (not in git) keeps the downloaded GLBs they came from
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 265 checks across every system
+                   local relay; 269 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
@@ -351,7 +351,7 @@ it. The startup log prints what it read (`local.env: ...`). A clean checkout has
 whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`265 passed, 0 failed`):
+`269 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -2030,6 +2030,11 @@ up a free thing the hand aims at and flies it in.
      smoothing), whether a pinch on the 2.4 cm bar is easy to hit, the controller laser's
      start on the fingertip, Range grab's cone and flight time, and the half-grip hint with
      a controller's grip and a half-closed bare hand.
+   - **The controller laser moved with a click** (owner, 2026-12-10): it started at the hand
+     mesh's index fingertip, which the trigger curls round it (10.7 cm), so pulling the trigger
+     slid the laser off small buttons. It now starts where that tip is with the finger up
+     (`_tip_at`, kept in the hand's frame while `hand_model.index_curl()` is under `TIP_UP`).
+     `_test_reach` checks it.
 37. **A guest in the secret room (2026-12-08, branch `secret-room-guest`)**. The owner added a
    Character Creator model, `models/npcobserver/character_model_1k.glb` (Sketchfab, CC-BY 4.0,
    see CREDITS.md), and asked for her in the secret room only, there only once it's opened and

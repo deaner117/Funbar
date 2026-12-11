@@ -199,6 +199,12 @@ func use_controller_pose() -> void:
 	set_curl(_grip, _trigger)
 
 
+## How far the index is curled round the trigger as shown (0..1; hand.gd starts the laser at its
+## tip as it is at 0).
+func index_curl() -> float:
+	return maxf(_shown_trigger, 0.0)
+
+
 ## grip and trigger 0..1 (only re-poses when they change).
 func set_curl(grip: float, trigger: float) -> void:
 	_grip = clampf(grip, 0.0, 1.0)

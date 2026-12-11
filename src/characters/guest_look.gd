@@ -127,7 +127,7 @@ func _think(dt: float, now: bool) -> void:
 	if _who != null:
 		var p: Variant = null
 		for e: Array in list:
-			if e[0] == _who:
+			if typeof(e[0]) == typeof(_who) and e[0] == _who:
 				p = e[1]
 		if p == null or not _can(face, head, p, BREAK_TURN, BREAK_DOWN) or _wait <= 0.0:
 			_who = null
@@ -144,7 +144,7 @@ func _think(dt: float, now: bool) -> void:
 		return
 	var pick: Array = ok[randi() % ok.size()]
 	for e: Array in ok:
-		if e[0] == "me" and (ok.size() == 1 or randf() < ME_FIRST):
+		if e[0] is String and (ok.size() == 1 or randf() < ME_FIRST):   # ("me"; others are peer ids)
 			pick = e
 	_who = pick[0]
 	_at = pick[1]

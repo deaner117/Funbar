@@ -600,6 +600,22 @@ func _test_bare_hands(a: Main, b: Main) -> void:
 ## The laser from the index finger (held through a pinch), carrying the menu by its bar on the
 ## laser, and Settings > Range grab (half a fist aims, a fist flies the thing in; b sees it held).
 func _test_reach(a: Main, b: Main) -> void:
+	# A controller: the laser starts at the hand mesh's index fingertip, and stays put while the
+	# trigger curls that finger round it (it moved with the finger, off what it pointed at).
+	var hc: Node = a.hands[1]
+	var tip_of := func() -> Vector3:
+		return hc.model.skeleton.global_transform * hc.model.skeleton.get_bone_global_pose(hc.BONE_INDEX_TIP).origin
+	hc.model.set_curl(0.0, 0.0)
+	hc._update_ray(0.0)
+	var from_up: Vector3 = hc.ray_from
+	var tip_up: Vector3 = tip_of.call()
+	hc.model.set_curl(0.0, 1.0)
+	var tip_down: Vector3 = tip_of.call()
+	hc._update_ray(0.0)
+	var from_down: Vector3 = hc.ray_from
+	hc.model.set_curl(0.0, 0.0)
+	check(not hc.hand_tracked and from_up.distance_to(tip_up) < 0.001 and tip_down.distance_to(tip_up) > 0.01 and from_down.distance_to(from_up) < 0.001,
+		"laser: a controller's starts at the index fingertip and stays put as the trigger curls it (the tip moves %.3f m, the laser %.4f m)" % [tip_down.distance_to(tip_up), from_down.distance_to(from_up)])
 	var cam := a.camera.transform
 	var fwd := -cam.basis.z
 	fwd.y = 0.0
@@ -757,7 +773,7 @@ func _test_tune(a: Main) -> void:
 	a.tune.actions.clear()
 	a.tune.version += 1
 	a.menu.show_page("Tune")
-	var empty: bool = a.menu._tune_ui.is_empty() and a.menu._tune_info.text.begins_with("Nothing to tune")
+	var empty: bool = a.menu._tune._ui.is_empty() and a.menu._tune.info.text.begins_with("Nothing to tune")
 	check(empty, "tune page: with nothing on offer, it says so")
 	var probe := TuneProbe.new()
 	a.add_child(probe)
@@ -765,8 +781,8 @@ func _test_tune(a: Main) -> void:
 		a.tune.add("Test", "Value %d" % i, probe, "V%d" % i, 0.0, 1.0, 0.01)
 	await _wait(0.1)
 	a.menu.show_page("Tune")
-	var row: Array = a.menu._tune_ui[10]
-	a.menu._set_tune_scroll(a.menu._tune_most())   # (the last row)
+	var row: Array = a.menu._tune._ui[10]
+	a.menu._tune._set_scroll(a.menu._tune._most())   # (the last row)
 	for c: Node in (row[3] as Node).get_children():
 		if c.has_method("get_text") and c.get_text() == "+":
 			c.press()
@@ -781,20 +797,20 @@ func _test_tune(a: Main) -> void:
 	# Scrolling: eleven rows, six shown.
 	var shown_rows := func() -> Array:
 		var out := []
-		for i in a.menu._tune_ui.size():
-			if (a.menu._tune_ui[i][3] as Node3D).visible:
+		for i in a.menu._tune._ui.size():
+			if (a.menu._tune._ui[i][3] as Node3D).visible:
 				out.append(i)
 		return out
-	var n: int = a.menu._tune_ui.size()
-	a.menu._set_tune_scroll(0)
+	var n: int = a.menu._tune._ui.size()
+	a.menu._tune._set_scroll(0)
 	var first: Array = shown_rows.call()
-	a.menu._tune_down.press()
+	a.menu._tune._down.press()
 	var after_down: Array = shown_rows.call()
-	var bar: Node3D = a.menu._tune_bar
+	var bar: Node3D = a.menu._tune._bar
 	bar.drag_to(bar.global_transform * Vector3(-1.0, 0, 0))   # past its bottom end
 	var at_bottom: Array = shown_rows.call()
 	check(n == 11 and first == [0, 1, 2, 3, 4, 5] and after_down == [1, 2, 3, 4, 5, 6] and at_bottom == [5, 6, 7, 8, 9, 10]
-			and not a.menu._tune_down.enabled,
+			and not a.menu._tune._down.enabled,
 		"tune page: %d rows scroll six at a time (%s, v: %s, the bar at its bottom: %s)" % [n, first, after_down, at_bottom])
 	# The guests' leg settings (hot_tub_guest.gd) still move them.
 	var g1: Node3D = a.modules["ht"].guest
@@ -2121,6 +2137,25 @@ func _run() -> void:
 	asr.guest.outfit.set("wearing", 0.0)
 	await _wait(0.5)
 	check(bsr.guest.outfit.worn == 0, "secret room: the first outfit back on from the Tune page, for Bob too")
+	# Eye contact (guest_look.gd) with another player: Bob in front of her is someone she can
+	# look at (by his peer id; an id once broke the check for "me"), and with Alice left out she
+	# looks at him.
+	var sg: Node3D = asr.guest
+	sg._still = true   # (held at her clip's start, facing ahead: elsewhere in it she turns away)
+	sg._ap.seek(0.0, true)
+	var sg_ahead: Vector3 = sg.global_position + sg.global_basis.z * 1.3
+	b.place_at(Vector3(sg_ahead.x, 0, sg_ahead.z), sg.global_rotation.y + PI)
+	await _wait(0.6)
+	var sl: Node = sg.look
+	var sl_people: Callable = sl.people
+	var bob_in: Array = (sl_people.call() as Array).filter(func(e: Array) -> bool: return e[0] is int)
+	sl.people = func() -> Array: return (sl_people.call() as Array).filter(func(e: Array) -> bool: return e[0] is int)
+	var sl_looked: bool = sl.look_now()
+	var sl_who: Variant = sl.who()
+	sl.people = sl_people
+	sg._still = false
+	check(bob_in.size() == 1 and sl_looked and sl_who is int and sl_who == bob_in[0][0],
+		"secret room: the guest can make eye contact with Bob in front of her (%d other players in the room, looking at %s)" % [bob_in.size(), sl_who])
 	b.place_at(Vector3(0, 0, 4.0), 0.0)
 
 	# Up the stair tower behind the open shelf: Alice walks in from the secret room and round
