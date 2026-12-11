@@ -76,6 +76,15 @@ licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/lice
 Changed here: one of the 15 copies is used, a bikini is painted onto her skin, the hair
 material is re-set, and she is posed in code.
 
+## The secret room guest (res://models/npcobserver)
+
+"Topless sexy girl with Heels" by patromes (https://sketchfab.com/patromes),
+https://sketchfab.com/3d-models/topless-sexy-girl-with-heels-093a921a847b47759bf84373f187dd00,
+licensed under Creative Commons Attribution 4.0 (http://creativecommons.org/licenses/by/4.0/).
+Changed here: the morph targets that move nothing are left out of the file, the animation's
+tracks that never change are dropped, the hair, lash and underwear materials are re-set, and
+she wears a shirt, skirt and glasses made in code (src/characters/guest_outfit.gd).
+
 ## Hands (res://models/hands/xrtools)
 
 `hand_l.gltf` and `hand_r.gltf` are the full-detail hand models from Godot XR Tools
@@ -112,14 +121,17 @@ The Sunset and Starry Night skies are drawn in code.
 
 ## Fonts (res://fonts)
 
-Both are licensed under the SIL Open Font License 1.1; the licence texts are beside them
-(`Cinzel-OFL.txt`, `HanaleiFill-OFL.txt`). They're used unchanged.
+All three are licensed under the SIL Open Font License 1.1; the licence texts are beside them
+(`Cinzel-OFL.txt`, `HanaleiFill-OFL.txt`, `PinyonScript-OFL.txt`). They're used unchanged.
 
 - **Cinzel** by Natanael Gama, Copyright 2020 The Cinzel Project Authors
   (https://github.com/NDISCOVER/Cinzel): the inscription on the house's frieze and the
   pediment's medallion. (The file is `Cinzel[wght].ttf` from github.com/google/fonts, renamed.)
 - **Hanalei Fill** by Brian J. Bonislawsky, Astigmatic (AOETI), Reserved Font Name "Hanalei":
   the "Tiki Tub" sign over the hot tub's bar.
+- **Pinyon Script**, Copyright 2024 The Pinyon Project Authors (https://github.com/SorkinType/Pinyon):
+  the lettering on a wine bottle's label in the secret room's cellar. (`PinyonScript-Regular.ttf`
+  from github.com/google/fonts.)
 
 Everything else (models, textures, sounds, the optical-illusion artworks, the arcade games) is
 generated in code.

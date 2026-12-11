@@ -28,6 +28,7 @@ const Net := preload("res://src/core/net.gd")
 const Avatar := preload("res://src/player/avatar.gd")
 const Voice := preload("res://src/core/voice.gd")
 const Menu := preload("res://src/ui/menu.gd")
+const TunePanel := preload("res://src/ui/tune_panel.gd")
 const AirHockey := preload("res://src/games/air_hockey.gd")
 const ConnectFour := preload("res://src/games/connect_four.gd")
 const Basketball := preload("res://src/games/basketball.gd")
@@ -107,6 +108,8 @@ var _climb_anchor := Vector3.ZERO   # where the pulling hand holds on (world)
 var net: Net
 var voice: Voice
 var menu: Menu
+## The big Tune panels opened so far (toggle_tune_panel), by name.
+var tune_panels := {}
 var env: Environment
 var sun: DirectionalLight3D
 var mansion: Mansion
@@ -128,6 +131,8 @@ var client_id := ""
 var snap_turn := true
 var speed_index := 1
 var hand_moving := true   # bare hands: pinch-drag moves and turns you (off: only the sticks do)
+var hand_menu := true     # bare hands: the left palm's pinch opens the menu (off: only a controller's button does)
+var range_grab := false  # the grip at nothing near picks up what the hand aims at, from afar
 var passthrough := false
 var perf_monitor := false
 var _debug_saved := {}   # the [debug] switches read before the Debug module exists
@@ -1122,6 +1127,24 @@ func toggle_menu() -> void:
 		menu.open_at(camera.global_transform)
 
 
+## Opens (in front of you, shutting the menu) or shuts the big Tune panel of the rows sent to
+## panel (tune.use_panel, tune_panel.gd), made the first time.
+func toggle_tune_panel(panel: String, title := "") -> void:
+	var p: TunePanel = tune_panels.get(panel)
+	if p != null and p.visible:
+		p.close()
+		return
+	if p == null:
+		p = TunePanel.new()
+		p.main = self
+		p.panel = panel
+		p.title = title
+		add_child(p)
+		tune_panels[panel] = p
+	menu.close()
+	p.open_at(camera.global_transform)
+
+
 ## A short message floating in front of you for a few seconds.
 func notify(text: String) -> void:
 	if _notice == null:
@@ -1172,6 +1195,20 @@ func try_grab(hand: Node) -> void:
 	if best and best.on_grab(hand):
 		hand.held = best
 		hand.buzz(0.4, 0.05)
+	elif best == null and range_grab and hand.has_method("range_grab"):
+		# Settings > Range grab: nothing in reach, so what the hand aims at flies to it.
+		hand.range_grab()
+
+
+## What Range grab may pick up: grabbables with `range_grab` true (props, basketballs, Connect
+## Four discs: free things, not the menu's bar, ladders, chairs, doors, mallets or hoses). A new
+## list each call: hands call it once as they start aiming, never every tick.
+func range_grabbables() -> Array:
+	var out := []
+	for g in get_tree().get_nodes_in_group("grabbable"):
+		if g.get("range_grab") == true and is_ancestor_of(g):
+			out.append(g)
+	return out
 
 
 func release(hand: Node) -> void:
@@ -1206,6 +1243,8 @@ func load_settings() -> void:
 	snap_turn = bool(cfg.get_value("comfort", "snap_turn", snap_turn))
 	speed_index = clampi(int(cfg.get_value("comfort", "speed", speed_index)), 0, SPEEDS.size() - 1)
 	hand_moving = bool(cfg.get_value("comfort", "hand_moving", hand_moving))
+	hand_menu = bool(cfg.get_value("comfort", "hand_menu", hand_menu))
+	range_grab = bool(cfg.get_value("comfort", "range_grab", range_grab))
 	passthrough = bool(cfg.get_value("view", "passthrough", passthrough))
 	_muted_on_load = bool(cfg.get_value("voice", "muted", false))
 	perf_monitor = bool(cfg.get_value("debug", "perf_monitor", false))
@@ -1226,6 +1265,8 @@ func save_settings() -> void:
 	cfg.set_value("comfort", "snap_turn", snap_turn)
 	cfg.set_value("comfort", "speed", speed_index)
 	cfg.set_value("comfort", "hand_moving", hand_moving)
+	cfg.set_value("comfort", "hand_menu", hand_menu)
+	cfg.set_value("comfort", "range_grab", range_grab)
 	cfg.set_value("view", "passthrough", passthrough)
 	cfg.set_value("voice", "muted", voice.muted if voice else _muted_on_load)
 	cfg.set_value("debug", "perf_monitor", perf_monitor)
@@ -1474,7 +1515,39 @@ static func shot_views() -> Array:
 		["secret_open", Vector3(-16.4, 0, -3.0), 0.0, -0.05],
 		["secret_room", Vector3(-17.0, 0, -7.9), 0.15, -0.05],
 		["secret_room_back", Vector3(-17.5, 0, -15.8), PI, -0.05],
+		["secret_guest", Vector3(-16.3, 0, -9.4), -0.28, -0.15],   # behind her glass desk (secret_desk.gd)
+		["secret_guest_reach", Vector3(-16.3, 0, -9.4), -0.28, -0.08],   # hands at her chest, elbows in
+		["secret_guest_panel", Vector3(-16.3, 0, -9.4), -0.28, -0.15],   # her big Tune panel (guest_poser.gd)
+		["secret_desk_side", Vector3(-18.0, 0, -11.1), -0.98, -0.22],   # the desk from outside, its middle X leg
+		["secret_desk_lean", Vector3(-16.4, 0, -9.3), -0.3, -0.22],   # her hands on the desk, leaning over it
+		# Her desk fidgets (tests/_desk_fidgets.gd), part way in: from in front, and the elbows from her right.
+		["secret_fidget_lean", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_elbows", Vector3(-17.125, 0, -12.42), -1.77, -0.25],
+		["secret_fidget_lean_side", Vector3(-17.125, 0, -12.42), -1.77, -0.25],
+		["secret_fidget_lean_deep", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_elbows_front", Vector3(-16.6, 0, -10.3), -0.52, -0.25],
+		["secret_fidget_hops", Vector3(-16.6, 0, -10.3), -0.52, -0.15],   # at the top of her first hop
+		# Her hands close up (aimed at them, zoomed in): the same views as the fidgets above.
+		["secret_fidget_lean_hands", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_elbows_hands", Vector3(-16.6, 0, -10.3), -0.52, -0.25],
+		["secret_fidget_chin_hands", Vector3(-17.125, 0, -12.42), -1.77, -0.25],
+		["secret_fidget_side_hands", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_lean_hand_l", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_lean_hand_r", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_chin_hand_r", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_elbows_hand_l", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_elbows_hand_r", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_chin_side_hand_r", Vector3(-17.125, 0, -12.42), -1.77, -0.25],
+		["secret_fidget_chin", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_side", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
+		["secret_fidget_side_left", Vector3(-16.6, 0, -10.3), -0.52, -0.2],
 		["secret_exit", Vector3(-15.6, 0, -8.4), PI + 0.25, -0.15],
+		["secret_library", Vector3(-17.2, 0, -12.6), PI / 2.0, 0.05],
+		["secret_ladder", Vector3(-18.1, 0, -7.9), 0.75, 0.1],
+		["secret_cellar", Vector3(-17.8, 0, -12.0), -PI / 2.0, 0.05],
+		["secret_cellar_rack", Vector3(-16.3, 0, -15.6), -PI / 2.0, -0.2],   # one rack close up
+		["secret_case", Vector3(-15.8, 0, -10.24), -PI / 2.0, -0.1],
+		["secret_rack", Vector3(-15.6, 0, -12.6), -PI / 2.0 + 0.35, -0.25],
 		["lights", Vector3(0, 0, 9.0), PI, 0.45],
 		["fireplace", Vector3(-17.5, 0, 0.8), PI / 2 + 0.2, -0.3],
 		["woodpile", Vector3(-7.7, 0, 11.6), PI / 2, -0.6],
@@ -1591,6 +1664,7 @@ static func shot_views() -> Array:
 		["sky_panel_far", Vector3(2.5, 0, 12.5), -0.2, -0.1],
 		# Upstairs (a view's y is the floor it stands on: upstairs.gd).
 		["secret_temple", Vector3(-17.5, 0, -12.5), 0.0, 0.05],
+		["secret_temple_side", Vector3(-16.5, 0, -15.3), 0.75, 0.05],   # its casing and chair rail, close
 		["tower_bottom", Vector3(-17.5, 0, -17.45), 0.0, 0.15],
 		["tower_up", Vector3(-17.6, 0, -18.7), 0.4, 1.1],
 		["tower_mid", Vector3(-18.39, 1.18, -20.72), -1.45, -0.05],
@@ -1700,7 +1774,37 @@ func _take_shots(dir: String) -> void:
 			modules["ht"].guest3.start_fidget(shot.get_slice("_", 2), 1.0)
 			await get_tree().create_timer(2.0 if shot == "tub_sitter_lean" else 1.0).timeout
 		if shot.begins_with("secret_"):
-			modules["sr"].demo("cracked" if shot.begins_with("secret_cracked") else "open" if shot in ["secret_open", "secret_room", "secret_room_back"] else "shut")
+			modules["sr"].demo("cracked" if shot.begins_with("secret_cracked") else "open" if shot in ["secret_open", "secret_room", "secret_room_back", "secret_guest", "secret_guest_panel", "secret_guest_reach", "secret_desk_side", "secret_desk_lean"] or shot.begins_with("secret_fidget_") else "shut")
+		if shot.begins_with("secret_fidget_"):
+			var fid: Array = {"secret_fidget_lean": ["desk_hands_lean", 2.5], "secret_fidget_lean_side": ["desk_hands_lean", 13.5], "secret_fidget_lean_deep": ["desk_hands_lean", 13.5], "secret_fidget_elbows": ["desk_elbows", 6.0],
+				"secret_fidget_elbows_front": ["desk_elbows", 2.8], "secret_fidget_hops": ["stand_hops", 1.0], "secret_fidget_chin": ["desk_elbows", 6.0],
+				"secret_fidget_side": ["desk_side_lean_right", 3.0], "secret_fidget_side_left": ["desk_side_lean_left", 10.0],
+				"secret_fidget_lean_hands": ["desk_hands_lean", 2.5], "secret_fidget_elbows_hands": ["desk_elbows", 2.8],
+				"secret_fidget_chin_hands": ["desk_elbows", 6.0], "secret_fidget_side_hands": ["desk_side_lean_right", 3.0],
+				"secret_fidget_lean_hand_l": ["desk_hands_lean", 2.5], "secret_fidget_lean_hand_r": ["desk_hands_lean", 2.5],
+				"secret_fidget_chin_hand_r": ["desk_elbows", 6.0], "secret_fidget_elbows_hand_l": ["desk_elbows", 2.8], "secret_fidget_elbows_hand_r": ["desk_elbows", 2.8], "secret_fidget_chin_side_hand_r": ["desk_elbows", 6.0]}[shot]
+			modules["sr"].guest.anim.show_fidget(fid[0], fid[1])
+			camera.fov = 50.0
+			if shot.ends_with("_hands") or shot.contains("_hand_"):
+				# Aimed at the middle of her hands (her right alone in the side lean, one in _hand_l
+				# and _hand_r), zoomed in.
+				var gp = modules["sr"].guest.poser
+				var at := Vector3.ZERO
+				var k := 0
+				for l: Array in gp._limbs:
+					var only := -1.0 if shot == "secret_fidget_side_hands" or shot.ends_with("_r") else (1.0 if shot.ends_with("_l") else 0.0)
+					if not l[6] and (only == 0.0 or signf(float(l[5])) == only):
+						at += gp._sk.global_transform * gp._bone_o(l[2])
+						k += 1
+				camera.look_at(at / k)
+				camera.fov = 8.0 if shot.contains("_hand_") else (16.0 if shot == "secret_fidget_side_hands" else 26.0)
+		if shot == "secret_guest_reach":
+			modules["sr"].guest.poser.demo_reach()
+		if shot == "secret_desk_lean":
+			modules["sr"].guest.poser.hands_on_desk()
+			camera.fov = 22.0
+		if shot == "secret_guest_panel":
+			toggle_tune_panel("Guest", "Secret room guest")
 			if shot == "secret_book_open":
 				modules["sr"].demo_book(camera.global_transform, "694")
 			await get_tree().create_timer(0.6).timeout
@@ -1776,6 +1880,8 @@ func _take_shots(dir: String) -> void:
 		var art: Vector2i = mansion.art_counts()
 		print("shot %s: %d draw calls, %d culled, %d/%d artworks live" % [shot, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), room_cull.hidden_count if room_cull else 0, art.x, art.y])
 		menu.close()
+		for p: Node in tune_panels.values():
+			p.close()
 		if shot in ["menu_debug", "perf"] or shot.begins_with("dbg_"):
 			debug.reset()
 			set_perf_monitor(false)
@@ -1786,7 +1892,7 @@ func _take_shots(dir: String) -> void:
 		if shot == "menu_tune":
 			for e: Dictionary in tune.live():
 				tune.reset(e)
-		if shot in ["tub_guest2_eyes", "tub_sitter_eyes"]:
+		if shot in ["tub_guest2_eyes", "tub_sitter_eyes", "secret_guest_reach"]:
 			camera.fov = 75.0   # (Camera3D's default)
 			camera.position.y = 1.6
 			(modules["ht"].guest2 if shot == "tub_guest2_eyes" else modules["ht"].guest3)._gaze._hold = 0.0

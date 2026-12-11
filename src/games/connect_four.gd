@@ -38,6 +38,7 @@ class TrayDisc extends Node3D:
 	var color := 1
 	var home := Vector3.ZERO
 	var hand: Node = null
+	var range_grab := true   # (Settings > Range grab)
 
 	func grab_distance(p: Vector3) -> float:
 		return global_position.distance_to(p) - PIECE_R

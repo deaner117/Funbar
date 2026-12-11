@@ -25,7 +25,7 @@ const SWITCHES := [
 	["pool", "Pool water"],
 	["splashes", "Splashes"],   # off: pool.gd makes no spray (the splash is still heard)
 	["art", "Live art"],
-	["facade", "Facade detail"],
+	["facade", "Facade, cellar"],   # also the secret room's books and bottles
 	["msaa", "MSAA"],   # not on/off: steps through MSAA_LEVELS (cycle_msaa)
 	["culling", "Room culling"],
 ]
@@ -184,6 +184,9 @@ func _apply(key: String) -> void:
 		"guests":
 			if main.modules.has("ht"):
 				main.modules["ht"].set_debug_hidden(not v)
+			# The secret room's guest too (her clip stands still while she's hidden).
+			if main.modules.has("sr") and main.modules["sr"].guest and main.modules["sr"].guest.visual():
+				_mark_tree(main.modules["sr"].guest.visual(), key, not v)
 		"tub_refract":
 			if main.modules.has("ht"):
 				main.modules["ht"].no_refract = not v
@@ -208,7 +211,7 @@ func _targets(key: String) -> Array:
 		"pool":
 			return main.mansion.pool_nodes
 		"facade":
-			return main.mansion.facade_detail
+			return main.mansion.facade_detail + main.mansion.cellar_detail
 		"bartenders":
 			var out := []
 			for k: String in ["bt", "bt2"]:

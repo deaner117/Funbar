@@ -211,11 +211,12 @@ static func _temple_front(m) -> void:
 	for s: float in [-1.0, 1.0]:
 		m._s(Kit.add_box(m, Vector3(0.15, DOOR_UP - 0.005, dz1 - dz0), Vector3(x + s * (hw - 0.005 + 0.075), (DOOR_UP - 0.005) / 2.0, (dz1 + dz0) / 2.0), marble))
 	m._s(Kit.add_box(m, Vector3(ROOM_DOOR.y + 0.3, 0.1, dz1 - dz0), Vector3(x, DOOR_UP - 0.005 + 0.05, (dz1 + dz0) / 2.0), marble))
-	# A plain moulded casing round the opening on the room's side, reaching 3 mm past the jambs
-	# (and off the ends of the room's skirting and panelling).
+	# A plain moulded casing round the opening on the room's side, reaching 3 mm past the jambs,
+	# 7 cm deep: over the ends of the room's skirting, panelling and chair rail (which stands 6 cm
+	# out; at 5 cm its end showed across the casing).
 	for s: float in [-1.0, 1.0]:
-		Kit.add_box(m, Vector3(0.128, DOOR_UP + 0.07, 0.05), Vector3(x + s * (hw + 0.056), (DOOR_UP + 0.07) / 2.0 + 0.003, face + 0.025), marble)
-	Kit.add_box(m, Vector3(ROOM_DOOR.y + 0.36, 0.12, 0.05), Vector3(x, DOOR_UP + 0.14, face + 0.025), marble)
+		Kit.add_box(m, Vector3(0.128, DOOR_UP + 0.07, 0.07), Vector3(x + s * (hw + 0.056), (DOOR_UP + 0.07) / 2.0 + 0.003, face + 0.035), marble)
+	Kit.add_box(m, Vector3(ROOM_DOOR.y + 0.36, 0.12, 0.07), Vector3(x, DOOR_UP + 0.14, face + 0.035), marble)
 	# The columns, 28 cm out from the wall.
 	var cz := face + 0.28
 	for s: float in [-1.0, 1.0]:
@@ -242,15 +243,20 @@ static func _temple_front(m) -> void:
 	Kit.add_box(m, Vector3(2.3, 0.14, ent_d), Vector3(x, 2.63, ez), marble)
 	Kit.add_box(m, Vector3(2.26, 0.16, ent_d - 0.04), Vector3(x, 2.78, ez - 0.02), Facade.accent)
 	Kit.add_box(m, Vector3(2.44, 0.1, ent_d + 0.06), Vector3(x, 2.91, ez + 0.03), marble)
-	# The pediment: a low triangle with a raking cornice along its two sloping sides.
+	# The pediment: a low triangle with a raking cornice along its two sloping sides: one chevron,
+	# 7 cm thick, mitred at the apex (two boxes crossed there and stuck out over the peak).
 	var base := 2.96
 	var apex := 3.38
 	var half := 1.2
 	Facade._slab(m, PackedVector2Array([Vector2(x - half, base), Vector2(x + half, base), Vector2(x, apex)]), face + 0.002, face + 0.44, Facade.accent)
 	var slope := atan2(apex - base, half)
-	var rake := sqrt(half * half + (apex - base) * (apex - base)) + 0.12
-	for s: float in [-1.0, 1.0]:
-		Kit.add_box(m, Vector3(rake, 0.07, 0.5), Vector3(x + s * half / 2.0, (base + apex) / 2.0 + 0.04, face + 0.25), marble, 0, Vector3(0, 0, -s * slope))
+	var k := (apex - base) / half
+	var hv := 0.035 / cos(slope)   # (half its thickness, upright)
+	var ends := half + 0.06 * cos(slope)   # (6 cm past the triangle's corners, along the slope)
+	var y_end := base + (half - ends) * k + 0.04
+	var y_top := apex + 0.04
+	Facade._slab(m, PackedVector2Array([Vector2(x - ends, y_end - hv), Vector2(x, y_top - hv), Vector2(x + ends, y_end - hv),
+		Vector2(x + ends, y_end + hv), Vector2(x, y_top + hv), Vector2(x - ends, y_end + hv)]), face + 0.002, face + 0.5, marble)
 	Kit.vis_layers = before
 
 

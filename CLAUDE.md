@@ -20,7 +20,10 @@ GitHub account you're using is his.
 
 - **What**: a multiplayer social VR mansion for Meta Quest 3. Friends join with a room code and
   get voice chat, avatars with skinned hands (controllers or bare-hand tracking: pinch,
-  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu), a jump on A/X (onto the bars,
+  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu
+  (Settings > Hand menu turns it off: then only a controller opens it); a laser from the index
+  finger, which also carries the menu by its bar; Settings > Range grab flies a thing you aim at
+  into your hand), a jump on A/X (onto the bars,
   tables, loungers and cornhole boards, over the balcony's railing, into the pool, out by its
   ladder), games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
@@ -31,8 +34,8 @@ GitHub account you're using is his.
   and nine skies to
   pick from on the patio (or from a panel in the upstairs hallway).
 - **Stack**: Godot 4.7.2 (GDScript), OpenXR plus the Meta vendors plugin, mobile renderer, Jolt.
-  Everything is generated in code except the bartender, the hot tub guests, the hands and the
-  sky panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
+  Everything is generated in code except the bartender, the hot tub guests, the secret room's
+  guest, the hands and the sky panoramas (all in `models/`, see CREDITS.md). The relay is a Cloudflare Worker in `server/`.
 - **Code layout**: the scripts are in `src/` by part: `core/` (main, kit, net, voice,
   room_cull), `player/`, `ui/`, `debug/`, `house/`, `hangout/`, `characters/`, `games/` and
   `games/arcade/` (docs/HANDOFF.md section 2 lists every file). Scripts preload each other by
@@ -51,7 +54,7 @@ GitHub account you're using is his.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `249 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `269 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
@@ -59,7 +62,7 @@ GitHub account you're using is his.
   "OpenXR was requested but failed to start" alert on the owner's screen.
 - In the headset, menu > Debug has a refresh rate choice (72/90/120 Hz, not saved), a performance monitor (fps, draw calls, CPU/GPU ms, render
   size, a 10 s graph) and switches that turn costly things off on that headset only (fires,
-  smoke, lights, guests, splashes, facade detail, MSAA off/2x/4x/8x...; `debug.gd`, `perf_overlay.gd`,
+  smoke, lights, guests, splashes, facade and cellar detail, MSAA off/2x/4x/8x...; `debug.gd`, `perf_overlay.gd`,
   docs/HANDOFF.md section 5).
   They hide things with `visibility_range_begin` and light distance fade, never `layers` or
   `visible`; give a new costly feature a switch (a group or list `debug.gd` reads).
@@ -67,6 +70,8 @@ GitHub account you're using is his.
   obj, "PROP", lo, hi, step)` (a float var), to tune on the headset without rebuilding; not
   saved, the owner reads the values off the page; it scrolls, and its bar underneath moves the
   menu (`tune.gd`, docs/HANDOFF.md section 5). Once a value is set, make it a const again.
+  For many rows, `main.tune.use_panel(obj, "Name")` first sends obj's rows to a big movable
+  panel of their own (`tune_panel.gd`), opened with `main.toggle_tune_panel("Name")`.
 - Debug start spot and hot tub guests: `local.env` (git ignores it; copy `local.env.example`).
   The APK packs it, so rebuild after changing it. See docs/HANDOFF.md section 4.
 - `tools/` (the Godot exes) isn't in git. Setup is in docs/HANDOFF.md section 3.

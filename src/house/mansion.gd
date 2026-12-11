@@ -24,6 +24,8 @@ const HotTub := preload("res://src/hangout/hot_tub.gd")
 const Facade := preload("res://src/house/facade.gd")
 const Upstairs := preload("res://src/house/upstairs.gd")
 const DiveTower := preload("res://src/hangout/dive_tower.gd")
+const SecretCellar := preload("res://src/house/secret_cellar.gd")
+const SecretDesk := preload("res://src/house/secret_desk.gd")
 
 const NAME := "SAM AND DEAN WORLDWIDE"
 const WALL_T := 0.2
@@ -48,6 +50,8 @@ const PATIO_GAP := 2.2   # half-width of the opening from the patio down to the 
 ## The opening behind the lounge's middle bookshelf into the secret room: (centre x, width,
 ## height). The bookshelf (secret_room.gd) covers it, with 5 cm to spare each side.
 const SECRET_DOOR := Vector3(-16.8, 1.9, 2.95)
+## How far the secret room's marble goes before it repeats (m).
+const SECRET_MARBLE := 3.5
 ## The lounge's three bookshelves stand at x -19, -16.8 (the secret door) and -14.6, z -6.55.
 const SHELF_X := [-19.0, -16.8, -14.6]
 const SHELF_Z := -6.55
@@ -165,10 +169,17 @@ var pool_blocker: StaticBody3D
 ## The diving tower's two ladders (DiveTower.Ladder: the patio to the 6 ft deck, the deck to the
 ## 20 ft platform).
 var ladders: Array = []
-## The facade's carving, which "Facade detail" off hides: its merged marble and accent meshes
+## The facade's carving, which "Facade, cellar" off hides: its merged marble and accent meshes
 ## (columns, pilasters, mouldings, cornices, the pediment, the fan over the door) and the
 ## balusters (roof, balcony, niches), leaving the flat stone skin with its arches and the doorway.
 var facade_detail: Array = []
+## The secret room's books and bottles (secret_cellar.gd), which the same switch hides.
+var cellar_detail: Array = []
+## The secret room's glass desk (secret_desk.gd), for its guest's draw order (secret_guest.gd).
+var secret_desk: MeshInstance3D
+## The cellar's secret bottle (secret_cellar.gd), which turns to change the guest's outfit
+## (secret_room.gd).
+var secret_bottle: MeshInstance3D
 ## The Debug page's "Live art" off: every artwork shows its baked still, even in its room.
 var art_still := false
 var _t := 0.0
@@ -1309,10 +1320,13 @@ func _lounge() -> void:
 ## games room's bar wall (secret_room.gd builds the bookshelf door and its book). The lounge's
 ## wall and this room's own both have the opening (SECRET_DOOR), and a wooden lining 1 cm proud
 ## of both hides their cut ends. Everything here is on its own visual layer, VIS_SECRET, lit only
-## by its own lamp: no light shows through the walls either way. Empty for now.
+## by its own lamp: no light shows through the walls either way. Its guest is secret_guest.gd
+## (made by secret_room.gd); its library and wine cellar walls are secret_cellar.gd.
 func _secret_room() -> void:
 	Kit.vis_layers = Kit.VIS_SECRET
-	var floor_m := Kit.tmat(Color("5a3a26"), "planks", 0.5, 0.45)
+	# One continuous slab of white marble with gold veins (Kit.tex("marble"), seamless, a repeat
+	# every SECRET_MARBLE m).
+	var floor_m := Kit.tmat(Color.WHITE, "marble", 1.0 / SECRET_MARBLE, 0.15)
 	var wall := Kit.tmat(Color("2f4a3c"), "plaster", 0.5, 0.9)
 	var ceiling := Kit.mat(Color("2a2420"), 0.9)
 	var panel := Kit.tmat(Color("3a2418"), "planks", 1.0, 0.5)
@@ -1322,6 +1336,14 @@ func _secret_room() -> void:
 	# The opening through both walls (z -7.2 to -6.8): jambs and a head, from 1.2 cm proud of this
 	# room's wall to 3 mm short of the lounge's face (the bookshelf's back covers that end).
 	var d: Vector3 = SECRET_DOOR
+	# Its floor runs on through the opening to the bookshelf: the lounge's floor stops at z -7, in
+	# the middle of the walls, and from in here with the bookshelf shut the lounge isn't drawn
+	# (room_cull), so the ground showed through there. A strip of this marble, 2 mm proud (no
+	# face in the same plane as either floor), from this room's wall face (its edge a threshold
+	# there) to the lounge's, between the jambs: its middle is just in this room (z < -7), so it
+	# merges into this floor and is culled with it.
+	var sill := Vector2(-7.215, -6.8)
+	_s(Kit.add_box(self, Vector3(d.y, 0.01, sill.y - sill.x), Vector3(d.x, 0.002 - 0.005, (sill.x + sill.y) / 2.0), floor_m))
 	var depth := 0.409
 	var zc := -7.212 + depth / 2.0
 	for sx: float in [-1.0, 1.0]:
@@ -1338,6 +1360,12 @@ func _secret_room() -> void:
 	Kit.add_cylinder(self, 0.22, 0.24, lamp + Vector3(0, -0.64, 0), Kit.mat(Color(1.0, 0.85, 0.6), 0.9, 0.0, 1.5), 0, 0.09, 20)
 	var light := Kit.omni(self, lamp + Vector3(0, -0.85, 0), Color(1.0, 0.82, 0.6), 1.3, 9.0)
 	light.light_cull_mask = Kit.VIS_SECRET
+	# A library on the west wall, a wine and whisky cellar on the east.
+	cellar_detail = SecretCellar.build(self, _wood(Color("4a2c1b"), 0.5), brass)
+	secret_bottle = cellar_detail[2]   # (the books, the bottles, the secret bottle)
+	# A glass reception desk out from the cellar, the guest behind it.
+	secret_desk = SecretDesk.build(self)
+	cellar_detail.append(secret_desk)
 	Kit.vis_layers = Kit.VIS_INDOOR
 
 

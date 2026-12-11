@@ -77,6 +77,9 @@ class Prop extends RigidBody3D:
 	var scored := true
 	var cheers_at := 0.0
 	var half_size := Vector3.ZERO   # grabbed anywhere in this box round its origin (the book)
+	## Settings > Range grab may fly it to a hand from afar (not the secret book: its glow would
+	## give it away).
+	var range_grab := true
 
 	func grab_distance(p: Vector3) -> float:
 		if gone_until > 0.0:
@@ -499,6 +502,7 @@ func _make(kind: String, home: Transform3D, extra: Variant) -> void:
 	b.game = self
 	b.index = props.size()
 	b.kind = kind
+	b.range_grab = kind != "book"
 	b.home = home
 	b.collision_layer = Kit.LAYER_BALL
 	b.collision_mask = Kit.LAYER_STRUCTURE | Kit.LAYER_FURNITURE | Kit.LAYER_BALL

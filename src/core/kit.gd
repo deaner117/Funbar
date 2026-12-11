@@ -595,7 +595,8 @@ static func soft_texture() -> Texture2D:
 
 
 ## Greyscale detail textures that tint a material's colour. Kinds: planks, tiles, pavers,
-## grain, bricks, ashlar, plaster, carpet, fabric, grass, bark.
+## grain, bricks, ashlar, plaster, carpet, fabric, grass, bark; and "marble", in colour (white
+## with gold veins, _marble: use it with a white material).
 static func tex(kind: String) -> Texture2D:
 	if _texs.has(kind):
 		return _texs[kind]
@@ -604,6 +605,10 @@ static func tex(kind: String) -> Texture2D:
 		"planks", "tiles", "pavers", "grain", "bricks", "ashlar":
 			# Mipmaps, or the patterns shimmer and stair-step in the distance.
 			var img := _pattern(kind)
+			img.generate_mipmaps()
+			t = ImageTexture.create_from_image(img)
+		"marble":
+			var img := _marble()
 			img.generate_mipmaps()
 			t = ImageTexture.create_from_image(img)
 		_:
@@ -640,6 +645,104 @@ static func tex(kind: String) -> Texture2D:
 			t = nt
 	_texs[kind] = t
 	return t
+
+
+
+## A white marble with gold veins (the secret room's floor), in colour (use it with a white
+## material): MARBLE_SIZE px a side, seamless (one continuous slab, no joints). Made once (about 1 s on a PC) and kept in MARBLE_CACHE; later runs load that. Change
+## MARBLE_CACHE's name when you change how it's made.
+## The veins are where a warped noise crosses its middle (natural, branching lines), their width
+## measured in pixels from the noise's slope; the main ones from a noise stretched 2:1, so they
+## flow one way down the slabs, fading and swelling; finer ones wander between them; soft grey
+## clouds and halos round the main veins.
+const MARBLE_SIZE := 1024
+const MARBLE_CACHE := "user://marble_gold_v2.png"
+const MARBLE_BASE := Color("f4f0e8")
+const MARBLE_GOLD := Color(0.80, 0.61, 0.25)
+const MARBLE_GREY := Color(0.78, 0.76, 0.72)
+
+
+static func _marble() -> Image:
+	if FileAccess.file_exists(MARBLE_CACHE):
+		var img := Image.load_from_file(MARBLE_CACHE)
+		if img != null and img.get_width() == MARBLE_SIZE:
+			img.convert(Image.FORMAT_RGB8)
+			return img
+	var t0 := Time.get_ticks_msec()
+	var img := _marble_make(MARBLE_SIZE)
+	img.save_png(MARBLE_CACHE)
+	print("Kit: marble made in %d ms" % (Time.get_ticks_msec() - t0))
+	return img
+
+
+## A seamless noise made w x h and enlarged (as floats: smooth in between, where an 8-bit
+## image's steps made the veins' edges stripy) to size x size; 0 to 1.
+static func _marble_noise(seed: int, freq: float, oct: int, warp: float, w: int, h: int, size: int) -> PackedFloat32Array:
+	var n := FastNoiseLite.new()
+	n.seed = seed
+	n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	n.frequency = freq
+	n.fractal_type = FastNoiseLite.FRACTAL_FBM
+	n.fractal_octaves = oct
+	if warp > 0.0:
+		n.domain_warp_enabled = true
+		n.domain_warp_type = FastNoiseLite.DOMAIN_WARP_SIMPLEX
+		n.domain_warp_amplitude = warp
+		n.domain_warp_frequency = freq * 0.7
+		n.domain_warp_fractal_type = FastNoiseLite.DOMAIN_WARP_FRACTAL_PROGRESSIVE
+		n.domain_warp_fractal_octaves = 2
+	var img := n.get_seamless_image(w, h, false, false, 0.1, true)
+	img.convert(Image.FORMAT_RF)
+	img.resize(size, size, Image.INTERPOLATE_CUBIC)
+	return img.get_data().to_float32_array()
+
+
+static func _marble_make(size: int) -> Image:
+	var q := size / 4
+	var a := _marble_noise(7, 2.0 / q, 5, q * 0.09, q, q / 2, size)   # the main veins (stretched)
+	var b := _marble_noise(23, 3.0 / q, 4, q * 0.05, q, q, size)      # the finer veins
+	var c := _marble_noise(5, 2.5 / q, 3, 0.0, q, q, size)            # vein widths, clouds
+	# Lookups by c (0 to 255): main and fine veins' half-widths (px), the clouds' grey, and how
+	# strong the main veins are there (they fade out in places).
+	var wa := PackedFloat32Array()
+	var wb := PackedFloat32Array()
+	var cl := PackedFloat32Array()
+	var fa := PackedFloat32Array()
+	for i in 256:
+		var v := i / 255.0
+		wa.append(lerpf(0.3, 3.0, pow(smoothstep(0.25, 0.9, v), 1.4)))
+		wb.append(lerpf(0.1, 1.3, smoothstep(0.4, 0.9, v)))
+		cl.append(0.22 * smoothstep(0.35, 0.9, v))
+		fa.append(lerpf(0.25, 1.0, smoothstep(0.2, 0.6, v)))
+	var base := MARBLE_BASE
+	var gold := MARBLE_GOLD
+	var grey := MARBLE_GREY
+	var px := PackedByteArray()
+	px.resize(size * size * 3)
+	var m := size - 1
+	var i := 0
+	for y in size:
+		var dn := ((y + 1) & m) * size
+		var row := y * size
+		for x in size:
+			var xr := row + ((x + 1) & m)
+			var ci := int(c[i] * 255.0)
+			# px from the middle of a main vein: the noise's distance from 0.5 over its slope.
+			var va := a[i]
+			var da := absf(va - 0.5) / (absf(a[dn + x] - va) + absf(a[xr] - va) + 0.0005)
+			var w := wa[ci]
+			var g := clampf((w - da) / 1.6 + 0.5, 0.0, 1.0) * fa[ci]
+			var halo := clampf(1.0 - da / (w * 4.0 + 5.0), 0.0, 1.0) * 0.3
+			var vb := b[i]
+			var db := absf(vb - 0.5) / (absf(b[dn + x] - vb) + absf(b[xr] - vb) + 0.0005)
+			var g2 := clampf((wb[255 - ci] - db) / 1.2 + 0.5, 0.0, 1.0) * 0.6
+			var k := maxf(cl[ci], halo)
+			var gg := maxf(g, g2)
+			px[i * 3] = int(((base.r + (grey.r - base.r) * k) * (1.0 - gg) + gold.r * gg) * 255.0)
+			px[i * 3 + 1] = int(((base.g + (grey.g - base.g) * k) * (1.0 - gg) + gold.g * gg) * 255.0)
+			px[i * 3 + 2] = int(((base.b + (grey.b - base.b) * k) * (1.0 - gg) + gold.b * gg) * 255.0)
+			i += 1
+	return Image.create_from_data(size, size, false, Image.FORMAT_RGB8, px)
 
 
 static func _pattern(kind: String) -> Image:
