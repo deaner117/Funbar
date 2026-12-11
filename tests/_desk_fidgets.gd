@@ -102,6 +102,7 @@ func _restore() -> void:
 func _make() -> void:
 	var guest: Node = m.modules["sr"].guest
 	p = guest.poser
+	p.own_axes = false   # (its turns are about her axes, as when they were made)
 	an = guest.anim
 	p.pause()
 	g = p._sk.global_transform

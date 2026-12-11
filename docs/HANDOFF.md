@@ -2060,8 +2060,9 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
    - **Controls** (section "Guest pose", at the top of the page): Play / pause; Save key frame;
      "Part to move" (29 parts: whole body, pelvis, waist, chest, upper chest, neck, head, jaw,
      eyes, and each side's collarbone, upper arm, forearm, hand, fingers, thumb, thigh, calf,
-     foot, toes); Bend, Turn and Tilt (degrees about her own x, y and z as she stands, from the
-     paused pose); Load next (the saved key frames in turn); Reset pose; Body up, ahead and
+     foot, toes); Bend, Turn and Tilt (degrees from the paused pose: on her body, head and jaw
+     about her own x, y and z as she stands; on her arms and legs about their own axes, see
+     "Own axes" in item 56); Load next (the saved key frames in turn); Reset pose; Body up, ahead and
      left (moves her hips, so the legs too: to crouch, bend her legs as well).
    - **How**: paused, her clip doesn't advance (the AnimationPlayer is advanced by hand), so
      bones set from code stay. A part's rotation is applied in her frame with each bone's
@@ -2651,6 +2652,25 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      owner's case: the right hand at Turn 118, Tilt 159 (key frame 15) is far past the wrist's
      range (75 to 85 degrees one way, 30 the other, 60 of twist), so Bend and Tilt only twist it
      about the forearm, as Turn does the other way: the grey lines lie along the green one.
+   - **Own axes for arms and legs** (owner, 2026-12-10: to get a hand to turn as expected they had
+     to push Bend far over first): the sliders were about her body's x, y and z, so what each did
+     to a joint changed with where the limb pointed (a hanging hand: Turn twisted it; a hand
+     ahead on the desk: Turn swung it side to side, the wrist's smallest range). Her
+     collarbones, upper arms, forearms, hands, thighs, calves, feet and toes (`OWN_AXES`) now
+     turn about their own axes as paused, the ones their joint limits use (`_own`, set up in
+     `_setup_limits` from each limit's front e1 and side e2, or a hinge's bend and lean, in the
+     bone's own frame; `_own_axes`, `_turn_of`): Bend swings it toward its front (a hand toward
+     its palm, an arm or thigh forward, an elbow or knee bending, a foot or toes up), Tilt
+     sideways (a hand toward its thumb, an arm or leg out from her side), Turn twists it along
+     its length. Bend and Tilt are one swing (their sum as a rotation vector, so neither changes
+     the other's way), after the twist. Left and right mirror (the twist's axis points back up
+     the limb on one side; the axis lines draw it down the limb anyway, the curved arrow the
+     right way). Her body, head, jaw, eyes and breasts keep the YXZ Euler turn. 0 is still her
+     pose as paused or loaded, and saved key frames keep their pose, so nothing saved changes.
+     `tests/_desk_fidgets.gd` sets `own_axes = false` (its turns were made about her axes), so
+     the desk fidgets come out the same. A scratch test: every arm and leg slider at +6 degrees
+     from her clip swings the part toward its front or side or twists it in place (6.0 degrees,
+     0.0 off its drawn line), and Tilt still swings sideways after Bend 30.
    - **Breasts left lifted after a fidget** (owner, 2026-12-10): her clip turns and moves neither
      breast bone nor its rib root (`CC_Base_*_Breast`, `*_RibsTwist`), so they stay as last
      set. "Play it" while paused in a pose with her breasts changed: the way back put them where

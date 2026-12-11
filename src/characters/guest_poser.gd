@@ -5,16 +5,24 @@ extends Node
 ## - "Play / pause" stops her clip where she is (moving any pose slider does too) and starts it
 ##   again. Playing drops the pose's changes (save it first).
 ## - "Part to move" picks a part of her (a bone, or a few that move together, as her fingers),
-##   and "Bend", "Turn" and "Tilt" rotate it about her own axes (as she stands: x to her left,
-##   y up, z ahead), by degrees from where her paused clip had it. Children go with it.
+##   and "Bend", "Turn" and "Tilt" rotate it, by degrees from where her paused clip (or the key
+##   frame loaded) had it; children go with it. 0 is always that pose.
+##   On her body, head and breasts they turn about her own axes (as she stands: x to her left,
+##   y up, z ahead), one turn made in a fixed order (Godot's Euler YXZ: Tilt, then Bend, then
+##   Turn), so only Turn's axis is always straight up: Bend's turns with Turn, and Tilt's with
+##   Turn and Bend (at Bend +-90 Tilt's lines up with Turn's, and the two do the same).
+##   Her arms and legs (collarbone, upper arm, forearm, hand, thigh, calf, foot, toes) turn about
+##   their own axes as paused instead (OWN_AXES, _own_axes), the ones their joint limits use, so
+##   each slider always does the same to the joint wherever the limb points: Bend swings it
+##   toward its front (a hand toward its palm, an arm or thigh forward, an elbow or knee bending,
+##   a foot or toes up), Tilt swings it sideways (a hand toward its thumb, an arm or leg out
+##   from her side), Turn twists it along its length. Bend and Tilt are one swing (their sum, so
+##   neither changes the other's way), then Turn. Left and right mirror each other.
 ##   "Axis lines" shows which way each turns the part picked while she's paused (_update_axes):
 ##   from its joint, a line along the axis each slider turns it about now (Bend red, Turn green,
-##   Tilt blue) with a curved arrow round it the way a positive value turns. The three are one
-##   turn made in a fixed order (Godot's Euler YXZ: Tilt, then Bend, then Turn), so only Turn's
-##   axis is always straight up: Bend's turns with Turn, and Tilt's with Turn and Bend (at Bend
-##   +-90 Tilt's lines up with Turn's, and the two do the same). A line is dim where its joint's
-##   limits stop a positive turn (pushed past a wrist's range, Turn and Tilt only slide the hand
-##   along its edge, so they look alike there).
+##   Tilt blue) with a curved arrow round it the way a positive value turns. A line is dim where
+##   its joint's limits stop a positive turn (pushed past a joint's range, a slider only slides
+##   the part along its edge).
 ## - Hands, fingers and thumbs: "Curl" bends them toward the palm (each finger's three joints
 ##   together, the last a little less; on a hand, the wrist toward the palm) and "Spread" swings
 ##   them sideways in the palm's plane (on "fingers" they fan out about the middle finger,
@@ -142,6 +150,8 @@ const LIMITS := {
 	"*_Foot": ["ball", Vector3(0, 1, 0), Vector3(1, 0, 0), [25, 45, 25, 25], 40, Vector3.ZERO],
 	"*_ToeBase": ["ball", Vector3(0, 1, 0), Vector3(1, 0, 0), [40, 35, 20, 20], 25, Vector3.ZERO],
 }
+## The joints whose Bend, Turn and Tilt are about their own axes (her arms and legs), not hers.
+const OWN_AXES := ["*_Clavicle", "*_Upperarm", "*_Forearm", "*_Hand", "*_Thigh", "*_Calf", "*_Foot", "*_ToeBase"]
 ## The parts there are to move: [name, its bones (without the model's numeric suffix)].
 const FINGERS := ["Index1", "Index2", "Index3", "Mid1", "Mid2", "Mid3", "Ring1", "Ring2", "Ring3",
 	"Pinky1", "Pinky2", "Pinky3"]
@@ -176,7 +186,7 @@ var _hip := -1
 var _rot: Array[Quaternion] = []
 var _pos: Array[Vector3] = []
 var _glob: Array[Basis] = []
-var _off := {}          # part -> Vector3 (degrees about her x, y and z)
+var _off := {}          # part -> Vector3 (degrees: Bend, Turn, Tilt; see _turn_of)
 var _scl: Array[Vector3] = []
 var _mov := {}          # part -> Vector3 (cm along her x, y and z; hands, feet, forearms, calves)
 var _fing := {}         # part -> Vector2 (deg: curl toward the palm, spread; hands, fingers, thumbs)
@@ -222,6 +232,12 @@ var _b_out: Array[Vector3] = []
 ## Each limited joint: bone, its kind and ranges, set up from LIMITS (_setup_limits).
 var _lims: Array[Dictionary] = []
 var _lim_of := {}       # bone -> index in _lims
+## Her arms' and legs' own axes (OWN_AXES), in each bone's own frame: [toward its front (Bend),
+## sideways (Tilt), along it the way Turn twists, along it toward its child].
+var _own := {}
+## Arms and legs turn about their own axes (false: her body's, as the desk fidgets were made;
+## tests/_desk_fidgets.gd sets it).
+var own_axes := true
 ## Her limbs, for Move on a hand, foot, elbow or knee: [upper, lower, end bone, end's part,
 ## middle's part, side (1 left, -1 right), leg], and each one's elbow or knee axis (in its upper
 ## bone's frame, from the last pose it was bent in).
@@ -301,9 +317,9 @@ func setup(sk: Skeleton3D, ap: AnimationPlayer, main: Node) -> void:
 	t.add_action(SECTION, "Her clip", self, "toggle", [], "Play / pause", true)
 	t.add_action(SECTION, _save_label(), self, "save_key", [], "Save key frame", true)
 	t.add_choice(SECTION, "Part to move", self, "part", _names, true)
-	t.add(SECTION, "Bend (about x, the red line; deg)", self, "bend", -180.0, 180.0, 1.0, true)
-	t.add(SECTION, "Turn (about y, the green line; deg)", self, "turn", -180.0, 180.0, 1.0, true)
-	t.add(SECTION, "Tilt (about z, the blue line; deg)", self, "tilt", -180.0, 180.0, 1.0, true)
+	t.add(SECTION, "Bend (the red line; arms, legs: toward the front, palm; deg)", self, "bend", -180.0, 180.0, 1.0, true)
+	t.add(SECTION, "Turn (the green line; arms, legs: twist; deg)", self, "turn", -180.0, 180.0, 1.0, true)
+	t.add(SECTION, "Tilt (the blue line; arms, legs: sideways; deg)", self, "tilt", -180.0, 180.0, 1.0, true)
 	t.add(SECTION, "Axis lines on the part, paused (1 on)", self, "axis_lines", 0.0, 1.0, 1.0, true)
 	t.add(SECTION, "Curl toward the palm (hand, fingers, thumb; deg)", self, "curl", -30.0, 100.0, 1.0, true)
 	t.add(SECTION, "Spread sideways (hand, fingers, thumb; deg)", self, "spread", -30.0, 30.0, 1.0, true)
@@ -674,7 +690,7 @@ static func _frame(a: Vector3, b: Vector3) -> Basis:
 ## offset times its old one, with its parent as it was (so a moved parent carries it along).
 func _apply_part(part: int) -> void:
 	var o: Vector3 = _off.get(part, Vector3.ZERO) * (PI / 180.0)
-	var q := Quaternion.from_euler(o)
+	var q := _turn_of(part, o)
 	if _breast.has(_bones[part][0]):
 		# (A breast tips BREAST_TURN at most.)
 		var ang := wrapf(q.get_angle(), -PI, PI)
@@ -688,6 +704,48 @@ func _apply_part(part: int) -> void:
 		var p := _sk.get_bone_parent(b)
 		var pq := _glob[p].get_rotation_quaternion() if p >= 0 else Quaternion.IDENTITY
 		_sk.set_bone_pose_rotation(b, (pq.inverse() * q * pq * _rot[b]).normalized())
+
+
+## The part's own axes as paused (skeleton space), if it turns about them (an arm or leg):
+## [front, side, twist, along it]; else empty.
+func _own_axes(part: int) -> Array:
+	if not own_axes or part < 0 or part >= _bones.size() or _bones[part].size() != 1:
+		return []
+	var b: int = _bones[part][0]
+	if not _own.has(b) or b >= _glob.size():
+		return []
+	var gq := _glob[b].get_rotation_quaternion()
+	var l: Array = _own[b]
+	return [gq * (l[0] as Vector3), gq * (l[1] as Vector3), gq * (l[2] as Vector3), gq * (l[3] as Vector3)]
+
+
+## A part's turn (skeleton space) from its Bend, Turn and Tilt (o, radians): her body's YXZ
+## Euler turn, or on an arm or leg a swing toward its front (Bend) and side (Tilt) at once,
+## after a twist along it (Turn).
+func _turn_of(part: int, o: Vector3) -> Quaternion:
+	var ax := _own_axes(part)
+	if ax.is_empty():
+		return Quaternion.from_euler(o)
+	return _swing(ax, o) * Quaternion(ax[2], o.y)
+
+
+## The swing of an arm's or leg's turn: its line toward its front by o.x and its side by o.z.
+static func _swing(ax: Array, o: Vector3) -> Quaternion:
+	var t: Vector3 = ax[3]
+	var v := t.cross(ax[0]).normalized() * o.x + t.cross(ax[1]).normalized() * o.z
+	return Quaternion(v / v.length(), v.length()) if v.length() > 1e-6 else Quaternion.IDENTITY
+
+
+## Each slider's axis now (skeleton space, Bend, Turn, Tilt) for the part at o (radians).
+func _slider_axes(part: int, o: Vector3) -> Array:
+	var ax := _own_axes(part)
+	if ax.is_empty():
+		# Euler YXZ is the turn Y * X * Z: Turn's is y, Bend's x turned by Turn, Tilt's z turned
+		# by Turn and Bend.
+		var qy := Quaternion(Vector3.UP, o.y)
+		return [qy * Vector3.RIGHT, Vector3.UP, qy * Quaternion(Vector3.RIGHT, o.x) * Vector3.BACK]
+	var t: Vector3 = ax[3]
+	return [t.cross(ax[0]).normalized(), _swing(ax, o) * (ax[2] as Vector3), t.cross(ax[1]).normalized()]
 
 
 func _apply_body() -> void:
@@ -820,11 +878,7 @@ func _update_axes(shown: bool) -> void:
 		return
 	_axes_at = [_part, o, piv, g.basis]
 	_axes.visible = true
-	# Each slider's axis now (skeleton space): Euler YXZ is the turn Y * X * Z, so Turn's is y,
-	# Bend's x turned by Turn, Tilt's z turned by Turn and Bend.
-	var qy := Quaternion(Vector3.UP, o.y)
-	var qx := Quaternion(Vector3.RIGHT, o.x)
-	var axes := [qy * Vector3.RIGHT, Vector3.UP, qy * qx * Vector3.BACK]
+	var axes := _slider_axes(_part, o)   # (each slider's axis now, skeleton space)
 	var big := 0.0
 	for c in _sk.get_bone_children(b):
 		big = maxf(big, (g * _sk.get_bone_global_pose(c).origin).distance_to(piv))
@@ -837,20 +891,25 @@ func _update_axes(shown: bool) -> void:
 		axes[i] = fr[1]   # (where its limits take it, the way it does turn it)
 	_axes_im.clear_surfaces()
 	_axes_im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	# (An arm's or leg's twist mirrors left to right, so on one side its axis points back up
+	# it: drawn down the limb all the same, its curved arrow still the way it turns.)
+	var own := _own_axes(_part)
+	var twist_back := not own.is_empty() and (own[2] as Vector3).dot(own[3]) < 0.0
 	for i in 3:
 		var a: Vector3 = (gq * (axes[i] as Vector3)).normalized()
+		var d := -a if i == 1 and twist_back else a   # (the way the line is drawn)
 		var col: Color = AXIS_COLORS[i]
 		if _axes_free[i] < 0.5:
 			col = col.lerp(Color(0.6, 0.6, 0.6), AXIS_DIM)
-		var tip := piv + a * l
+		var tip := piv + d * l
 		_axes_seg(piv, tip, w, col)
 		# Its arrowhead.
 		var u := a.cross(Vector3.UP if absf(a.y) < 0.9 else Vector3.RIGHT).normalized()
-		_axes_seg(tip, tip - a * l * 0.12 + u * l * 0.06, w, col)
-		_axes_seg(tip, tip - a * l * 0.12 - u * l * 0.06, w, col)
-		# The way a positive value turns: round it, from u toward a x u, three quarters of a turn.
+		_axes_seg(tip, tip - d * l * 0.12 + u * l * 0.06, w, col)
+		_axes_seg(tip, tip - d * l * 0.12 - u * l * 0.06, w, col)
+		# The way a positive value turns: round a, from u toward a x u, three quarters of a turn.
 		var v := a.cross(u)
-		var c := piv + a * l * 0.7
+		var c := piv + d * l * 0.7
 		var r := l * 0.13
 		var last := c + u * r
 		for k in range(1, 19):
@@ -1331,6 +1390,19 @@ func _setup_limits() -> void:
 				var r: Array = spec[2]
 				L.merge({"hinge": true, "k": k, "lims": [straight + deg_to_rad(r[0]), straight + deg_to_rad(r[1])],
 					"lean": deg_to_rad(spec[4])})
+			if key in OWN_AXES:
+				# Its front (e1; a hinge's, the way it bends) and side (e2; a hinge's, its lean,
+				# mirrored on the right), at rest, into its own frame.
+				var d1: Vector3
+				var d2: Vector3
+				if L.hinge:
+					d1 = (L.k as Vector3).cross(t0).normalized()
+					d2 = (L.k as Vector3) * (-1.0 if side == "R" else 1.0)
+				else:
+					d1 = L.e1
+					d2 = L.e2
+				var gi := grest.inverse()
+				_own[b] = [gi * d1, gi * d2, gi * d1.cross(d2).normalized(), L.a]
 			_lim_of[b] = _lims.size()
 			_lims.append(L)
 
