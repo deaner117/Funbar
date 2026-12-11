@@ -2930,8 +2930,9 @@ up a free thing the hand aims at and flies it in.
      fidgets barely change (they mostly stay under the limit).
    - Shot `secret_fidget_hops` (the top of the first hop).
    - The owner then reworked it on the headset (4.77 s, smaller hops); that bake was copied in
-     the same day and is in `OWNERS` (its feet at most 4 mm under where she stood; the
-     jiggle still reaches its limit).
+     the same day and is in `OWNERS`. Rebaked again by the owner on 2026-12-11 (1.97 s, 4 key
+     frames, 7 steps) and copied in: its feet at most 4 mm under where she stood, the jiggle
+     still reaching its limit.
 
 ---
 
