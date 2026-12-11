@@ -50,6 +50,8 @@ const PATIO_GAP := 2.2   # half-width of the opening from the patio down to the 
 ## The opening behind the lounge's middle bookshelf into the secret room: (centre x, width,
 ## height). The bookshelf (secret_room.gd) covers it, with 5 cm to spare each side.
 const SECRET_DOOR := Vector3(-16.8, 1.9, 2.95)
+## How far the secret room's marble goes before it repeats (m).
+const SECRET_MARBLE := 3.5
 ## The lounge's three bookshelves stand at x -19, -16.8 (the secret door) and -14.6, z -6.55.
 const SHELF_X := [-19.0, -16.8, -14.6]
 const SHELF_Z := -6.55
@@ -1322,7 +1324,9 @@ func _lounge() -> void:
 ## (made by secret_room.gd); its library and wine cellar walls are secret_cellar.gd.
 func _secret_room() -> void:
 	Kit.vis_layers = Kit.VIS_SECRET
-	var floor_m := Kit.tmat(Color("5a3a26"), "planks", 0.5, 0.45)
+	# One continuous slab of white marble with gold veins (Kit.tex("marble"), seamless, a repeat
+	# every SECRET_MARBLE m).
+	var floor_m := Kit.tmat(Color.WHITE, "marble", 1.0 / SECRET_MARBLE, 0.15)
 	var wall := Kit.tmat(Color("2f4a3c"), "plaster", 0.5, 0.9)
 	var ceiling := Kit.mat(Color("2a2420"), 0.9)
 	var panel := Kit.tmat(Color("3a2418"), "planks", 1.0, 0.5)
@@ -1332,6 +1336,14 @@ func _secret_room() -> void:
 	# The opening through both walls (z -7.2 to -6.8): jambs and a head, from 1.2 cm proud of this
 	# room's wall to 3 mm short of the lounge's face (the bookshelf's back covers that end).
 	var d: Vector3 = SECRET_DOOR
+	# Its floor runs on through the opening to the bookshelf: the lounge's floor stops at z -7, in
+	# the middle of the walls, and from in here with the bookshelf shut the lounge isn't drawn
+	# (room_cull), so the ground showed through there. A strip of this marble, 2 mm proud (no
+	# face in the same plane as either floor), from this room's wall face (its edge a threshold
+	# there) to the lounge's, between the jambs: its middle is just in this room (z < -7), so it
+	# merges into this floor and is culled with it.
+	var sill := Vector2(-7.215, -6.8)
+	_s(Kit.add_box(self, Vector3(d.y, 0.01, sill.y - sill.x), Vector3(d.x, 0.002 - 0.005, (sill.x + sill.y) / 2.0), floor_m))
 	var depth := 0.409
 	var zc := -7.212 + depth / 2.0
 	for sx: float in [-1.0, 1.0]:

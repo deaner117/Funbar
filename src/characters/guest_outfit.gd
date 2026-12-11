@@ -36,8 +36,9 @@ extends Node
 ## file into look and OTHER_OUTFITS. "Outfit back to the project's" drops the worn one's saved
 ## changes. Which one she wears isn't saved: she starts in the first.
 ##
-## Cost: 3 draw calls: the shirt and skirt in one see-through mesh (back faces culled, so one
-## layer of blending over her), the glasses' frame, and their lenses (faint, see-through).
+## Cost: 4 draw calls: the shirt and skirt in one see-through mesh, drawn twice (its inside, then
+## its outside: mostly one layer of blending over her, as the inside is mostly behind her), the
+## glasses' frame, and their lenses (faint, see-through).
 ## About 9,000 triangles, skinned on the GPU with the rest of her; a refit takes about 0.2 s
 ## on a worker thread (PC).
 
@@ -190,8 +191,11 @@ const ARM_R := 0.045
 ## Which garment a vertex is (the vertex colour's green); its shading is the red.
 const ID_SKIRT := 0.0
 const ID_SHIRT := 0.5
-## The see-through things draw in this order (render_priority): her lace, then the outfit and
-## the lenses, then her hair and lashes (secret_guest.gd sets hers).
+## The see-through things draw in this order (render_priority): the outfit's inside, her lace,
+## then the outfit (outside) and the lenses, then her hair and lashes (secret_guest.gd sets
+## hers). The inside first, so the outside goes over it (there's no depth between them) and the
+## lace shows inside the skirt.
+const INSIDE_PRIORITY := -1
 const UNDER_PRIORITY := 0
 const CLOTH_PRIORITY := 1
 const OVER_PRIORITY := 2
@@ -223,6 +227,9 @@ void fragment() {
 	open = mix(open, hole * hole, smoothstep(0.25, 0.6, aa));
 	float w = texture(weave, UV * 9.0).r * 0.6 + texture(weave, UV * 31.0).r * 0.4;
 	ALBEDO = (skirt ? skirt_col : shirt_col) * (0.85 + 0.2 * w) * COLOR.r;
+#ifdef INSIDE
+	ALBEDO *= 0.75;   // (the inside: in her shade)
+#endif
 	ALPHA = (skirt ? skirt_alpha : shirt_alpha) * (1.0 - open);
 	ROUGHNESS = 0.75;
 	METALLIC = 0.0;
@@ -236,6 +243,7 @@ var _cloth: MeshInstance3D
 var _frame: MeshInstance3D
 var _lens: MeshInstance3D
 var _cloth_mat: ShaderMaterial
+var _inside_mat: ShaderMaterial   # the same, its inside faces (_cloth_mat's next pass)
 var _frame_mat: StandardMaterial3D
 var _lens_mat: StandardMaterial3D
 var _dirty := false
@@ -287,6 +295,16 @@ func setup(sk: Skeleton3D, body: MeshInstance3D, now := false) -> void:
 	_cloth_mat.shader = sh
 	_cloth_mat.set_shader_parameter("weave", Kit.tex("fabric"))
 	_cloth_mat.render_priority = CLOTH_PRIORITY
+	# Its inside (seen down her neckline, up her hem, into a sleeve): back faces, a pass of its own
+	# drawn first and a little darker.
+	var ish := Shader.new()
+	ish.code = CLOTH_SHADER.replace("cull_back", "cull_front").replace("shader_type spatial;", "shader_type spatial;
+#define INSIDE")
+	_inside_mat = ShaderMaterial.new()
+	_inside_mat.shader = ish
+	_inside_mat.set_shader_parameter("weave", Kit.tex("fabric"))
+	_inside_mat.render_priority = INSIDE_PRIORITY
+	_cloth_mat.next_pass = _inside_mat
 	_cloth.material_override = _cloth_mat
 	_frame_mat = StandardMaterial3D.new()
 	_frame_mat.roughness = 0.3
@@ -439,14 +457,14 @@ func _exit_tree() -> void:
 
 func _colours() -> void:
 	var L := look
-	var m := _cloth_mat
-	m.set_shader_parameter("shirt_col", Color.from_hsv(L.shirt_h, L.shirt_s, L.shirt_v))
-	m.set_shader_parameter("skirt_col", Color.from_hsv(L.skirt_h, L.skirt_s, L.skirt_v))
-	m.set_shader_parameter("shirt_alpha", L.shirt_opacity)
-	m.set_shader_parameter("skirt_alpha", L.skirt_opacity)
-	m.set_shader_parameter("shirt_net", L.shirt_net)
-	m.set_shader_parameter("skirt_net", L.skirt_net)
-	m.set_shader_parameter("net_size", L.net_size)
+	for m: ShaderMaterial in [_cloth_mat, _inside_mat]:
+		m.set_shader_parameter("shirt_col", Color.from_hsv(L.shirt_h, L.shirt_s, L.shirt_v))
+		m.set_shader_parameter("skirt_col", Color.from_hsv(L.skirt_h, L.skirt_s, L.skirt_v))
+		m.set_shader_parameter("shirt_alpha", L.shirt_opacity)
+		m.set_shader_parameter("skirt_alpha", L.skirt_opacity)
+		m.set_shader_parameter("shirt_net", L.shirt_net)
+		m.set_shader_parameter("skirt_net", L.skirt_net)
+		m.set_shader_parameter("net_size", L.net_size)
 	_frame_mat.albedo_color = Color.from_hsv(L.frame_h, L.frame_s, L.frame_v)
 	_lens_mat.albedo_color = Color(0.75, 0.8, 0.85, L.lens_alpha)
 

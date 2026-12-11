@@ -194,6 +194,9 @@ src/characters/    The people who live here (all from models/, see CREDITS.md)
                    turns, a spin, a knee raise, each side), and walks with leg IK; her node
                    carries her travel; kept in user://guest_sequence.json; mirrored key
                    frames, fidgets she picks at random, and baking a sequence to an Animation
+  guest_look.gd    The secret room guest's eye contact: now and then, whatever she's doing, she
+                   looks at a player in the room (eyes first, then her head), breaking off if
+                   her animation turns her head away or down; a SkeletonModifier3D, run last
   gaze.gd          Where an NPC looks: newcomers first, then people, other guests and spots in
                    turn
 
@@ -1834,7 +1837,14 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      (On/Off, saved as `comfort/hand_moving`; `main.hand_moving`): off, `hand.gd` starts no
      pinch-drag, so bare hands no longer move or turn you (the owner kept moving by accident
      after setting the controllers down); pinching buttons, the menu and grabbing still work.
-     The mic's level bar moved up beside the voice chat buttons to make room. Next on the Tune
+     The mic's level bar moved up beside the voice chat buttons to make room. Later
+     (2026-12-10) **Settings > Hand menu** beside it (On/Off, `comfort/hand_menu`,
+     `main.hand_menu`): off, a bare hand can't open the menu (the left palm-up pinch is a plain
+     pinch, and `hand.gd` drops the headset's own hand menu gesture, which arrives as
+     `menu_button` while `hand_tracked`), so only a controller's menu button opens it; a hand can
+     still shut it (`_hand_menu_ok`). The owner kept opening it and changing settings by
+     accident. Settings' rows are 6 cm apart from right under the tabs (`SETTINGS_STEP`,
+     `SETTINGS_UNDER`) to fit the seventh. Next on the Tune
      page: the teal guest's smile, lips and suit, the red bather's bikini, the edge guest's
      hands, and the edge guest's eyes made clear (her `Eye_Shadows` veil black instead of near
      white). New screenshot view `tub_sitter_eyes` (as `tub_guest2_eyes`, for the edge guest).
@@ -2016,15 +2026,20 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      - **The fabric** is one see-through shader for both (vertex colour green says which):
        opacity and a diamond net (hole size, cells per metre, from none to fishnet; faded to
        its average where a cell is a pixel or two, so it doesn't shimmer), back faces culled
-       so it's one layer of blending over her. Her lace and hair are alpha-to-coverage, which
-       draws them with the see-through things, so `render_priority` orders them: lace, then
-       the outfit, then hair and lashes (else the lace drew over the skirt from behind).
+       so it's one layer of blending over her. Its inside (back faces) is a pass of its own
+       (`_inside_mat`, the outside's `next_pass`, 25% darker), added 2026-12-10: culled, the
+       fabric vanished wherever you saw its inside (down the neckline, up the hem). Her lace
+       and hair are alpha-to-coverage, which draws them with the see-through things, so
+       `render_priority` orders them: the outfit's inside, lace, the outfit, then hair and
+       lashes (else the lace drew over the skirt from behind; the inside goes first so the
+       outside covers it, as there's no depth between them, and the lace shows inside the
+       skirt). The glass desk's "behind her" priority is below them all.
      - **The glasses** ride her head bone alone; their temples follow the side of her head.
        Their lenses go from square to oval ("roundness": the outline's superellipse power) and
        the frame goes as far round them as "frame round lens" says (all, the top half
        browline-style, or rimless). The frame is its own opaque mesh, the lenses a faint
        see-through one.
-     3 draw calls, about 9,000 triangles. Every size, position, colour, opacity and net is on
+     4 draw calls (3 before the inside pass), about 9,000 triangles. Every size, position, colour, opacity and net is on
      the Tune page under "Guest outfit" (`look` and `TUNE`; on/off at 0/1); colours, opacity
      and net change at once, shapes refit on a `WorkerThreadPool` task (about 0.2 s on the PC)
      and swap in when done, so neither startup nor a slider hitches; `--shots` and tests dress
@@ -2774,6 +2789,52 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      a remote click turning ours, `sr_full`, the Tune row, the saving and Reset; the multiplayer
      test has two new checks (Alice twists it, Bob sees the outfit and his bottle turn; the Tune
      row back), not run yet. Shots of the bottle and the three outfits looked right.
+
+58. **Eye contact (2026-12-10, branch `secret-room-guest`)**: the owner wanted the secret room
+   guest to look at them more: now and then, even during her clip and fidgets, she meets a
+   player's eyes, and the look breaks if her animation turns her head away or tips it down.
+   - `guest_look.gd`, a SkeletonModifier3D on her skeleton, added after the poser's gravity so it
+     turns her final pose (and, like gravity, is never in a key frame or a bake). Every `GAP`
+     (0.5-1.5 s; first 2.5-7, the owner wanted her looking twice as often) it picks a player
+     whose head is in the secret room (`secret_guest._people_in_room`:
+     "me" and other players' avatar heads; "me" first `ME_FIRST` of the time) if her head, as
+     animated, faces within `START_TURN` (55 degrees) of them and tips down less than about 20
+     degrees, and holds it `HOLD` (2.5-4.5 s). Her neck turns 30% of the way (at most 0.3 rad),
+     her head 80% of the rest (at most 0.6), her eyes the rest (at most 0.4 each, each eye aimed
+     at the player's head on its own), the eyes fast (`EYE_RATE`) and the head after
+     (`HEAD_RATE`). Past `BREAK_TURN` (75 degrees) or about 25 degrees down it lets go and waits
+     for the next. Local only, like her clip: each headset picks for itself.
+   - Off while she's hidden, while her clip is still for screenshots and while she's paused for
+     posing (secret_guest.gd sets `active`); "Eye contact" on her panel's "Guest pose" rows turns
+     it off. Cost: a few vector sums a frame while seen, 4 bones turned while she looks.
+   - Test (scratch): from 1.5 m in front of her, her eyes on the camera (median 0 degrees off
+     after the modifier), the switch, turning her away breaks it and starts none, the down limits,
+     paused, and no one to look at from the lounge. Close-up shots with it on and off looked right.
+   - The owner's reworked `desk_elbows` bake was copied in from the headset the same day, then
+     their `desk_side_lean_left` and `desk_side_lean_right` (all three in `OWNERS` in
+     tests/_desk_fidgets.gd, so the generator leaves them alone).
+
+59. **The secret room's marble floor (2026-12-10)**: its wooden floor is now one continuous slab
+   of white marble with gold veins, the archway's white (the owner turned down a tiled look, then
+   slab seams). `Kit.tex("marble")` (`Kit._marble_make`) makes it in colour, 1024 px, seamless,
+   repeating every 3.5 m (`SECRET_MARBLE`): the veins are where a warped noise crosses its
+   middle (natural, branching lines; thresholding ridged noise gave blobs, and a turbulent sine
+   wave a contour map), their width in pixels from the noise's slope (else they swell into blobs
+   where it's flat); the main ones from a noise stretched 2:1 so they flow down the room, fading
+   and swelling; finer ones wander between; soft grey clouds and halos. The noises are made at a
+   quarter size and enlarged as floats (8-bit steps made the vein edges stripy). Making it takes
+   about 1 s on the PC (a few on the Quest, once, at startup): it's kept in
+   `user://marble_gold_v2.png` (`MARBLE_CACHE`; rename it when you change how it's made) and
+   loaded after that. Its material is world triplanar (so it merges). Cost: one texture
+   (about 5.6 MB with mipmaps), no draw calls. From inside with the bookshelf shut a
+   strip of grass showed just inside it: the two rooms' floors meet at z -7, in the middle of the
+   40 cm opening, and with the gate shut room_cull doesn't draw the lounge, so its half of the
+   opening went and the ground under the house showed. Now a strip of the marble runs from this
+   room's wall face (z -7.215) to the lounge's (-6.8) between the jambs, 2 mm proud (no face in
+   either floor's plane; its edge reads as a threshold). Its middle is just inside the secret room,
+   so `merge_static` merges it into that room's floor and room_cull culls it with the room: from
+   the lounge with the bookshelf shut it isn't drawn. Checked: shots from inside (shut, culling
+   on), from the lounge (shut and open), and `--zfight` (55 before and after).
 
 ---
 

@@ -10,7 +10,8 @@ extends XRController3D
 ## - a closed hand is the grip;
 ## - a pinch where there's no button to press, dragged, is the thumbstick (the left one walks,
 ##   the right one turns), with a dot where the pinch started;
-## - the left palm turned toward your face and a pinch is the menu button.
+## - the left palm turned toward your face and a pinch is the menu button (unless Settings >
+##   Hand menu is Off: then it's a plain pinch, and only a controller opens the menu).
 ## The headset's own aim ray for hands (the hand interaction profile) points the laser; if the
 ## runtime gives none, a ray from the shoulder through the pinch does.
 
@@ -159,6 +160,8 @@ func buzz(strength := 0.3, seconds := 0.04) -> void:
 
 func _on_button_pressed(button_name: String) -> void:
 	if button_name in ["by_button", "menu_button"]:
+		if hand_tracked and not _hand_menu_ok():
+			return   # (the headset's own hand menu gesture, with Hand menu off)
 		menu_pressed.emit()
 	elif button_name == "ax_button":
 		jump_pressed.emit()
@@ -235,6 +238,15 @@ func _hand_aim() -> Transform3D:
 	return Transform3D(Basis.looking_at(dir.normalized(), up), at)
 
 
+## Whether a bare hand may press the menu button: Settings > Hand menu is On, or the menu is
+## open (a hand can always shut it).
+func _hand_menu_ok() -> bool:
+	if not main or main.get("hand_menu") != false:
+		return true
+	var m: Node3D = main.get("menu")
+	return m != null and m.visible
+
+
 ## The left palm turned to face you.
 func _palm_to_face() -> bool:
 	if tracker == &"right_hand" or not main or not main.get("camera"):
@@ -300,7 +312,7 @@ func _physics_process(_delta: float) -> void:
 				_slider = _hover
 				_slider.drag_to(_hover_at)
 		elif hand_tracked:
-			if _palm_to_face():
+			if _palm_to_face() and _hand_menu_ok():
 				menu_pressed.emit()
 			else:
 				_start_drag()

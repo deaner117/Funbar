@@ -131,6 +131,7 @@ var client_id := ""
 var snap_turn := true
 var speed_index := 1
 var hand_moving := true   # bare hands: pinch-drag moves and turns you (off: only the sticks do)
+var hand_menu := true     # bare hands: the left palm's pinch opens the menu (off: only a controller's button does)
 var passthrough := false
 var perf_monitor := false
 var _debug_saved := {}   # the [debug] switches read before the Debug module exists
@@ -1227,6 +1228,7 @@ func load_settings() -> void:
 	snap_turn = bool(cfg.get_value("comfort", "snap_turn", snap_turn))
 	speed_index = clampi(int(cfg.get_value("comfort", "speed", speed_index)), 0, SPEEDS.size() - 1)
 	hand_moving = bool(cfg.get_value("comfort", "hand_moving", hand_moving))
+	hand_menu = bool(cfg.get_value("comfort", "hand_menu", hand_menu))
 	passthrough = bool(cfg.get_value("view", "passthrough", passthrough))
 	_muted_on_load = bool(cfg.get_value("voice", "muted", false))
 	perf_monitor = bool(cfg.get_value("debug", "perf_monitor", false))
@@ -1247,6 +1249,7 @@ func save_settings() -> void:
 	cfg.set_value("comfort", "snap_turn", snap_turn)
 	cfg.set_value("comfort", "speed", speed_index)
 	cfg.set_value("comfort", "hand_moving", hand_moving)
+	cfg.set_value("comfort", "hand_menu", hand_menu)
 	cfg.set_value("view", "passthrough", passthrough)
 	cfg.set_value("voice", "muted", voice.muted if voice else _muted_on_load)
 	cfg.set_value("debug", "perf_monitor", perf_monitor)

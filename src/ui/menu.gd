@@ -44,6 +44,7 @@ var _name_label: Label3D
 var _swatches: Array = []
 var _turn_buttons: Array = []
 var _hand_move_buttons: Array = []
+var _hand_menu_buttons: Array = []
 var _speed_buttons: Array = []
 var _view_buttons: Array = []
 var _voice_buttons: Array = []
@@ -230,22 +231,23 @@ func _build_settings(p: Node3D) -> void:
 		["Surroundings", ["Mansion", "My room"], _view_buttons, _on_view],
 		["Voice chat", ["Mic on", "Muted"], _voice_buttons, _on_voice],
 		["Hand moving", ["On", "Off"], _hand_move_buttons, _on_hand_move],
+		["Hand menu", ["On", "Off"], _hand_menu_buttons, _on_hand_menu],
 	]
-	# Rows of ROW_H buttons ROW_STEP apart, the first one starting a few cm under the tabs.
+	# Rows of ROW_H buttons SETTINGS_STEP apart, the first one starting a few cm under the tabs.
 	for r in rows.size():
-		var y := _row_y(r)
+		var y := _row_y(r, SETTINGS_STEP, SETTINGS_UNDER)
 		_text(p, rows[r][0], 0.026, Vector3(-0.29, y, 0), Color(0.8, 0.8, 0.85))
 		var opts: Array = rows[r][1]
 		for i in opts.size():
 			var b := _button(p, opts[i], Vector2(0.16, ROW_H), Vector3(-0.06 + i * 0.17, y, 0), KEY, (rows[r][3] as Callable).bind(i))
 			(rows[r][2] as Array).append(b)
-	var hy := _row_y(rows.size())
+	var hy := _row_y(rows.size(), SETTINGS_STEP, SETTINGS_UNDER)
 	_text(p, "Eye height", 0.026, Vector3(-0.29, hy, 0), Color(0.8, 0.8, 0.85))
 	_button(p, "Lower", Vector2(0.16, ROW_H), Vector3(-0.06, hy, 0), KEY, func() -> void: main.nudge_view_height(-0.1))
 	_button(p, "Standing", Vector2(0.16, ROW_H), Vector3(0.11, hy, 0), KEY, func() -> void: main.reset_view_height())
 	_button(p, "Higher", Vector2(0.16, ROW_H), Vector3(0.28, hy, 0), KEY, func() -> void: main.nudge_view_height(0.1))
 	# The mic's level: a bar to the right of the voice chat buttons.
-	var my := _row_y(3)
+	var my := _row_y(3, SETTINGS_STEP, SETTINGS_UNDER)
 	_mic_label = _text(p, "Mic", 0.02, Vector3(MIC_X, my + 0.019, 0), Color(0.7, 0.7, 0.75))
 	_mic_bar = MeshInstance3D.new()
 	_mic_bar.mesh = Kit.box_mesh(Vector3(MIC_W, 0.02, 0.005))
@@ -258,13 +260,17 @@ func _build_settings(p: Node3D) -> void:
 
 const ROW_H := 0.052
 const ROW_STEP := 0.068
+## The Settings page's rows are a bit closer and start right under the tabs (SETTINGS_UNDER), to
+## fit all of them above its note.
+const SETTINGS_STEP := 0.06
+const SETTINGS_UNDER := 0.0
 const MIC_X := 0.315   # the mic level bar (Settings): its middle, and its length at full level
 const MIC_W := 0.17
 
 
-## The middle of a Settings or Debug row: row 0 starts 2.5 cm under the tabs.
-func _row_y(r: int) -> float:
-	return TOP - 0.025 - ROW_H / 2.0 - r * ROW_STEP
+## The middle of a Settings or Debug row: row 0 starts under (m) under the tabs.
+func _row_y(r: int, step := ROW_STEP, under := 0.025) -> float:
+	return TOP - under - ROW_H / 2.0 - r * step
 
 
 ## The Debug page: the refresh rate, the 3D render scale, the performance monitor and switches
@@ -336,6 +342,8 @@ func refresh() -> void:
 		(_speed_buttons[i] as Button3D).active = i == main.speed_index
 	for i in _hand_move_buttons.size():
 		(_hand_move_buttons[i] as Button3D).active = (i == 0) == main.hand_moving
+	for i in _hand_menu_buttons.size():
+		(_hand_menu_buttons[i] as Button3D).active = (i == 0) == main.hand_menu
 	for i in _view_buttons.size():
 		(_view_buttons[i] as Button3D).active = (i == 1) == main.passthrough
 		(_view_buttons[i] as Button3D).enabled = i == 0 or main.passthrough_available()
@@ -414,6 +422,14 @@ func _on_turn(i: int) -> void:
 
 func _on_hand_move(i: int) -> void:
 	main.hand_moving = i == 0
+	main.save_settings()
+	refresh()
+
+
+## Hand menu Off: a bare hand can't open the menu (the palm-up pinch, the headset's own hand
+## gesture), only a controller's menu button; a hand can still shut it.
+func _on_hand_menu(i: int) -> void:
+	main.hand_menu = i == 0
 	main.save_settings()
 	refresh()
 

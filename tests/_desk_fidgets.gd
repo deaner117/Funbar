@@ -20,7 +20,7 @@ extends SceneTree
 
 const OUT := "res://models/npcobserver/baked"
 ## Fidgets the owner changed on the headset, whose project files are theirs now (name -> when).
-const OWNERS := {"desk_elbows": "2026-12-10"}
+const OWNERS := {"desk_elbows": "2026-12-10", "desk_side_lean_left": "2026-12-10", "desk_side_lean_right": "2026-12-10"}
 const KEEP := ["user://guest_keyframes.jsonl", "user://guest_sequence.json"]
 const Desk := preload("res://src/house/secret_desk.gd")
 const STRAIGHT := 175.0     # her standing knee (deg)

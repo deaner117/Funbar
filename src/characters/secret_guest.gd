@@ -4,7 +4,9 @@ extends Node3D
 ## plays the model's own clip, a 22.5 s standing routine: she shifts her weight, turns side-on
 ## and looks back over her shoulder, holds her arms out and stretches them overhead, and wanders
 ## up to about 25 cm from her spot as she does. Each loop's end crossfades into the next one's
-## start (it ends 6 cm and a few degrees off where it starts). Local only: nothing is networked.
+## start (it ends 6 cm and a few degrees off where it starts). Now and then she makes eye contact
+## with a player in the room (guest_look.gd, over whatever she's doing). Local only: nothing is
+## networked.
 ##
 ## She keeps everything she can move with: all 102 bones, her teeth and tongue, and her 807
 ## blend shapes (the facial expressions, named morph_<n> by the model's own numbering, so a
@@ -28,6 +30,7 @@ const Poser := preload("res://src/characters/guest_poser.gd")
 const GuestAnim := preload("res://src/characters/guest_anim.gd")
 const GuestFace := preload("res://src/characters/guest_face.gd")
 const GuestMakeup := preload("res://src/characters/guest_makeup.gd")
+const GuestLook := preload("res://src/characters/guest_look.gd")
 ## The big Tune panel her pose, face and animation controls are on (tune_panel.gd).
 const PANEL := "Guest"
 const SCENE := "res://models/npcobserver/character_model_1k.glb"
@@ -42,6 +45,8 @@ const TAIL := "tail_Transparency"
 const TAIL_FADE := 0.2
 ## The clip's two names (the same clip twice, so one can blend into the other).
 const CLIPS := ["guest/a", "guest/b"]
+## The secret room's ceiling (m): a head under it and in the room's floor plan is in the room.
+const ROOM_TOP := 3.6
 
 var main: Node
 var _model: Node3D
@@ -59,6 +64,8 @@ var anim: GuestAnim
 var face: GuestFace
 ## Her makeup (guest_makeup.gd): her head's shader and her lashes.
 var makeup: GuestMakeup
+## Her eye contact with the players in the room (guest_look.gd), after everything else.
+var look: GuestLook
 ## A see-through thing she stands at (secret_room.gd sets them: the glass desk and its shape,
 ## secret_desk.gd's Shape). See-through things draw after the opaque ones, each by its
 ## render_priority, then from far to near by its middle; the desk's middle is far from hers, so
@@ -68,7 +75,7 @@ var makeup: GuestMakeup
 var glass: GeometryInstance3D
 var glass_shape: Object
 const GLASS_FRONT := Outfit.OVER_PRIORITY + 1
-const GLASS_BACK := Outfit.UNDER_PRIORITY - 1
+const GLASS_BACK := Outfit.INSIDE_PRIORITY - 1
 const GLASS_EVERY := 4
 var _glass_n := 0
 
@@ -130,6 +137,18 @@ func setup(pos: Vector3, yaw: float) -> void:
 	poser.setup(sk, _ap, main)
 	face.setup(_model, main)
 	anim.setup(self, sk, clip, _ap.get_node(_ap.root_node), poser, main)
+	# Eye contact: added after the poser's gravity, so it runs last.
+	look = GuestLook.new()
+	look.name = "Look"
+	look.body = self
+	look.people = _people_in_room
+	look.active = false
+	sk.add_child(look)
+	look.setup(poser._find)
+	if tune != null:
+		tune.use_panel(look, PANEL)
+		tune.add_choice(Poser.SECTION, "Eye contact (now and then)", look, "eye_contact",
+			PackedStringArray(["Off", "On"]), true)
 	# Baked animations (guest_anim.bake): the project's, then this headset's own.
 	for dir: String in [GuestAnim.BAKED_RES, GuestAnim.BAKED_TO]:
 		if DirAccess.dir_exists_absolute(dir):
@@ -235,6 +254,8 @@ func _process(delta: float) -> void:
 		poser.seen(_shown())   # (her breasts' gravity only while she's seen)
 	if glass != null:
 		_order_glass()
+	if look != null:
+		look.active = _shown() and not _still and not (poser != null and poser.paused)
 	if _ap == null or _still or (poser != null and poser.paused) or not _shown():
 		return
 	if face != null:
@@ -250,6 +271,26 @@ func _process(delta: float) -> void:
 			return
 		_clip = 1 - _clip
 		_ap.play(CLIPS[_clip], LOOP_BLEND)
+
+
+## The players whose heads are in the secret room ([key, head position (world)]; "me" for this
+## headset's): who she can look at (guest_look.gd).
+func _people_in_room() -> Array:
+	var out := []
+	if main == null or main.get("mansion") == null:
+		return out
+	var room: Rect2 = main.mansion.rooms.get("Secret Room", Rect2())
+	if main.camera != null and _in(room, main.camera.global_position):
+		out.append(["me", main.camera.global_position])
+	for s: int in main.avatars:
+		var h: Vector3 = main.avatars[s].head_position()
+		if _in(room, h):
+			out.append([s, h])
+	return out
+
+
+static func _in(room: Rect2, p: Vector3) -> bool:
+	return p.y < ROOM_TOP and room.has_point(Vector2(p.x, p.z))
 
 
 ## The glass's draw order (see glass): after her see-through things while it's between your eyes

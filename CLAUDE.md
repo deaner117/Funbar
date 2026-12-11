@@ -20,7 +20,7 @@ GitHub account you're using is his.
 
 - **What**: a multiplayer social VR mansion for Meta Quest 3. Friends join with a room code and
   get voice chat, avatars with skinned hands (controllers or bare-hand tracking: pinch,
-  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu), a jump on A/X (onto the bars,
+  fist, pinch-drag to move (Settings > Hand moving turns it off), left palm up to pinch for the menu (Settings > Hand menu turns it off: then only a controller opens it)), a jump on A/X (onto the bars,
   tables, loungers and cornhole boards, over the balcony's railing, into the pool, out by its
   ladder), games (air hockey, Connect Four, basketball,
   cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
