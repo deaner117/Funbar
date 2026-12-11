@@ -172,7 +172,8 @@ src/characters/    The people who live here (all from models/, see CREDITS.md)
   guest_outfit.gd  The secret room guest's sheer shirt, miniskirt and glasses: built in code
                    round her body, skinned to her skeleton, fitted on a worker thread; all of it
                    (see-through, net, sizes, colours, on the shoulders) on the Tune page
-                   ("Guest outfit")
+                   ("Guest outfit"); three outfits (the cellar's secret bottle changes them),
+                   the owner's changes saved on the headset
   guest_makeup.gd  The secret room guest's makeup (foundation, eye shadow over and under,
                    blush, eyeliner, mascara, lipstick): her head's own shader, every amount and
                    colour on the Tune page ("Guest makeup")
@@ -216,7 +217,7 @@ models/strip_import.gd  Import script for the guest models: drops the parts they
 models/skies/      The sky panoramas (CC-BY, see CREDITS.md) and the panel's thumbs.jpg;
                    source/ (not in git) keeps the downloaded GLBs they came from
 tests/_multi.gd    Two full players in one process (SubViewports with own worlds) against a
-                   local relay; 249 checks across every system
+                   local relay; 251 checks across every system
 tests/_imgdiff.gd  Diffs two folders of screenshots (culling on vs --nocull)
 tests/_skythumbs.gd  Makes models/skies/thumbs.jpg from the sky_0..8 --shots views
 server/            Cloudflare Worker relay (src/index.js, wrangler.toml, package.json)
@@ -346,7 +347,7 @@ it. The startup log prints what it read (`local.env: ...`). A clean checkout has
 whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`249 passed, 0 failed`):
+`251 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -2724,6 +2725,55 @@ On release the throw velocity is the hand's smoothed velocity × 1.05.
      `secret_fidget_lean`, `_lean_side`, `_lean_deep`, `_elbows`, `_elbows_front`, `_chin`,
      `_side`, `_side_left`. Not on
      the headset yet.
+57. **Three outfits and the cellar's secret bottle (2026-12-10, branch `secret-room-guest`)**: the
+   owner wanted a second and third outfit for the guest, changed by spinning a secret wine bottle
+   on the cellar's rack, setting the outfits up on the Tune page on the headset.
+   - **Outfits** (`guest_outfit.gd`): `outfits` holds three; the first is `look` as written, the
+     others `OTHER_OUTFITS`' changes on it (the owner set all three up on the headset and they were
+     copied in on 2026-12-10: a green top over a dark red skirt, a red off-the-shoulder top and skirt,
+     and a black net top over a sheer white skirt). `look` is the worn one's dictionary itself, so the Tune rows show
+     and change that one; `wear(i)` swaps it and refits (on the worker thread, as any change).
+     The Tune page's first "Guest outfit" row picks the one she wears (property `wearing`: `worn`
+     is a declared var, and `set()` on a declared var never reaches `_set`), and tells everyone
+     (`on_worn`, set by secret_room.gd). "Outfit back to the project's" drops the worn one's saved
+     changes.
+   - **Saved on the headset**: every change is saved a second after it's made to
+     `user://guest_outfits.json` (on the Quest `files/guest_outfits.json`): per outfit, only the
+     settings that differ from the project's, so later project changes to the rest come through.
+     To make the owner's outfits everyone's: `adb exec-out run-as com.homebrew.hangoutmansion cat
+     files/guest_outfits.json`, write the first's values into `look` and the others' into
+     `OTHER_OUTFITS` (as changes from the new `look`), then reset them on the headset (or
+     delete the file). Which outfit she wears isn't saved: she starts in the first.
+   - **The secret bottle** (`secret_cellar.gd`): the wine bottle lying nearest `SECRET_NEAR` (the
+     south rack, by the door, about 1.45 m up) is taken out of the merged bottle mesh
+     (`Bottles.secret`; the bottles lying are now gathered first and built at `instance`, so the
+     random ones round it are as they were) and built as its own mesh, "SecretBottle" (its axis
+     its +y), with a crimson foil and a label only 140 degrees round it, navy with a crimson band
+     (the secret book's colours), 1.2 mm off the glass, so a turn shows. The mansion keeps it
+     (`secret_bottle`, the third thing `SecretCellar.build` returns, also on the Debug switch's
+     list). Its label says "Chardon Marie" over "1969" in gold copperplate (`SECRET_TEXT`; Pinyon
+     Script, fonts/, OFL): Godot's `TextMesh` outlines of each line (front faces only), bent round
+     the bottle 0.8 mm off the label and merged into its mesh as a shiny foil part
+     (`Bottles._lettering`), so no texture and no draw call of its own. The script is made bolder
+     by drawing each line 7 times, nudged 0.35 mm round a ring (`SECRET_BOLD`, `BOLD_STAMPS`;
+     Godot's own embolden makes the script's loops overlap and TextMesh drops those glyphs), with
+     coarse curves (`curve_step` 4) to keep the count down. Lying in the rack its letters' tops
+     point to the neck (out of the rack), as a real bottle's. One more draw call while the room can
+     be seen, about 9,000 triangles (the lettering 8,700).
+   - **Turning it** (`secret_room.gd`, `BottleGrab`, a grabbable with no mesh, so room_cull still
+     sorts the bottle into the room): grabbed within 3 cm of its body or neck, it turns about its
+     own axis as the hand twists (`_twist`: the glove's x axis round the bottle's axis, its z if
+     the x lies along it), in place; every quarter turn from where it was taken hold of
+     (`BOTTLE_CLICK`) a click (blip, a buzz) and her next outfit, or the one before turning back.
+     Let go 30 cm from where it took hold. `sr_out` {o: outfit, d: +1 / -1, or 0 from the Tune
+     page} tells everyone: they put it on and their bottle turns the quarter turn (unless held
+     there); `sr_full` carries `o` for joiners. Its `_process` work only runs while it's held or
+     still turning.
+   - Tests: a scratch test (a stand-in hand and net) checks the grab, the turn in place (60
+     degrees: no click yet), a click at 90 (outfit, message, buzz), two clicks back, letting go,
+     a remote click turning ours, `sr_full`, the Tune row, the saving and Reset; the multiplayer
+     test has two new checks (Alice twists it, Bob sees the outfit and his bottle turn; the Tune
+     row back), not run yet. Shots of the bottle and the three outfits looked right.
 
 ---
 

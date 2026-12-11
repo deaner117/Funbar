@@ -14,7 +14,8 @@ extends RefCounted
 ## draw calls, per material); the books are one MultiMesh (about 1,900 boxes, 8 triangles each);
 ## every bottle is in one mesh with one material (about 64,000 triangles: about 160 lying, whole,
 ## with a base and a label, 12
-## sides round, and the standing ones); the cases' glass is
+## sides round, and the standing ones; but the secret bottle, a mesh of its own, SECRET_NEAR,
+## one more draw call); the cases' glass is
 ## one see-through MultiMesh (thin panes, one layer of overdraw). All drawn only while the
 ## secret room can be seen (room_cull), and the books and bottles go with the Debug page's
 ## "Facade, cellar" switch.
@@ -55,6 +56,22 @@ const SLAT := 0.012
 const RACK_TOP := 2.3
 const FRAME := 0.03   # each run's end panels
 
+## The secret bottle (secret_room.gd: turning it changes the guest's outfit): the wine bottle
+## lying nearest here, in the south rack (by the door) at about shoulder height. It's built on
+## its own, to turn about its own axis, with a label part way round it (navy with a crimson band,
+## as the secret book, "Chardon Marie 1969" on it in gold script) and a crimson foil.
+const SECRET_NEAR := Vector3(EAST - OFF - DEPTH * 0.5, 1.45, -8.4)
+const SECRET_NAVY := Color("1f3b5a")
+const SECRET_CRIMSON := Color("8c2f39")
+## Its label's lettering, gold, in a copperplate script (fonts/PinyonScript-Regular.ttf): each
+## line [text, its width along the label (m, at most), its middle's height up the bottle].
+const SECRET_TEXT := [["Chardon Marie", 0.072, 0.1], ["1969", 0.026, 0.07]]
+const SECRET_GOLD := Color(1.0, 0.84, 0.4)
+## How much bolder than the font the lettering is: its glyphs are drawn again SECRET_BOLD m off
+## each way (round a ring of BOLD_STAMPS), so every stroke is about twice that thicker. (Godot's
+## embolden can't be used: TextMesh drops the script's overlapping, emboldened loops.)
+const SECRET_BOLD := 0.00035
+const BOLD_STAMPS := 6
 ## Bottle parts (the mesh's UV.x): glass, a paper label, a foil or a cap.
 const GLASS := 0.0
 const LABEL := 0.5
@@ -79,8 +96,8 @@ void fragment() {
 """
 
 
-## Builds both walls into m (the mansion: its _collider). Returns the books and bottles (for
-## the Debug switch).
+## Builds both walls into m (the mansion: its _collider). Returns the books, the bottles and the
+## secret bottle (for the Debug switch; the mansion keeps the secret one for secret_room.gd).
 static func build(m: Node3D, wood: Material, brass: Material) -> Array:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 69420
@@ -88,7 +105,9 @@ static func build(m: Node3D, wood: Material, brass: Material) -> Array:
 	var out := []
 	out.append(_library(m, wood, brass, rng))
 	_cellar(m, wood, brass, rng, bottles)
+	var secret := bottles.secret(m, SECRET_NEAR)
 	out.append(bottles.instance(m))
+	out.append(secret)
 	return out
 
 
@@ -413,6 +432,7 @@ class Bottles:
 	var c := PackedColorArray()
 	var uv := PackedVector2Array()
 	var idx := PackedInt32Array()
+	var _wines := []   # [xf, glass, foil, paper, clear] each, built by instance (all but the secret one)
 
 	func radius(kind: int) -> float:
 		var r := 0.0
@@ -424,12 +444,105 @@ class Bottles:
 	## its base (rounded at the edge), its body with a paper label (colour paper), its shoulder,
 	## neck and foil (colour foil); glass colour glass, clear ones show their wine.
 	func wine(xf: Transform3D, glass: Color, foil: Color, paper: Color, clear: bool) -> void:
+		_wines.append([xf, glass, foil, paper, clear])
+
+	## A wine bottle into the mesh (wine()); no label all the way round if not label.
+	func _wine(xf: Transform3D, glass: Color, foil: Color, paper: Color, clear: bool, label := true) -> void:
 		var g := glass
 		var rings := [[0.0, 0.0, g, GLASS], [WINE_R - 0.004, 0.0, g, GLASS], [WINE_R, 0.005, g, GLASS],
 			[WINE_R, 0.05, g, GLASS], [WINE_R, 0.05, paper, LABEL], [WINE_R, 0.15, paper, LABEL], [WINE_R, 0.15, g, GLASS],
 			[WINE_R, 0.2, g, GLASS], [0.02, 0.24, g, GLASS],
 			[0.0145, 0.258, g, GLASS], [0.0145, 0.258, foil, FOIL], [0.0145, 0.296, foil, FOIL], [0.0, 0.3, foil, FOIL]]
+		if not label:
+			rings.remove_at(5)
+			rings.remove_at(4)
 		_lathe(xf, rings, ROUND, 0.0, 0.15 if clear else 0.0)
+
+	## Takes the wine bottle lying nearest near out of the rest and makes it a mesh of its own in
+	## parent ("SecretBottle", placed where it lay: its axis its +y, its base its origin), with a
+	## label only part way round it, so it shows when it turns.
+	func secret(parent: Node3D, near: Vector3) -> MeshInstance3D:
+		var best := -1
+		for i in _wines.size():
+			var mid: Vector3 = (_wines[i][0] as Transform3D) * Vector3(0, WINE_LEN * 0.5, 0)
+			if best < 0 or mid.distance_to(near) < ((_wines[best][0] as Transform3D) * Vector3(0, WINE_LEN * 0.5, 0)).distance_to(near):
+				best = i
+		if best < 0:
+			return null
+		var w: Array = _wines[best]
+		_wines.remove_at(best)
+		var b := Bottles.new()
+		b._wine(Transform3D.IDENTITY, w[1], SECRET_CRIMSON, w[3], w[4], false)
+		# The label, 140 degrees of it, 1.2 mm off the glass: navy, a crimson band at its top.
+		b._patch(WINE_R + 0.0012, 0.055, 0.13, -1.22, 1.22, SECRET_NAVY)
+		b._patch(WINE_R + 0.0012, 0.13, 0.145, -1.22, 1.22, SECRET_CRIMSON)
+		var font := Kit.font("PinyonScript-Regular.ttf")
+		for line: Array in SECRET_TEXT:
+			b._lettering(line[0], font, line[1], line[2], WINE_R + 0.002, SECRET_GOLD, SECRET_BOLD)
+		var mi := b._mesh(parent, "SecretBottle")
+		mi.transform = w[0]
+		return mi
+
+	## A line of text round the bottle at radius r, as the glyphs' outlines (Godot's TextMesh,
+	## its front faces only), bent round it: centred on the label (angle 0), width wide at most
+	## (m, along the curve), its middle y up the bottle, reading round it with its letters' tops
+	## toward the neck. Gold, shiny as a foil. bold (m): drawn again that far off round a ring
+	## (BOLD_STAMPS), for strokes about 2 * bold thicker.
+	func _lettering(text: String, font: Font, width: float, y: float, r: float, col: Color,
+			bold := 0.0) -> void:
+		var tm := TextMesh.new()
+		tm.font = font
+		tm.font_size = 64
+		tm.pixel_size = 0.001
+		tm.depth = 0.0
+		tm.curve_step = 4.0
+		tm.text = text
+		var arr := tm.get_mesh_arrays()
+		var pv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var pn: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+		var pi: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var box := AABB(pv[0], Vector3.ZERO)
+		for p in pv:
+			box = box.expand(p)
+		var k := maxf(width - 2.0 * bold, 0.0) / maxf(box.size.x, 1e-6)
+		var mid := box.get_center()
+		# Bold: the glyphs again round a ring bold out (the copies' faces are the same colour on
+		# the same curve, so where they overlap nothing shows).
+		var stamps: Array[Vector2] = [Vector2.ZERO]
+		if bold > 0.0:
+			for s in BOLD_STAMPS:
+				stamps.append(Vector2.from_angle(TAU * s / BOLD_STAMPS) * bold)
+		for off: Vector2 in stamps:
+			var base := v.size()
+			for i in pv.size():
+				var p := (pv[i] - mid) * k + Vector3(off.x, off.y, 0.0)
+				var a := p.x / r
+				var dir := Vector3(sin(a), 0.0, cos(a))
+				v.append(dir * r + Vector3.UP * (y + p.y))
+				n.append(dir)
+				c.append(Color(col, 0.0))
+				uv.append(Vector2(FOIL, y + p.y))
+			for t in range(0, pi.size(), 3):
+				if pn[pi[t]].z < 0.5:
+					continue   # (a back face)
+				_tri(base + pi[t], base + pi[t + 1], base + pi[t + 2])
+
+	## A piece of label round the bottle at radius r, from height y0 to y1 and angle a0 to a1.
+	func _patch(r: float, y0: float, y1: float, a0: float, a1: float, col: Color) -> void:
+		var steps := 16
+		var base := v.size()
+		for s in steps + 1:
+			var ang := lerpf(a0, a1, float(s) / steps)
+			var dir := Vector3(sin(ang), 0.0, cos(ang))
+			for y: float in [y0, y1]:
+				v.append(dir * r + Vector3.UP * y)
+				n.append(dir)
+				c.append(Color(col, 0.0))
+				uv.append(Vector2(LABEL, y))
+		for s in steps:
+			var p := base + s * 2
+			_tri(p, p + 2, p + 3)
+			_tri(p, p + 3, p + 1)
 
 	## A display bottle of kind (SPIRITS), placed by xf (standing on its origin): a spirit of a
 	## random colour to a random level, a label, a cap; glow is how backlit it is (0 to 1).
@@ -530,8 +643,17 @@ class Bottles:
 		else:
 			idx.append_array([a, b, d])
 
-	## The mesh, in parent.
+	## The mesh, in parent (the wine bottles lying built into it now).
 	func instance(parent: Node3D) -> MeshInstance3D:
+		for w: Array in _wines:
+			_wine(w[0], w[1], w[2], w[3], w[4])
+		_wines.clear()
+		var mi := _mesh(parent, "CellarBottles")
+		if OS.is_debug_build():
+			print("Secret cellar: %d bottle triangles" % (idx.size() / 3))
+		return mi
+
+	func _mesh(parent: Node3D, name: String) -> MeshInstance3D:
 		var arr := []
 		arr.resize(Mesh.ARRAY_MAX)
 		arr[Mesh.ARRAY_VERTEX] = v
@@ -546,12 +668,10 @@ class Bottles:
 		var mat := ShaderMaterial.new()
 		mat.shader = sh
 		var mi := MeshInstance3D.new()
-		mi.name = "CellarBottles"
+		mi.name = name
 		mi.mesh = mesh
 		mi.material_override = mat
 		mi.layers = Kit.vis_layers
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(mi)
-		if OS.is_debug_build():
-			print("Secret cellar: %d bottle triangles" % (idx.size() / 3))
 		return mi

@@ -24,9 +24,17 @@ extends Node
 ##
 ## Settings: every number in look, on the menu's Tune page under "Guest outfit" (see TUNE). The
 ## colours, see-through and net change at once; the shapes refit on a worker thread and swap in
-## when done. "Shirt", "Skirt" and "Glasses" at 0 leave that piece off. Nothing is saved: once
-## the values are settled, write them into look. Keep the Tune entries (unlike other tuned
-## values, these stay on the page): the owner is still changing her outfit (2026-12-08).
+## when done. "Shirt", "Skirt" and "Glasses" at 0 leave that piece off. Keep the Tune entries
+## (unlike other tuned values, these stay on the page): the owner is still changing her outfits.
+##
+## Outfits: she has OUTFIT_NAMES.size() of them. The first is look as written here, each other
+## one OTHER_OUTFITS' changes on it. worn is the one she has on (wear(); the secret bottle in
+## the cellar, secret_room.gd, steps through them for everyone); the Tune rows show and change
+## that one. Every change to them is saved on this headset (SAVED: each outfit's settings that
+## differ from the project's, so a project change to the rest still comes through), so the owner
+## can set the outfits up on the headset; to make them everyone's, copy them from the headset's
+## file into look and OTHER_OUTFITS. "Outfit back to the project's" drops the worn one's saved
+## changes. Which one she wears isn't saved: she starts in the first.
 ##
 ## Cost: 3 draw calls: the shirt and skirt in one see-through mesh (back faces culled, so one
 ## layer of blending over her), the glasses' frame, and their lenses (faint, see-through).
@@ -38,26 +46,26 @@ const Kit := preload("res://src/core/kit.gd")
 ## Every setting (bind-pose metres, her mesh's own frame: y up from her soles, +z her front).
 var look := {
 	"shirt": 1.0,
-	"shirt_hem": 1.31,       # (below skirt_top: tucked in; above: cropped)
+	"shirt_hem": 1.28,       # (below skirt_top: tucked in; above: cropped)
 	"neck_depth": 0.12,      # how far the neckline dips in front, from the base of her neck
 	"neck_width": 0.11,      # the neckline's half-width
 	"neck_round": 0.4,       # 0 a V, 1 a scoop
 	"shoulders": 0.82,       # how far up her shoulders its top comes: 1 all the way to her neck, 0 down by her armpits
 	"sleeve_len": 0.38,      # shoulder to cuff (the wrist is at about 0.52)
 	"shirt_ease": 0.003,     # how far it stands off her skin
-	"shirt_stretch": 0.85,   # 0 into every hollow, 1 straight across them
-	"shirt_opacity": 0.92,
-	"shirt_net": 0.4,        # 0 solid fabric, toward 1 a net that's mostly holes
-	"shirt_h": 0.59, "shirt_s": 0.75, "shirt_v": 0.75,
+	"shirt_stretch": 1.0,    # 0 into every hollow, 1 straight across them
+	"shirt_opacity": 1.0,
+	"shirt_net": 0.0,        # 0 solid fabric, toward 1 a net that's mostly holes
+	"shirt_h": 0.59, "shirt_s": 0.85, "shirt_v": 0.65,
 	"skirt": 1.0,
-	"skirt_top": 1.18,       # the waistband's top
-	"skirt_len": 0.400,      # waistband to hem
+	"skirt_top": 1.16,       # the waistband's top
+	"skirt_len": 0.405,      # waistband to hem
 	"skirt_flare": 0.005,    # extra width at the hem (A-line)
 	"skirt_ease": 0.004,
 	"skirt_opacity": 1.0,
-	"skirt_net": 0.3,
-	"skirt_h": 0.0, "skirt_s": 0.0, "skirt_v": 0.0,
-	"net_size": 180.0,       # net cells per metre (both garments)
+	"skirt_net": 0.0,
+	"skirt_h": 0.0, "skirt_s": 1.0, "skirt_v": 0.1,
+	"net_size": 125.0,       # net cells per metre (both garments)
 	"glasses": 1.0,
 	"lens_w": 0.049,
 	"lens_h": 0.049,
@@ -71,6 +79,24 @@ var look := {
 	"frame_h": 0.05, "frame_s": 0.53, "frame_v": 0.63,
 	"lens_alpha": 0.1,
 }
+## Her other outfits: what each changes from the first (look). The owner set all three up on the
+## headset (2026-12-10): a red off-the-shoulder top with short sleeves and a red skirt, no
+## glasses, and a black net top over a sheer white skirt.
+const OTHER_OUTFITS := [
+	{"shirt_hem": 1.1, "neck_depth": 0.16, "neck_width": 0.095, "neck_round": 0.5, "shoulders": 0.08,
+		"sleeve_len": 0.1, "shirt_ease": 0.005, "shirt_stretch": 0.05,
+		"shirt_h": 1.0, "shirt_s": 0.75, "shirt_v": 0.45,
+		"skirt_top": 1.225, "skirt_len": 0.38, "skirt_flare": 0.035,
+		"skirt_h": 1.0, "skirt_s": 0.75, "skirt_v": 0.4, "net_size": 180.0, "glasses": 0.0},
+	{"shirt_hem": 1.335, "neck_depth": 0.09, "neck_width": 0.14, "neck_round": 1.0, "sleeve_len": 0.51,
+		"shirt_stretch": 0.9, "shirt_opacity": 0.86, "shirt_net": 0.4, "shirt_h": 0.0, "shirt_s": 0.0, "shirt_v": 0.04,
+		"skirt_top": 1.18, "skirt_len": 0.3, "skirt_flare": 0.04, "skirt_opacity": 0.38, "skirt_net": 0.3,
+		"skirt_s": 0.0, "skirt_v": 0.92, "net_size": 190.0,
+		"lens_round": 0.4, "rim_cover": 0.5, "frame_h": 0.0, "frame_s": 0.95, "frame_v": 0.65, "lens_alpha": 0.2},
+]
+const OUTFIT_NAMES := ["First outfit", "Second outfit", "Third outfit"]
+## The owner's changes to the outfits, on this headset: [{key: value}...], one per outfit.
+const SAVED := "user://guest_outfits.json"
 ## The Tune page's entries: [key, label, low, high, step].
 const TUNE := [
 	["shirt", "Shirt (0 off, 1 on)", 0.0, 1.0, 1.0],
@@ -216,6 +242,14 @@ var _dirty := false
 var _task := -1        # the worker fitting the clothes (-1: none)
 var _L := {}           # the settings it's fitting to (a copy of look, taken as it starts)
 var _out: Array = []   # what it made: the cloth's, the frame's and the lenses' mesh arrays
+## Every outfit's settings (look is the worn one's), and the project's (without saved changes).
+var outfits: Array[Dictionary] = []
+var _project: Array[Dictionary] = []
+var worn := 0
+## Called with the outfit's number when it's changed from the Tune page (secret_room.gd tells
+## everyone).
+var on_worn: Callable
+var _save_in := -1.0   # seconds till the changes are saved (-1: nothing to save)
 
 # Her skin, every vertex of the meshes in PARTS (bind pose): position, normal, which part, its
 # 4 bones and weights, and (arm vertices) how far along the arm it is.
@@ -242,6 +276,7 @@ func setup(sk: Skeleton3D, body: MeshInstance3D, now := false) -> void:
 	set_process(false)
 	_sk = sk
 	_skin = body.skin
+	_load_outfits()
 	_read_body()
 	_cloth = _instance("Outfit")
 	_frame = _instance("OutfitFrame")
@@ -265,8 +300,73 @@ func setup(sk: Skeleton3D, body: MeshInstance3D, now := false) -> void:
 	_colours()
 	_rebuild(now)
 	if main != null and main.get("tune") != null:
+		main.tune.add_choice("Guest outfit", "Outfit (she wears it; the rows below change it)", self, "wearing",
+			PackedStringArray(OUTFIT_NAMES))
+		main.tune.add_action("Guest outfit", "Outfit back to the project's (drops your changes to it)", self,
+			"reset_outfit", [], "Reset")
 		for t: Array in TUNE:
 			main.tune.add("Guest outfit", t[1], self, t[0], t[2], t[3], t[4])
+
+
+## Her outfits: the project's (look as written, then OTHER_OUTFITS on it), with this headset's
+## saved changes on them; she wears the first.
+func _load_outfits() -> void:
+	_project.clear()
+	outfits.clear()
+	var saved: Variant = null
+	if FileAccess.file_exists(SAVED):
+		saved = JSON.parse_string(FileAccess.get_file_as_string(SAVED))
+	for i in OUTFIT_NAMES.size():
+		var p: Dictionary = look.duplicate()
+		if i > 0:
+			p.merge(OTHER_OUTFITS[i - 1], true)
+		_project.append(p)
+		var o: Dictionary = p.duplicate()
+		if saved is Array and i < (saved as Array).size() and saved[i] is Dictionary:
+			for k: String in saved[i]:
+				if o.has(k):
+					o[k] = float(saved[i][k])
+		outfits.append(o)
+	worn = 0
+	look = outfits[0]
+
+
+## Puts outfit i on her (refitting as any change does).
+func wear(i: int) -> void:
+	i = posmod(i, outfits.size())
+	if i == worn and is_same(look, outfits[i]):
+		return
+	worn = i
+	look = outfits[i]
+	if _cloth_mat != null:
+		_colours()
+		_dirty = true
+		set_process(true)
+
+
+## Drops this headset's changes to the outfit she wears.
+func reset_outfit() -> void:
+	outfits[worn].merge(_project[worn], true)
+	if _cloth_mat != null:
+		_colours()
+		_dirty = true
+	_save_in = 0.0
+	set_process(true)
+	print("Guest outfit: %s back to the project's" % OUTFIT_NAMES[worn])
+
+
+## Saves each outfit's settings that differ from the project's.
+func _save_outfits() -> void:
+	var out := []
+	for i in outfits.size():
+		var d := {}
+		for k: String in outfits[i]:
+			if not is_equal_approx(float(outfits[i][k]), float(_project[i][k])):
+				d[k] = outfits[i][k]
+		out.append(d)
+	var f := FileAccess.open(SAVED, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(out))
 
 
 func _instance(n: String) -> MeshInstance3D:
@@ -281,16 +381,27 @@ func _instance(n: String) -> MeshInstance3D:
 
 
 func _get(property: StringName) -> Variant:
+	if property == &"wearing":   # (the Tune row's; worn itself is a var, so set() wouldn't come here)
+		return float(worn)
 	if look.has(String(property)):
 		return look[String(property)]
 	return null
 
 
 func _set(property: StringName, value: Variant) -> bool:
+	if property == &"wearing":
+		var i := roundi(float(value))
+		if i != worn:
+			wear(i)
+			if on_worn.is_valid():
+				on_worn.call(worn)
+		return true
 	var key := String(property)
 	if not look.has(key):
 		return false
 	look[key] = float(value)
+	_save_in = 1.0
+	set_process(true)
 	if key in COLOUR_KEYS:
 		_colours()
 	else:
@@ -299,7 +410,11 @@ func _set(property: StringName, value: Variant) -> bool:
 	return true
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _save_in >= 0.0:
+		_save_in -= delta
+		if _save_in < 0.0:
+			_save_outfits()
 	if _task >= 0:
 		if not WorkerThreadPool.is_task_completed(_task):
 			return
@@ -310,10 +425,13 @@ func _process(_delta: float) -> void:
 		_dirty = false
 		_rebuild()
 		return
-	set_process(false)
+	if _save_in < 0.0:
+		set_process(false)
 
 
 func _exit_tree() -> void:
+	if _save_in >= 0.0:
+		_save_outfits()
 	if _task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1

@@ -19,6 +19,12 @@ extends Node3D
 ## streams `sr_a` (angle, held) at 20 Hz, and so does whoever let it go while it swings on;
 ## `sr_lock` when it latches; `sr_full` for joiners. The
 ## book is a prop (props.gd, kind "book"): its opening and closing are prop events.
+##
+## The cellar's secret bottle (secret_cellar.gd: the one with a navy and crimson label, in the
+## rack by the door): grab it and twist your wrist, and it turns in place with your hand; every
+## quarter turn (BOTTLE_CLICK) it clicks and the guest puts on her next outfit (back the other
+## way, the one before; guest_outfit.gd). `sr_out` (the outfit, the way it turned) tells
+## everyone, and their bottle turns the quarter turn too; `sr_full` carries the outfit.
 
 const Kit := preload("res://src/core/kit.gd")
 const ArcadeKit := preload("res://src/games/arcade/arcade_kit.gd")
@@ -77,6 +83,24 @@ class Door extends Node3D:
 		game.door_release(h)
 
 
+class BottleGrab extends Node3D:
+	var game: Node
+
+	func grab_distance(p: Vector3) -> float:
+		return game.bottle_distance(p)
+
+	func on_grab(h: Node) -> bool:
+		return game.bottle_grab(h)
+
+	func on_release(h: Node) -> void:
+		game.bottle_release(h)
+
+
+## A quarter turn of the secret bottle: the next outfit.
+const BOTTLE_CLICK := PI / 2.0
+## Let go of it once the hand is this far (m) from where it took hold.
+const BOTTLE_LET_GO := 0.3
+
 var main: Node
 var props: Node
 ## The hinge (turns about y), and the shelf on it in the lounge shelves' frame.
@@ -117,6 +141,15 @@ var _open := false
 var _entry := ""
 var _message_until := 0.0
 var _demo := false   # the book is posed for a screenshot: don't close it
+var bottle: MeshInstance3D   # the cellar's secret bottle (the mansion's; we turn it)
+var _bottle_xf := Transform3D()   # as it lies (its axis its +y)
+var _bottle_a := 0.0       # how far it's turned about its axis (rad)
+var _bottle_to := 0.0      # where it's turning to (someone else turned it)
+var _bottle_click := 0.0   # its turn at the last click
+var _bottle_hand: Node = null
+var _bottle_twist := 0.0   # the hand's twist about the bottle last frame
+var _bottle_at := Vector3.ZERO   # where the hand took hold
+var _tick: AudioStreamPlayer3D
 
 
 ## anchor: [position of the shelf's frame, yaw] (mansion "secret_shelf"); props: the props module.
@@ -153,6 +186,10 @@ func setup(anchor: Array, props_module: Node) -> void:
 	if main != null and main.get("mansion") != null and main.mansion.secret_desk != null:
 		guest.glass = main.mansion.secret_desk
 		guest.glass_shape = SecretDesk.shape()
+	if guest.outfit != null:
+		guest.outfit.on_worn = func(i: int) -> void: main.send({"t": "sr_out", "o": i, "d": 0})
+	if main != null and main.get("mansion") != null and main.mansion.secret_bottle != null:
+		_setup_bottle(main.mansion.secret_bottle)
 	_isolate_lights.call_deferred()
 
 
@@ -513,6 +550,8 @@ func _process(delta: float) -> void:
 			angle = _target
 	_apply_angle()
 	_update_book(delta)
+	if bottle != null and (_bottle_hand != null or _bottle_a != _bottle_to):
+		_update_bottle(delta)
 
 
 # ---------------------------------------------------------------- the book
@@ -757,6 +796,90 @@ func demo_book(cam: Transform3D, typed: String) -> void:
 		_on_key(ch)
 
 
+# ---------------------------------------------------------------- the secret bottle
+
+func _setup_bottle(b: MeshInstance3D) -> void:
+	bottle = b
+	_bottle_xf = b.transform
+	var grab := BottleGrab.new()
+	grab.name = "SecretBottleGrab"
+	grab.game = self
+	grab.add_to_group("grabbable")
+	add_child(grab)
+	grab.global_position = b.global_transform * Vector3(0, 0.25, 0)
+	_tick = ArcadeKit.player3d(self, grab.position, ArcadeKit.sfx("blip"), -14.0)
+
+
+## How far p is from the bottle (its body and neck, the end of it out of the rack).
+func bottle_distance(p: Vector3) -> float:
+	var a := bottle.global_transform * Vector3(0, 0.1, 0)
+	var b := bottle.global_transform * Vector3(0, 0.3, 0)
+	return p.distance_to(Geometry3D.get_closest_point_to_segment(p, a, b)) - 0.03
+
+
+func bottle_grab(h: Node) -> bool:
+	if _bottle_hand != null:
+		return false
+	_bottle_hand = h
+	_bottle_twist = _twist(h)
+	_bottle_at = h.grab_point()
+	_bottle_to = _bottle_a
+	_bottle_click = _bottle_a   # (a quarter turn from where it's taken hold of)
+	return true
+
+
+func bottle_release(h: Node) -> void:
+	if _bottle_hand == h:
+		_bottle_hand = null
+		_bottle_to = _bottle_a
+
+
+## The hand's twist about the bottle's axis (rad, from a line across the bottle as it lies).
+func _twist(h: Node) -> float:
+	var g := bottle.get_parent() as Node3D
+	var gb := g.global_basis if g != null else Basis.IDENTITY
+	var ax := (gb * _bottle_xf.basis.y).normalized()
+	var u := (gb * _bottle_xf.basis.x).normalized()
+	var v := ax.cross(u)
+	var hb: Basis = (h.glove_transform() as Transform3D).basis.orthonormalized()
+	var w := hb.x if absf(hb.x.dot(ax)) < 0.8 else hb.z
+	return atan2(w.dot(v), w.dot(u))
+
+
+## Held: it turns as the hand twists, clicking to the next outfit every quarter turn. Else it
+## turns on to where someone else turned it.
+func _update_bottle(delta: float) -> void:
+	if _bottle_hand != null:
+		var t := _twist(_bottle_hand)
+		_bottle_a += wrapf(t - _bottle_twist, -PI, PI)
+		_bottle_twist = t
+		_bottle_to = _bottle_a
+		while _bottle_a - _bottle_click >= BOTTLE_CLICK:
+			_bottle_click += BOTTLE_CLICK
+			_bottle_turned(1)
+		while _bottle_a - _bottle_click <= -BOTTLE_CLICK:
+			_bottle_click -= BOTTLE_CLICK
+			_bottle_turned(-1)
+		if _bottle_hand != null and (_bottle_hand.grab_point() as Vector3).distance_to(_bottle_at) > BOTTLE_LET_GO:
+			main.release(_bottle_hand)
+	else:
+		_bottle_a = lerpf(_bottle_a, _bottle_to, 1.0 - exp(-10.0 * delta))
+		if absf(_bottle_a - _bottle_to) < 0.001:
+			_bottle_a = _bottle_to
+	bottle.transform = _bottle_xf * Transform3D(Basis(Vector3.UP, _bottle_a), Vector3.ZERO)
+
+
+## A click of the bottle (d: +1 on, -1 back): her next (or last) outfit, for everyone.
+func _bottle_turned(d: int) -> void:
+	_tick.play()
+	if _bottle_hand != null:
+		_bottle_hand.buzz(0.5, 0.05)
+	if guest == null or guest.outfit == null:
+		return
+	guest.outfit.wear(guest.outfit.worn + d)
+	main.send({"t": "sr_out", "o": guest.outfit.worn, "d": d})
+
+
 # ---------------------------------------------------------------- network
 
 func handle(msg: Dictionary, from: int) -> void:
@@ -781,7 +904,18 @@ func handle(msg: Dictionary, from: int) -> void:
 			_push_after_crack = 0.0
 			_target = float(msg.get("a", _target))
 			_remote_held = bool(msg.get("h", false))
+		"sr_out":
+			if guest != null and guest.outfit != null:
+				guest.outfit.wear(int(msg.get("o", 0)))
+			var d := int(msg.get("d", 0))
+			if d != 0 and bottle != null:
+				# (Their bottle turned a click: ours turns the same, if no one here holds it.)
+				_tick.play()
+				if _bottle_hand == null:
+					_bottle_to += d * BOTTLE_CLICK
 		"sr_full":
+			if guest != null and guest.outfit != null and msg.has("o"):
+				guest.outfit.wear(int(msg.get("o", 0)))
 			unlocked = bool(msg.get("u", false))
 			angle = float(msg.get("a", 0.0))
 			_target = angle
@@ -790,7 +924,10 @@ func handle(msg: Dictionary, from: int) -> void:
 
 
 func full_state() -> Dictionary:
-	return {"t": "sr_full", "u": unlocked, "a": snappedf(_target if _holder == null else angle, 0.001)}
+	var out := {"t": "sr_full", "u": unlocked, "a": snappedf(_target if _holder == null else angle, 0.001)}
+	if guest != null and guest.outfit != null:
+		out["o"] = guest.outfit.worn
+	return out
 
 
 func on_identity_changed(_old_id: int, _new_id: int) -> void:

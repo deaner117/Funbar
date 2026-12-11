@@ -30,6 +30,9 @@ class FakeHand extends Node3D:
 	func buzz(_a := 0.0, _b := 0.0) -> void:
 		pass
 
+	func glove_transform() -> Transform3D:
+		return global_transform
+
 
 ## Numbers for the Tune page test to offer up (V0 to V10, each 0.5).
 class TuneProbe extends Node:
@@ -1953,6 +1956,26 @@ func _run() -> void:
 	await _wait(2.5)
 	check(hit_stop and asr.angle < asr.MAX_OPEN - 0.03 and asr.angle > 1.2 and absf(bsr.angle - asr.angle) < 0.01,
 		"secret room: flung open, it bounces off its stop and settles (%.2f, Bob %.2f)" % [asr.angle, bsr.angle])
+	# The cellar's secret bottle: Alice takes hold of it and twists it a quarter turn and more;
+	# the guest puts on her second outfit for both, and Bob's bottle turns too.
+	var sbot: MeshInstance3D = asr.bottle
+	var sbax: Vector3 = sbot.global_basis.y.normalized()
+	var sbh := _hand(a)
+	sbh.global_position = sbot.global_transform * Vector3(0, 0.27, 0)
+	var sbbase := Basis.looking_at(-sbax, Vector3.UP)
+	sbh.global_basis = sbbase
+	a.try_grab(sbh)
+	var b_turn0: float = bsr._bottle_a
+	for k in 11:
+		sbh.global_basis = Basis(sbax, deg_to_rad(10.0 * (k + 1))) * sbbase
+		await process_frame
+	await _wait(1.0)
+	check(sbh.held != null and asr.guest.outfit.worn == 1 and bsr.guest.outfit.worn == 1 and absf(bsr._bottle_a - b_turn0 - PI / 2.0) < 0.02,
+		"secret room: twisting the secret bottle a quarter turn puts the guest's next outfit on for both, and Bob's bottle turns (%d, %d, %.2f)" % [asr.guest.outfit.worn, bsr.guest.outfit.worn, bsr._bottle_a - b_turn0])
+	a.release(sbh)
+	asr.guest.outfit.set("wearing", 0.0)
+	await _wait(0.5)
+	check(bsr.guest.outfit.worn == 0, "secret room: the first outfit back on from the Tune page, for Bob too")
 	b.place_at(Vector3(0, 0, 4.0), 0.0)
 
 	# Up the stair tower behind the open shelf: Alice walks in from the secret room and round

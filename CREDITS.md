@@ -121,14 +121,17 @@ The Sunset and Starry Night skies are drawn in code.
 
 ## Fonts (res://fonts)
 
-Both are licensed under the SIL Open Font License 1.1; the licence texts are beside them
-(`Cinzel-OFL.txt`, `HanaleiFill-OFL.txt`). They're used unchanged.
+All three are licensed under the SIL Open Font License 1.1; the licence texts are beside them
+(`Cinzel-OFL.txt`, `HanaleiFill-OFL.txt`, `PinyonScript-OFL.txt`). They're used unchanged.
 
 - **Cinzel** by Natanael Gama, Copyright 2020 The Cinzel Project Authors
   (https://github.com/NDISCOVER/Cinzel): the inscription on the house's frieze and the
   pediment's medallion. (The file is `Cinzel[wght].ttf` from github.com/google/fonts, renamed.)
 - **Hanalei Fill** by Brian J. Bonislawsky, Astigmatic (AOETI), Reserved Font Name "Hanalei":
   the "Tiki Tub" sign over the hot tub's bar.
+- **Pinyon Script**, Copyright 2024 The Pinyon Project Authors (https://github.com/SorkinType/Pinyon):
+  the lettering on a wine bottle's label in the secret room's cellar. (`PinyonScript-Regular.ttf`
+  from github.com/google/fonts.)
 
 Everything else (models, textures, sounds, the optical-illusion artworks, the arcade games) is
 generated in code.

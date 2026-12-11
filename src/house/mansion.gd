@@ -175,6 +175,9 @@ var facade_detail: Array = []
 var cellar_detail: Array = []
 ## The secret room's glass desk (secret_desk.gd), for its guest's draw order (secret_guest.gd).
 var secret_desk: MeshInstance3D
+## The cellar's secret bottle (secret_cellar.gd), which turns to change the guest's outfit
+## (secret_room.gd).
+var secret_bottle: MeshInstance3D
 ## The Debug page's "Live art" off: every artwork shows its baked still, even in its room.
 var art_still := false
 var _t := 0.0
@@ -1347,6 +1350,7 @@ func _secret_room() -> void:
 	light.light_cull_mask = Kit.VIS_SECRET
 	# A library on the west wall, a wine and whisky cellar on the east.
 	cellar_detail = SecretCellar.build(self, _wood(Color("4a2c1b"), 0.5), brass)
+	secret_bottle = cellar_detail[2]   # (the books, the bottles, the secret bottle)
 	# A glass reception desk out from the cellar, the guest behind it.
 	secret_desk = SecretDesk.build(self)
 	cellar_detail.append(secret_desk)
