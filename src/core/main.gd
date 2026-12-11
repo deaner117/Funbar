@@ -132,6 +132,7 @@ var snap_turn := true
 var speed_index := 1
 var hand_moving := true   # bare hands: pinch-drag moves and turns you (off: only the sticks do)
 var hand_menu := true     # bare hands: the left palm's pinch opens the menu (off: only a controller's button does)
+var range_grab := false  # the grip at nothing near picks up what the hand aims at, from afar
 var passthrough := false
 var perf_monitor := false
 var _debug_saved := {}   # the [debug] switches read before the Debug module exists
@@ -1194,6 +1195,20 @@ func try_grab(hand: Node) -> void:
 	if best and best.on_grab(hand):
 		hand.held = best
 		hand.buzz(0.4, 0.05)
+	elif best == null and range_grab and hand.has_method("range_grab"):
+		# Settings > Range grab: nothing in reach, so what the hand aims at flies to it.
+		hand.range_grab()
+
+
+## What Range grab may pick up: grabbables with `range_grab` true (props, basketballs, Connect
+## Four discs: free things, not the menu's bar, ladders, chairs, doors, mallets or hoses). A new
+## list each call: hands call it once as they start aiming, never every tick.
+func range_grabbables() -> Array:
+	var out := []
+	for g in get_tree().get_nodes_in_group("grabbable"):
+		if g.get("range_grab") == true and is_ancestor_of(g):
+			out.append(g)
+	return out
 
 
 func release(hand: Node) -> void:
@@ -1229,6 +1244,7 @@ func load_settings() -> void:
 	speed_index = clampi(int(cfg.get_value("comfort", "speed", speed_index)), 0, SPEEDS.size() - 1)
 	hand_moving = bool(cfg.get_value("comfort", "hand_moving", hand_moving))
 	hand_menu = bool(cfg.get_value("comfort", "hand_menu", hand_menu))
+	range_grab = bool(cfg.get_value("comfort", "range_grab", range_grab))
 	passthrough = bool(cfg.get_value("view", "passthrough", passthrough))
 	_muted_on_load = bool(cfg.get_value("voice", "muted", false))
 	perf_monitor = bool(cfg.get_value("debug", "perf_monitor", false))
@@ -1250,6 +1266,7 @@ func save_settings() -> void:
 	cfg.set_value("comfort", "speed", speed_index)
 	cfg.set_value("comfort", "hand_moving", hand_moving)
 	cfg.set_value("comfort", "hand_menu", hand_menu)
+	cfg.set_value("comfort", "range_grab", range_grab)
 	cfg.set_value("view", "passthrough", passthrough)
 	cfg.set_value("voice", "muted", voice.muted if voice else _muted_on_load)
 	cfg.set_value("debug", "perf_monitor", perf_monitor)

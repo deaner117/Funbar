@@ -28,6 +28,7 @@ class Ball extends RigidBody3D:
 	var last_pos := Vector3.ZERO
 	var send_in := 0.0
 	var moving_for := 0.0
+	var range_grab := true   # (Settings > Range grab)
 
 	func grab_distance(p: Vector3) -> float:
 		return global_position.distance_to(p) - BALL_R

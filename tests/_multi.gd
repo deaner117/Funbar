@@ -597,6 +597,148 @@ func _test_bare_hands(a: Main, b: Main) -> void:
 		a.hands[i].fake_tracker = null
 
 
+## The laser from the index finger (held through a pinch), carrying the menu by its bar on the
+## laser, and Settings > Range grab (half a fist aims, a fist flies the thing in; b sees it held).
+func _test_reach(a: Main, b: Main) -> void:
+	var cam := a.camera.transform
+	var fwd := -cam.basis.z
+	fwd.y = 0.0
+	fwd = fwd.normalized()
+	var right := Vector3(-fwd.z, 0, fwd.x)
+	var tmpl: Node3D = HandModel.new(true)
+	a.origin.add_child(tmpl)
+	tmpl.set_curl(0.0, 0.0)
+	_place_wrist(tmpl, a.origin.global_transform * Transform3D(Basis.looking_at(fwd, Vector3.UP), cam.origin + fwd * 0.35 + Vector3(0, -0.3, 0) + right * 0.15))
+	var open := _joints_of(tmpl, a.origin)
+	tmpl.free()
+	var t := XRHandTracker.new()
+	t.hand = XRPositionalTracker.TRACKER_HAND_RIGHT
+	t.hand_tracking_source = XRHandTracker.HAND_TRACKING_SOURCE_UNOBSTRUCTED
+	_feed(t, open)
+	t.has_tracking_data = true
+	var h: Node = a.hands[1]
+	h.fake_tracker = t
+	await _wait(0.5)
+
+	# The laser starts at the index knuckle and points along the finger.
+	var ox: Transform3D = a.origin.global_transform
+	var kn: Vector3 = ox * (open[7] as Transform3D).origin
+	var along: Vector3 = (ox.basis * ((open[8] as Transform3D).origin - (open[7] as Transform3D).origin)).normalized()
+	check(h.ray_from.distance_to(kn) < 0.005 and h.ray_dir.dot(along) > 0.995,
+		"laser: from the index knuckle (%.4f m off) along the finger (%.4f)" % [h.ray_from.distance_to(kn), h.ray_dir.dot(along)])
+	# A pinch bending the index finger 35 degrees: the laser holds its way.
+	var before: Vector3 = h.ray_dir
+	var pinch := open.duplicate()
+	var k0: Vector3 = (open[7] as Transform3D).origin
+	var axis: Vector3 = (ox.basis.inverse() * right).normalized()
+	for j: int in [8, 9, 10]:
+		var p: Vector3 = (open[j] as Transform3D).origin
+		pinch[j] = Transform3D((open[j] as Transform3D).basis, k0 + (p - k0).rotated(axis, -0.6))
+	pinch[5] = Transform3D((pinch[5] as Transform3D).basis, (pinch[10] as Transform3D).origin)
+	_feed(t, pinch)
+	await _wait(0.3)
+	check(h.trigger_value() > 0.9 and rad_to_deg(h.ray_dir.angle_to(before)) < 2.0,
+		"laser: a pinch bending the finger doesn't swing it (%.2f deg)" % rad_to_deg(h.ray_dir.angle_to(before)))
+	_feed(t, open)
+	await _wait(0.4)
+	check(h.ray_dir.dot(along) > 0.995, "laser: after the pinch it's back along the finger (%.4f)" % h.ray_dir.dot(along))
+
+	# The laser carries the menu by its bar.
+	a.menu.open_at(a.camera.global_transform)
+	await _wait(0.1)
+	var grip: Node3D = null
+	for c in a.menu.get_children():
+		if c is MeshInstance3D and c.has_method("laser_grab"):
+			grip = c
+	var at: Vector3 = h.ray_from + h.ray_dir * 0.6
+	var mb := Basis.looking_at(h.ray_dir, Vector3.UP)
+	a.menu.global_transform = Transform3D(mb, at - mb * grip.position)
+	await _wait(0.15)
+	check(h._hover != null and h._hover.has_method("laser_grab"), "menu bar: the laser is on it (hovering %s)" % h._hover)
+	var pin2 := open.duplicate()
+	pin2[5] = Transform3D((pin2[5] as Transform3D).basis, (pin2[10] as Transform3D).origin)
+	_feed(t, pin2)
+	await _wait(0.1)
+	check(h._carry != null, "menu bar: a pinch on it picks the menu up on the laser")
+	var m0: Vector3 = a.menu.global_position
+	var shift := right * 0.15 + Vector3(0, 0.1, 0)
+	_feed(t, _moved(pin2, a.origin.global_transform.basis.inverse() * shift))
+	await _wait(0.6)
+	var held_pt: Vector3 = h.ray_from + h.ray_dir * h._carry_len
+	var bar_on: Vector3 = a.menu.global_transform * grip._grab_local
+	var to_eye: Vector3 = (a.camera.global_position - a.menu.global_position).normalized()
+	check(bar_on.distance_to(held_pt) < 0.02 and (a.menu.global_position - m0).dot(right) > 0.1,
+		"menu bar: the menu follows the laser (%.3f m moved, the spot taken %.3f m off it)" % [(a.menu.global_position - m0).dot(right), bar_on.distance_to(held_pt)])
+	check(a.menu.global_basis.z.normalized().dot(to_eye) > 0.97 and absf(a.menu.global_basis.x.y) < 0.01,
+		"menu bar: carried, it faces the eyes (%.3f), upright" % a.menu.global_basis.z.normalized().dot(to_eye))
+	var m1: Vector3 = a.menu.global_position
+	_feed(t, _moved(open, a.origin.global_transform.basis.inverse() * shift))
+	await _wait(0.2)
+	_feed(t, open)
+	await _wait(0.3)
+	check(h._carry == null and a.menu.global_position.distance_to(m1) < 0.01, "menu bar: letting go of the pinch leaves it there")
+	a.menu.close()
+	await _wait(0.1)
+
+	# Range grab: off at first; on, half a fist aims and a fist flies the can in.
+	check(a.range_grab == false, "range grab: off by default")
+	var pr: Node = a.modules["pr"]
+	var can: Node3D = null
+	for p: Node in pr.props:
+		if p.kind == "can" and p.visible:
+			can = p
+			break
+	var spot := Transform3D(Basis(), h.global_position - h.global_basis.z * 2.0)
+	can.freeze = true
+	can.global_transform = spot
+	can.target = spot
+	await _wait(0.1)
+	var half := open.duplicate()
+	var fist := open.duplicate()
+	var palm: Vector3 = (open[0] as Transform3D).origin
+	for j: int in [15, 20, 25]:
+		var p: Vector3 = (open[j] as Transform3D).origin
+		half[j] = Transform3D((open[j] as Transform3D).basis, palm + (p - palm).normalized() * 0.074)
+		fist[j] = Transform3D((open[j] as Transform3D).basis, palm + Vector3(0, -0.02, 0))
+	fist[5] = Transform3D((fist[5] as Transform3D).basis, (fist[10] as Transform3D).origin)
+	_feed(t, fist)
+	await _wait(0.2)
+	check(h.held == null, "range grab: off, a fist at nothing holds nothing")
+	_feed(t, open)
+	await _wait(0.2)
+	a.range_grab = true
+	_feed(t, half)
+	await _wait(0.2)
+	check(h._aim_target == can and h._aim_glow.visible and h._aim_line.visible, "range grab: half a fist aims at the can (grip %.2f)" % h.grip_value())
+	var d0: float = can.global_position.distance_to(h.grab_point())
+	_feed(t, fist)
+	await _wait(0.06)
+	var d_mid: float = can.global_position.distance_to(h.grab_point())
+	check(h.held == can and can.hand == h and not h._aim_glow.visible, "range grab: a fist grabs it from %.2f m" % d0)
+	check(d_mid > 0.2 and d_mid < d0 - 0.3, "range grab: it flies in (%.2f m to go after 0.06 s)" % d_mid)
+	await _wait(0.5)
+	var d1: float = can.global_position.distance_to(h.grab_point())
+	check(d1 < 0.12 and can.owner_slot == a.me(), "range grab: it's in the hand (%.3f m from the palm), and Alice's" % d1)
+	if b:
+		var bc: Node3D = b.modules["pr"].props[can.index]
+		check(bc.remote_held and bc.owner_slot == a.my_slot and bc.global_position.distance_to(can.global_position) < 0.1,
+			"range grab: Bob sees Alice holding it (%.3f m off)" % bc.global_position.distance_to(can.global_position))
+	_feed(t, open)
+	await _wait(0.2)
+	check(h.held == null and can.hand == null, "range grab: opening the hand lets go")
+	a.range_grab = false
+	t.has_tracking_data = false
+	await _wait(0.1)
+	h.fake_tracker = null
+
+
+func _moved(joints: Array, by: Vector3) -> Array:
+	var out := []
+	for tf: Transform3D in joints:
+		out.append(tf.translated(by))
+	return out
+
+
 ## Puts a hand model's wrist joint (the OpenXR way) at `wrist`.
 ## The menu's Tune page (whatever is on offer put aside): with nothing offered it says so;
 ## numbers a script offers (here a probe's
@@ -1055,6 +1197,9 @@ func _run() -> void:
 	check(b.friends_whereabouts().contains("Grand Hall"), "whereabouts: " + b.friends_whereabouts())
 
 	await _test_bare_hands(a, b)
+	a.place_at(Vector3(2.0, 0, 3.0), 0.0)
+	await _wait(0.3)
+	await _test_reach(a, b)
 	a.place_at(Vector3(2.0, 0, 3.0), 0.0)
 	await _wait(0.3)
 

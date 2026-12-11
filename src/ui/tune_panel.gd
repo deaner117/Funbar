@@ -45,9 +45,9 @@ func _ready() -> void:
 	bg.position.z = -0.012
 	bg.layers = Kit.VIS_ALL
 	add_child(bg)
-	var grip := Menu.Grip.new(self, GRIP_W)
+	# The bar to move it by, by hand or with the laser (menu.gd's Grip).
+	var grip := Menu.Grip.new(self, GRIP_W, Color(0.55, 0.58, 0.66))
 	grip.mesh = Kit.rbox_mesh(Vector3(GRIP_W, 0.024, 0.016), 0.008)
-	grip.material_override = Kit.flat(Color(0.55, 0.58, 0.66))
 	grip.position = Vector3(0, -_h / 2 - 0.035, 0)
 	grip.layers = Kit.VIS_ALL
 	add_child(grip)

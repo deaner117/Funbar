@@ -45,6 +45,7 @@ var _swatches: Array = []
 var _turn_buttons: Array = []
 var _hand_move_buttons: Array = []
 var _hand_menu_buttons: Array = []
+var _range_grab_buttons: Array = []
 var _speed_buttons: Array = []
 var _view_buttons: Array = []
 var _voice_buttons: Array = []
@@ -71,10 +72,9 @@ func _ready() -> void:
 	bg.position.z = -0.012
 	bg.layers = Kit.VIS_ALL
 	add_child(bg)
-	# The bar under it to grab and move it by (Grip).
-	var grip := Grip.new(self, GRIP_W)
+	# The bar under it to grab and move it by, by hand or with the laser (Grip).
+	var grip := Grip.new(self, GRIP_W, Color(0.55, 0.58, 0.66))
 	grip.mesh = Kit.rbox_mesh(Vector3(GRIP_W, 0.024, 0.016), 0.008)
-	grip.material_override = Kit.flat(Color(0.55, 0.58, 0.66))
 	grip.position = Vector3(0, -H / 2 - 0.035, 0)
 	grip.layers = Kit.VIS_ALL
 	add_child(grip)
@@ -232,20 +232,21 @@ func _build_settings(p: Node3D) -> void:
 		["Voice chat", ["Mic on", "Muted"], _voice_buttons, _on_voice],
 		["Hand moving", ["On", "Off"], _hand_move_buttons, _on_hand_move],
 		["Hand menu", ["On", "Off"], _hand_menu_buttons, _on_hand_menu],
+		["Range grab", ["On", "Off"], _range_grab_buttons, _on_range_grab],
 	]
-	# Rows of ROW_H buttons SETTINGS_STEP apart, the first one starting a few cm under the tabs.
+	# Rows of SETTINGS_H buttons SETTINGS_STEP apart, the first one starting right under the tabs.
 	for r in rows.size():
 		var y := _row_y(r, SETTINGS_STEP, SETTINGS_UNDER)
 		_text(p, rows[r][0], 0.026, Vector3(-0.29, y, 0), Color(0.8, 0.8, 0.85))
 		var opts: Array = rows[r][1]
 		for i in opts.size():
-			var b := _button(p, opts[i], Vector2(0.16, ROW_H), Vector3(-0.06 + i * 0.17, y, 0), KEY, (rows[r][3] as Callable).bind(i))
+			var b := _button(p, opts[i], Vector2(0.16, SETTINGS_H), Vector3(-0.06 + i * 0.17, y, 0), KEY, (rows[r][3] as Callable).bind(i))
 			(rows[r][2] as Array).append(b)
 	var hy := _row_y(rows.size(), SETTINGS_STEP, SETTINGS_UNDER)
 	_text(p, "Eye height", 0.026, Vector3(-0.29, hy, 0), Color(0.8, 0.8, 0.85))
-	_button(p, "Lower", Vector2(0.16, ROW_H), Vector3(-0.06, hy, 0), KEY, func() -> void: main.nudge_view_height(-0.1))
-	_button(p, "Standing", Vector2(0.16, ROW_H), Vector3(0.11, hy, 0), KEY, func() -> void: main.reset_view_height())
-	_button(p, "Higher", Vector2(0.16, ROW_H), Vector3(0.28, hy, 0), KEY, func() -> void: main.nudge_view_height(0.1))
+	_button(p, "Lower", Vector2(0.16, SETTINGS_H), Vector3(-0.06, hy, 0), KEY, func() -> void: main.nudge_view_height(-0.1))
+	_button(p, "Standing", Vector2(0.16, SETTINGS_H), Vector3(0.11, hy, 0), KEY, func() -> void: main.reset_view_height())
+	_button(p, "Higher", Vector2(0.16, SETTINGS_H), Vector3(0.28, hy, 0), KEY, func() -> void: main.nudge_view_height(0.1))
 	# The mic's level: a bar to the right of the voice chat buttons.
 	var my := _row_y(3, SETTINGS_STEP, SETTINGS_UNDER)
 	_mic_label = _text(p, "Mic", 0.02, Vector3(MIC_X, my + 0.019, 0), Color(0.7, 0.7, 0.75))
@@ -254,15 +255,16 @@ func _build_settings(p: Node3D) -> void:
 	_mic_bar.material_override = Kit.flat(Color(0.3, 0.9, 0.4))
 	_mic_bar.position = Vector3(MIC_X, my - 0.006, 0)
 	p.add_child(_mic_bar)
-	var hint := _text(p, "\"My room\" = passthrough, with the furniture and games in your real room.", 0.017, Vector3(0, -H / 2 + 0.035, 0), Color(0.6, 0.6, 0.65), W - 0.1)
+	var hint := _text(p, "\"My room\" = passthrough, with the furniture and games in your real room.", 0.017, Vector3(0, -H / 2 + 0.024, 0), Color(0.6, 0.6, 0.65), W - 0.1)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
 const ROW_H := 0.052
 const ROW_STEP := 0.068
-## The Settings page's rows are a bit closer and start right under the tabs (SETTINGS_UNDER), to
-## fit all of them above its note.
-const SETTINGS_STEP := 0.06
+## The Settings page's rows are lower buttons (SETTINGS_H), closer together, starting right under
+## the tabs (SETTINGS_UNDER), so all nine (Hand menu and Range grab made it nine) fit above its note.
+const SETTINGS_H := 0.042
+const SETTINGS_STEP := 0.047
 const SETTINGS_UNDER := 0.0
 const MIC_X := 0.315   # the mic level bar (Settings): its middle, and its length at full level
 const MIC_W := 0.17
@@ -344,6 +346,8 @@ func refresh() -> void:
 		(_hand_move_buttons[i] as Button3D).active = (i == 0) == main.hand_moving
 	for i in _hand_menu_buttons.size():
 		(_hand_menu_buttons[i] as Button3D).active = (i == 0) == main.hand_menu
+	for i in _range_grab_buttons.size():
+		(_range_grab_buttons[i] as Button3D).active = (i == 0) == main.range_grab
 	for i in _view_buttons.size():
 		(_view_buttons[i] as Button3D).active = (i == 1) == main.passthrough
 		(_view_buttons[i] as Button3D).enabled = i == 0 or main.passthrough_available()
@@ -430,6 +434,12 @@ func _on_hand_move(i: int) -> void:
 ## gesture), only a controller's menu button; a hand can still shut it.
 func _on_hand_menu(i: int) -> void:
 	main.hand_menu = i == 0
+	main.save_settings()
+	refresh()
+
+
+func _on_range_grab(i: int) -> void:
+	main.range_grab = i == 0
 	main.save_settings()
 	refresh()
 
@@ -536,18 +546,37 @@ func _refresh_tune() -> void:
 
 # ---------------------------------------------------------------- moving it
 
-## The bar under the panel: grab it (grip, or a fist with a bare hand) and the menu goes with your
-## hand, kept upright; let go to leave it there.
+## The bar under the panel. Grab it (grip, or a fist with a bare hand) and the menu goes with your
+## hand, kept upright; let go to leave it there. Or point the laser at it and hold the trigger (a
+## pinch): it rides the laser, the spot you took it by staying that far along it, turned to face
+## you, until you let go. It lights up while the laser is on it or it's held.
 class Grip extends MeshInstance3D:
+	## How quickly the menu catches up with the laser (1/s): smooths the pointer's shake, which
+	## grows with distance.
+	const CARRY_EASE := 18.0
 	var menu: Node3D
 	var half := 0.15
 	var _hand: Node3D
 	var _offset := Transform3D.IDENTITY
+	var _laser_hand: Node3D = null
+	var _grab_local := Vector3.ZERO   # where the laser took hold, in the menu's frame
+	var _laser_at := Vector3.ZERO     # where the laser holds that spot now (world)
+	var _mat: StandardMaterial3D
+	var _color: Color
+	var _hover_frame := -100
+	var _lit := false
 
-	func _init(m: Node3D, width: float) -> void:
+	func _init(m: Node3D, width: float, color: Color) -> void:
 		menu = m
 		half = width / 2.0
+		_color = color
+		_mat = Kit.flat(color).duplicate()   # its own: it lights up (only its colour changes)
+		material_override = _mat
 		add_to_group("grabbable")
+		add_child(GripHit.new(self, Vector3(width + 0.02, 0.05, 0.03)))
+
+	func _ready() -> void:
+		set_process(false)
 
 	## How far p (world) is from the bar, or INF while the menu's shut.
 	func grab_distance(p: Vector3) -> float:
@@ -558,19 +587,97 @@ class Grip extends MeshInstance3D:
 
 	func on_grab(hand: Node) -> bool:
 		_hand = hand
+		_laser_hand = null   # (a hand on it takes over from a laser)
 		_offset = _hand.global_transform.affine_inverse() * menu.global_transform
+		set_process(true)
 		return true
 
 	func on_release(_hand_released: Node) -> void:
 		_hand = null
 
-	func _process(_delta: float) -> void:
-		if _hand == null or not is_instance_valid(_hand):
-			return
-		var t := _hand.global_transform * _offset
-		var z := t.basis.z.normalized()
-		var x := Vector3.UP.cross(z)
-		if x.length_squared() < 0.0001:
-			return   # (faced straight up or down: hold the last)
-		x = x.normalized()
-		menu.global_transform = Transform3D(Basis(x, z.cross(x), z), t.origin)
+	## The laser is on it (every physics tick it is).
+	func hover() -> void:
+		_hover_frame = Engine.get_physics_frames()
+		set_process(true)
+
+	func laser_grab(hand: Node3D, at: Vector3) -> bool:
+		if _hand != null or not menu.visible:
+			return false
+		_laser_hand = hand
+		_grab_local = menu.to_local(at)
+		_laser_at = at
+		set_process(true)
+		return true
+
+	func laser_move(hand: Node3D, at: Vector3) -> void:
+		if hand == _laser_hand:
+			_laser_at = at
+
+	func laser_release(hand: Node3D) -> void:
+		if hand == _laser_hand:
+			_laser_hand = null
+
+	func _process(delta: float) -> void:
+		var lit := _hand != null or _laser_hand != null or Engine.get_physics_frames() - _hover_frame <= 2
+		if lit != _lit:
+			_lit = lit
+			_mat.albedo_color = _color.lightened(0.4) if lit else _color
+		if _hand != null and is_instance_valid(_hand):
+			var t := _hand.global_transform * _offset
+			var z := t.basis.z.normalized()
+			var x := Vector3.UP.cross(z)
+			if x.length_squared() < 0.0001:
+				return   # (faced straight up or down: hold the last)
+			x = x.normalized()
+			menu.global_transform = Transform3D(Basis(x, z.cross(x), z), t.origin)
+		elif _laser_hand != null:
+			if not is_instance_valid(_laser_hand) or not menu.visible:
+				_laser_hand = null
+				return
+			# Its middle facing the eyes, upright, with the spot the laser took hold of where the
+			# laser is.
+			var cam: Node3D = menu.main.get("camera") if menu.main else null
+			var mid := _laser_at - menu.global_basis * _grab_local
+			var z := (cam.global_position - mid) if cam else menu.global_basis.z
+			var x := Vector3.UP.cross(z)
+			if x.length_squared() < 0.0001:
+				return
+			x = x.normalized()
+			z = z.normalized()
+			var b := Basis(x, z.cross(x), z)
+			var want := Transform3D(b, _laser_at - b * _grab_local)
+			menu.global_transform = menu.global_transform.interpolate_with(want, 1.0 - exp(-CARRY_EASE * delta))
+		elif not lit:
+			set_process(false)
+
+
+## The Grip's target for the lasers (LAYER_UI, off while hidden, like a Button3D's): passes the
+## laser's hover, grab, moves and letting go on to the bar.
+class GripHit extends StaticBody3D:
+	var grip: Grip
+
+	func _init(g: Grip, size: Vector3) -> void:
+		grip = g
+		collision_layer = Kit.LAYER_UI
+		collision_mask = 0
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = size
+		cs.shape = box
+		add_child(cs)
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_VISIBILITY_CHANGED:
+			collision_layer = Kit.LAYER_UI if is_visible_in_tree() else 0
+
+	func hover() -> void:
+		grip.hover()
+
+	func laser_grab(hand: Node3D, at: Vector3) -> bool:
+		return grip.laser_grab(hand, at)
+
+	func laser_move(hand: Node3D, at: Vector3) -> void:
+		grip.laser_move(hand, at)
+
+	func laser_release(hand: Node3D) -> void:
+		grip.laser_release(hand)
