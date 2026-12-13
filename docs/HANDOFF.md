@@ -344,6 +344,8 @@ it). `SPAWN` picks where you first appear: a travel room, a `--shots` view name 
 `x, y, z, yaw` (degrees). `HOT_TUB_GUESTS=on|off` brings the guests out or sends them away from
 the start; a room you join with people in it already has its own setting, and that wins.
 `DYNAMIC_RESOLUTION=off` builds without Meta's dynamic resolution (read by `build.ps1`, above).
+`TUNE_TAB=off` leaves the menu's Tune tab out (`main.tune_tab`, read before the menu is built;
+the page is still built, so `show_page("Tune")` works, and the other tabs re-centre).
 The mansion preset's `include_filter` packs `local.env` into the APK when it exists, so rebuild after changing it
 (`.\deploy.ps1 -Build`). Desktop runs read it directly. Tests, `--shots` and `--bench` ignore
 it. The startup log prints what it read (`local.env: ...`). A clean checkout has no
