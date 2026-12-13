@@ -81,9 +81,13 @@ func _ready() -> void:
 	Kit.add_label(self, "SAM & DEAN WORLDWIDE", 0.032, Vector3(-W / 2 + 0.17, H / 2 - 0.035, 0), 0.0, Color(0.95, 0.8, 0.45))
 	_button(self, "X", Vector2(0.06, 0.05), Vector3(W / 2 - 0.045, H / 2 - 0.04, 0), STOP, close)
 	var names := ["Home", "Travel", "Me", "Music", "Settings", "Debug", "Tune"]
-	for i in names.size():
-		var n: String = names[i]
-		_tabs[n] = _button(self, n, Vector2(TAB_W, 0.05), Vector3((i - (names.size() - 1) / 2.0) * (TAB_W + 0.006), TAB_Y, 0), TAB, show_page.bind(n))
+	# local.env TUNE_TAB=off (main.tune_tab) leaves the Tune tab out; its page is still built (and
+	# the rest re-centre), so show_page("Tune") and the big Tune panels' code keep working.
+	var tabbed := names.filter(func(n: String) -> bool: return n != "Tune" or main == null or main.tune_tab)
+	for i in tabbed.size():
+		var n: String = tabbed[i]
+		_tabs[n] = _button(self, n, Vector2(TAB_W, 0.05), Vector3((i - (tabbed.size() - 1) / 2.0) * (TAB_W + 0.006), TAB_Y, 0), TAB, show_page.bind(n))
+	for n: String in names:
 		var page := Node3D.new()
 		add_child(page)
 		_pages[n] = page
@@ -116,7 +120,8 @@ func show_page(n: String) -> void:
 	_page = n
 	for k: String in _pages:
 		(_pages[k] as Node3D).visible = k == n
-		(_tabs[k] as Button3D).active = k == n
+		if _tabs.has(k):
+			(_tabs[k] as Button3D).active = k == n
 	refresh()
 
 

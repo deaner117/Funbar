@@ -108,6 +108,9 @@ var _climb_anchor := Vector3.ZERO   # where the pulling hand holds on (world)
 var net: Net
 var voice: Voice
 var menu: Menu
+## Whether the menu shows its Tune tab: local.env's TUNE_TAB=off hides it (read before the menu is
+## built; tests and --shots runs ignore local.env, so they always have it).
+var tune_tab := true
 ## The big Tune panels opened so far (toggle_tune_panel), by name.
 var tune_panels := {}
 var env: Environment
@@ -161,6 +164,7 @@ func _ready() -> void:
 		local_env = read_env(LOCAL_ENV)
 		if not local_env.is_empty():
 			print("local.env: ", local_env)
+		tune_tab = str(local_env.get("TUNE_TAB", "on")).strip_edges().to_lower() not in ["off", "0", "false", "no"]
 	if not test_mode:
 		load_settings()
 	if args.has("name"):
