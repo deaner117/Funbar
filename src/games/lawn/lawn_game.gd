@@ -31,6 +31,9 @@ var active := false
 ## and whether each side has thrown at all this game.
 var pending := [-1, -1]
 var played := [false, false]
+## What each side scored on each of its turns (a round, a frame, a hole...), in order: the cells of
+## the scoreboard's table.
+var turns := [[], []]
 
 
 func build() -> void:
@@ -127,12 +130,49 @@ func on_event(_e: String, _d: Variant, _from: int) -> void:
 	pass
 
 
-## The scoreboard: [title, Red's line, Blue's line, the line under them].
-func board() -> Array:
+## The scoreboard's title.
+func board_title() -> String:
 	var t := title
 	if target > 0:
 		t += "   -   first to %d%s" % [target, " exactly" if exact else ""]
-	return [t, "%s     %d" % [lg.team_name(0, team_slot[0]), scores[0]], "%s     %d" % [lg.team_name(1, team_slot[1]), scores[1]], status]
+	return t
+
+
+## The table's cells for a side: what it scored on each turn so far.
+func cells(team: int) -> Array:
+	return (turns[team] as Array).map(func(x: Variant) -> String: return str(x))
+
+
+## How many cells a row has (a side with more turns shows its latest).
+func columns() -> int:
+	return 10
+
+
+## Labels over the cells (none: just the turns in order).
+func headers() -> Array:
+	return []
+
+
+## The last column: its label, and each side's figure there.
+func total_header() -> String:
+	return "TOTAL"
+
+
+func total_text(team: int) -> String:
+	return str(scores[team])
+
+
+## The scoreboard as text: [title, Red's row, Blue's row, the line under them] (for logs and tests).
+func board() -> Array:
+	var rows := []
+	for team in 2:
+		rows.append("%s  | %s |  %s %s" % [lg.team_name(team, team_slot[team]), " ".join(cells(team)), total_header().to_lower(), total_text(team)])
+	return [board_title(), rows[0], rows[1], status]
+
+
+## A side's turn scored (the referee).
+func add_turn(team: int, v: Variant) -> void:
+	turns[team].append(v)
 
 
 # ---------------------------------------------------------------- the referee's helpers
@@ -144,6 +184,7 @@ func new_game() -> void:
 	pending = [-1, -1]
 	played = [false, false]
 	team_slot = [-1, -1]
+	turns = [[], []]
 	status = "New game"
 	reset()
 	return_all()
@@ -161,7 +202,7 @@ func return_all() -> void:
 
 
 func state() -> Dictionary:
-	var d := {"sc": scores, "ts": team_slot, "m": status, "o": over, "pe": pending, "pl": played}
+	var d := {"sc": scores, "ts": team_slot, "m": status, "o": over, "pe": pending, "pl": played, "tu": turns}
 	write_state(d)
 	return d
 
@@ -177,6 +218,8 @@ func apply(d: Dictionary) -> void:
 	pending = [int(pe[0]), int(pe[1])]
 	var pl: Array = d.get("pl", [false, false])
 	played = [bool(pl[0]), bool(pl[1])]
+	var tu: Array = d.get("tu", [[], []])
+	turns = [(tu[0] as Array).duplicate(), (tu[1] as Array).duplicate()] if tu.size() == 2 else [[], []]
 	read_state(d)
 
 
@@ -201,6 +244,7 @@ func note_throwers() -> bool:
 ## A side has finished a round worth `pts`. Once both sides have (or the other side isn't
 ## playing at all), the difference goes to whoever scored more.
 func round_done(team: int, pts: int) -> void:
+	add_turn(team, pts)
 	played[team] = true
 	pending[team] = pts
 	var other := 1 - team

@@ -6,9 +6,14 @@ extends "res://src/games/lawn/lawn_game.gd"
 ## costs a stroke and the disc comes back to where you threw from. When everyone playing has
 ## holed out, everyone goes on to the next tee. Fewest strokes over the three holes wins.
 ##
-## A disc flies on its own here (simulate): lift and drag from its angle of attack (the usual
-## flat-plate disc model: CL = 0.15 + 1.4a, CD = 0.08 + 2.72(a + 3 deg)^2), a gentle turn to the
-## right while it's fast and a fade to the left as it slows, then it skids to a stop.
+## A disc flies on its own here (simulate, _fly), as a spinning wing: lift and drag from its angle
+## of attack (a golf disc's numbers, falling to a flat plate's when it stalls) and a pitching moment
+## that, because it spins, tips it sideways instead of nose up (gyroscopic precession). Nothing is
+## scripted: tilt it (hyzer, anhyzer) and it curves that way, as lift leans with it; thrown fast and
+## flat it drifts a little right (a right-hand backhand) while its nose is pushed down, then fades
+## left as it slows and its nose is pushed up; a forehand (spun the other way) mirrors it; nose up
+## it climbs, stalls and drops away. Which way it spins is read from how the hand turned the disc
+## as it let go (_held_turn), else a backhand for that hand. Then it skids to a stop.
 
 const HOLES := [
 	{"tee": Vector3(0.6, 0.0, 23.3), "basket": Vector3(-9.8, 0.0, 35.4), "par": 3},
@@ -21,6 +26,25 @@ const DISC_R := 0.105
 const MASS := 0.17
 const AREA := PI * DISC_R * DISC_R
 const RHO := 1.225
+## Its aerodynamics (a stable midrange): lift CL0 + CLA a, drag CD0 + CDA (a - A0)^2 (at most
+## CD_MAX), pitching moment CM0 + CMA a (|CM| at most CM_MAX), a in radians; past STALL its lift
+## falls to a flat plate's. A 15 m/s backhand thrown flat goes about 43 m, 11 m/s about 18 m.
+const CL0 := 0.2
+const CLA := 2.4
+const CD0 := 0.07
+const CDA := 1.0
+const A0 := -0.052
+const CD_MAX := 1.3
+const CM0 := -0.02
+const CMA := 0.2
+const CM_MAX := 0.12
+const STALL := Vector2(0.35, 0.6)
+## Spin: its rim speed over its speed as it leaves the hand, its moment of inertia about its axis,
+## and how fast the spin dies (1/s).
+const SPIN_ADV := 0.5
+const INERTIA := 0.55 * MASS * DISC_R * DISC_R
+const SPIN_DECAY := 0.03
+const SPIN_READ := 4.0      # rad/s: the hand turning the disc slower than this doesn't say which way
 const HOVER := 0.9          # a disc waits this high over its lie
 const LIE_REACH := 2.2      # throw from within this of your lie
 const CHAIN_R := 0.27
@@ -129,11 +153,32 @@ func on_home(t: Thing) -> void:
 
 func on_grabbed(t: Thing) -> void:
 	t.data["mode"] = "held"
+	t.data["turn"] = 0.0
+	t.data["prev"] = t.global_basis.orthonormalized()
 
 
-func on_thrown(t: Thing, _hand: Node, v: Vector3) -> void:
+## In the hand: how fast the hand turns the disc about its own axis (smoothed), which says which
+## way it'll spin (a right-hand backhand turns it clockwise seen from above, a forehand the
+## other way).
+func held_step(t: Thing, delta: float) -> void:
+	var bs := t.global_basis.orthonormalized()
+	var prev: Basis = t.data.get("prev", bs)
+	t.data["prev"] = bs
+	if delta <= 0.0:
+		return
+	var rel := bs * prev.inverse()
+	var q := rel.get_rotation_quaternion()
+	var ang := q.get_angle()
+	if ang > PI:
+		ang -= TAU
+	var about := q.get_axis().dot(bs.y) * ang / delta if absf(ang) > 0.0001 else 0.0
+	t.data["turn"] = lerpf(float(t.data.get("turn", 0.0)), about, 1.0 - exp(-25.0 * delta))
+
+
+func on_thrown(t: Thing, hand: Node, v: Vector3) -> void:
 	t.data["mode"] = "fly"
 	t.data["back"] = false
+	t.data["w"] = _spin(t, hand, v.length())
 	var lie: Vector3 = _lies[t.team]
 	var off := Vector2(t.global_position.x - lie.x, t.global_position.z - lie.z).length()
 	if _holed[t.team] or over:
@@ -153,6 +198,17 @@ func on_thrown(t: Thing, _hand: Node, v: Vector3) -> void:
 	lg.event(self, "throw", [t.index])
 
 
+## Its spin as it leaves the hand (rad/s about its axis, + counterclockwise seen from its top):
+## the way the hand was turning it, or else a backhand for that hand.
+func _spin(t: Thing, hand: Node, sp: float) -> float:
+	var turn := float(t.data.get("turn", 0.0))
+	var sgn := signf(turn)
+	if absf(turn) < SPIN_READ:
+		var right: bool = hand != null and hand.get("tracker") == &"right_hand"
+		sgn = -1.0 if right else 1.0
+	return sgn * maxf(SPIN_ADV * sp / DISC_R, 20.0)
+
+
 func simulate(t: Thing, delta: float) -> void:
 	match str(t.data["mode"]):
 		"fly":
@@ -167,24 +223,34 @@ func simulate(t: Thing, delta: float) -> void:
 func _fly(t: Thing, h: float) -> bool:
 	var v := t.vel
 	var bs := t.global_basis.orthonormalized()
-	var n := bs.y
+	var w := float(t.data.get("w", -50.0))
+	var acc := G
 	var sp := v.length()
-	if sp > 0.1:
+	if sp > 0.3:
+		var n := bs.y
 		var vh := v / sp
-		var alpha := asin(clampf(-vh.dot(n), -1.0, 1.0))
+		var vn := vh.dot(n)
+		var alpha := asin(clampf(-vn, -1.0, 1.0))   # + when the air meets its underside
 		var q := 0.5 * RHO * sp * sp * AREA
-		var lift_dir := n - vh * vh.dot(n)
-		if lift_dir.length() > 0.0001:
-			lift_dir = lift_dir.normalized()
-		var cl := 0.15 + 1.4 * alpha
-		var cd := 0.08 + 2.72 * (alpha + 0.052) * (alpha + 0.052)
-		v += ((lift_dir * cl - vh * cd) * q / MASS + G) * h
-		# Turn right while it's fast, fade left as it slows (a right-hand backhand's flight).
-		var k := clampf(sp / 15.0, 0.0, 1.0)
-		var bank := (0.25 * k - 0.6 * (1.0 - k)) * h
-		bs = Basis(vh, bank) * bs
-	else:
-		v += G * h
+		var stall := smoothstep(STALL.x, STALL.y, absf(alpha))
+		var cl := lerpf(CL0 + CLA * alpha, sin(2.0 * alpha), stall)
+		var cd := minf(CD0 + CDA * (alpha - A0) * (alpha - A0), CD_MAX)
+		var lift_dir := n - vh * vn   # square to its path, on its top's side
+		if lift_dir.length_squared() > 0.000001:
+			acc += (lift_dir.normalized() * cl - vh * cd) * q / MASS
+		else:
+			acc -= vh * cd * q / MASS
+		# The pitching moment (nose up when +) about the axis across its path, in its plane. On a
+		# spinning disc it doesn't pitch it: its axis swings toward the moment's (precession).
+		var ahead := vh - n * vn
+		if ahead.length_squared() > 0.000001 and absf(w) > 1.0:
+			var cm := clampf(CM0 + CMA * alpha, -CM_MAX, CM_MAX)
+			var tau := ahead.normalized().cross(n) * (q * 2.0 * DISC_R * cm)
+			var n2 := (n + tau * (h / (INERTIA * w))).normalized()
+			bs = Basis(Quaternion(n, n2)) * bs
+	w *= exp(-SPIN_DECAY * h)
+	t.data["w"] = w
+	v += acc * h
 	var p0 := t.global_position
 	var p1 := p0 + v * h
 	# Into the chains?
@@ -253,11 +319,15 @@ func _landed(t: Thing) -> void:
 
 
 func pack_extra(t: Thing) -> Variant:
-	return str(t.data["mode"])
+	return [str(t.data["mode"]), signf(float(t.data.get("w", -1.0)))]
 
 
 func unpack_extra(t: Thing, x: Variant) -> void:
-	t.data["mode"] = str(x)
+	if x is Array and (x as Array).size() >= 2:
+		t.data["mode"] = str(x[0])
+		t.data["w"] = float(x[1])
+	else:
+		t.data["mode"] = str(x)
 
 
 func tick(delta: float) -> void:
@@ -265,7 +335,7 @@ func tick(delta: float) -> void:
 		var t: Thing = _discs[team]
 		var mi: MeshInstance3D = t.get_child(0) if t.get_child_count() > 0 else null
 		if mi != null and str(t.data.get("mode", "")) == "fly":
-			mi.rotate_y(25.0 * delta)
+			mi.rotate_y(signf(float(t.data.get("w", -1.0))) * 25.0 * delta)
 		var lie: Vector3 = _lies[team]
 		var show: bool = not _holed[team] and lie != Vector3.ZERO and str(t.data.get("mode", "")) != "fly"
 		_markers[team].position = Vector3(lie.x, GROUND + 0.003, lie.z) if show else Vector3(0, -50, 0)
@@ -379,15 +449,32 @@ func return_all() -> void:
 			lg.put_home(t, _hover_xf(_lies[team]))
 
 
-func board() -> Array:
-	var lines := []
-	for team in 2:
-		var cells := ""
-		for k in HOLES.size():
-			var s: int = _strokes[team][k]
-			cells += "  %s" % (str(s) if s > 0 else "-")
-		lines.append("%s   %s   = %d" % [lg.team_name(team, team_slot[team]), cells, _total(team)])
-	return ["DISC GOLF   -   hole %d of %d, par %d" % [_hole + 1, HOLES.size(), HOLES[_hole]["par"]], lines[0], lines[1], status]
+func board_title() -> String:
+	return "DISC GOLF   -   hole %d of %d, par %d" % [_hole + 1, HOLES.size(), HOLES[_hole]["par"]]
+
+
+## A cell per hole: its strokes (blank until that side throws there).
+func cells(team: int) -> Array:
+	var out := []
+	for k in HOLES.size():
+		var st: int = _strokes[team][k]
+		out.append(str(st) if st > 0 else "")
+	return out
+
+
+func columns() -> int:
+	return HOLES.size()
+
+
+func headers() -> Array:
+	var out := []
+	for k in HOLES.size():
+		out.append("HOLE %d" % (k + 1))
+	return out
+
+
+func total_text(team: int) -> String:
+	return str(_total(team))
 
 
 func write_state(d: Dictionary) -> void:

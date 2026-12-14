@@ -16,6 +16,7 @@ const BACK := 2.0
 
 var _parts: Array[MultiMesh] = []   # steel, brass, flights
 var _back := [0.0, 0.0]
+var _tp := [0, 0]          # points this turn (its darts so far)
 
 
 func build() -> void:
@@ -140,7 +141,11 @@ func on_event(e: String, d: Variant, _from: int) -> void:
 	main.notify("In the lid! 3 points" if pts == 3 else "Hit the can!")
 	if main.is_host() and not over:
 		note_throwers()
+		_tp[t.team] += pts
 		award(t.team, pts, "in the lid!" if pts == 3 else "in its side")
+		if over:   # (the referee stops: this turn goes in now)
+			add_turn(t.team, _tp[t.team])
+			_tp[t.team] = 0
 		lg.send_state(self)
 
 
@@ -160,6 +165,7 @@ func tick(_delta: float) -> void:
 
 func reset() -> void:
 	_back = [0.0, 0.0]
+	_tp = [0, 0]
 
 
 func return_all() -> void:
@@ -185,3 +191,6 @@ func referee(delta: float) -> void:
 				done = false
 		if done:
 			_back[team] = BACK
+			add_turn(team, _tp[team])
+			_tp[team] = 0
+			lg.send_state(self)

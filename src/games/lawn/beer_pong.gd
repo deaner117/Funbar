@@ -36,6 +36,7 @@ var _beer: MultiMesh
 var _turn := 0                 # who's throwing
 var _res := {}                 # ball index -> "sink" / "miss" this turn
 var _sunk := 0                 # balls sunk this turn
+var _made := 0                 # cups taken this turn (a bounce shot takes two)
 var _phase := "play"           # play, redemption
 var _cleared_by := -1          # who cleared the other side's cups (redemption)
 var _next := 0.0
@@ -273,12 +274,14 @@ func _judge_sink(ti: int, team: int, bounce: bool) -> void:
 	var shooter := _turn
 	if team != shooter:   # sinking the other side's cup (not your own)
 		scores[shooter] += 1
+		_made += 1
 		if bounce:
 			# A bounce shot takes a second cup too: the furthest one back still standing.
 			for i in CUPS:
 				if _alive[team][i]:
 					lg.event(self, "extra", [-1, team, i])
 					scores[shooter] += 1
+					_made += 1
 					break
 	_sunk += 1
 	_judge(ti, "sink")
@@ -304,6 +307,8 @@ func note_throwers_for_turn() -> bool:
 
 
 func _end_turn() -> void:
+	add_turn(_turn, _made)
+	_made = 0
 	var other := 1 - _turn
 	if _cups_left(other) == 0:
 		if _phase == "play":
@@ -355,6 +360,7 @@ func reset() -> void:
 	_turn = 0
 	_res.clear()
 	_sunk = 0
+	_made = 0
 	_phase = "play"
 	_cleared_by = -1
 	_next = 0.0
@@ -371,12 +377,16 @@ func return_all() -> void:
 		lg.put_home(things[i], Transform3D(Basis.IDENTITY, _holder(_turn, i)))
 
 
-func board() -> Array:
-	var t := title + ("   -   REDEMPTION" if _phase == "redemption" else "")
-	var lines := []
-	for team in 2:
-		lines.append("%s     cups left %d%s" % [lg.team_name(team, team_slot[team]), _cups_left(team), "   <- throwing" if team == _turn and not over else ""])
-	return [t, lines[0], lines[1], status]
+func board_title() -> String:
+	return title + ("   -   REDEMPTION" if _phase == "redemption" else "")
+
+
+func total_header() -> String:
+	return "CUPS LEFT"
+
+
+func total_text(team: int) -> String:
+	return str(_cups_left(team))
 
 
 func write_state(d: Dictionary) -> void:

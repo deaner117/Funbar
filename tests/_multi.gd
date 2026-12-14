@@ -1081,7 +1081,7 @@ func _test_lawn(a: Main, b: Main) -> void:
 	a.release(ah)
 	await _wait(1.2)
 	check(not ag._alive[1][9] and not bg._alive[1][9], "lawn: the cup Alice sank is gone for both")
-	check(str(bg.board()[2]).contains("cups left 9"), "lawn: Bob's board: " + str(bg.board()[2]))
+	check(bg.total_text(1) == "9", "lawn: Bob's board: " + str(bg.board()))
 	bl._command("new")
 	await _wait(0.8)
 	check(ag._alive[1][9] and bg._alive[1][9], "lawn: New game from Bob's stand racks the cups again for both")

@@ -209,7 +209,7 @@ src/games/lawn/    The backyard games on the lawn (module `lg`, history item 62)
                    networking (lg_o/lg_e/lg_s...)
   lawn_game.gd     Base of a game: Red v Blue score, names, rounds with cancellation, hooks
   lawn_thing.gd    A throwable (a rigid ball, or moved by its game's own simulation)
-  cornhole.gd      Scoring for props.gd's boards and bags     bocce.gd   Bocce court
+  cornhole.gd      Scoring for props.gd's boards and bags     bocce.gd   Open bocce
   ladder_ball.gd   Ladder and bolas (a two-ball rope simulation that wraps on the rungs)
   beer_pong.gd     Table, cups and rules from the owner's USA vs Vietnam game
   beer_darts.gd    Two cans and darts that stick        disc_golf.gd  Three holes round the lawn
@@ -547,10 +547,33 @@ up a free thing the hand aims at and flies it in.
     ball hangs from its own side of the rung on its share of the rope, and the rope slips only
     when one side pulls `SLIP` (2.5) times harder (a capstan), so off-centre catches fall off.
   - Dart: gravity, a little drag, nose into the wind; sticks where a ray from its tip hits.
-  - Disc: lift and drag from its angle of attack (CL 0.15 + 1.4a, CD 0.08 + 2.72(a + 3 deg)^2),
-    a turn right when fast and fade left when slow, a skid to a stop; the chains catch it
-    within 27 cm of the pole. A disc waits 0.9 m over its lie (no stooping); a throw counts
+  - Disc (`disc_golf._fly`): a spinning wing, nothing scripted. Lift and drag from its angle
+    of attack (golf-disc numbers: CL 0.2 + 2.4a, CD 0.07 + 1.0(a + 3 deg)^2, at most 1.3; past
+    20 to 34 deg its lift blends to a flat plate's, sin 2a), lift square to its path on its top's
+    side (so a tilted disc curves that way: hyzer left, anhyzer right for a right-hand backhand),
+    and a pitching moment (CM -0.02 + 0.2a, at most 0.12) that, as it spins, tips its axis
+    sideways instead (gyroscopic precession, dn = torque h / (I w)): fast and flat (small a) a
+    little drift right, slower (a grows as it drops) the fade left; a forehand spins the other
+    way and mirrors it. Spin: rim speed half its speed (at least 20 rad/s), its sign from how
+    the hand turned the disc about its axis as it let go (`held_step`, smoothed), else a
+    backhand for that hand. A 15 m/s flat backhand goes about 44 m, 11 m/s about 18 m (the
+    lawn is about 16 m long: throw soft). Then a skid to a stop; the chains catch it within
+    27 cm of the pole. A disc waits 0.9 m over its lie (no stooping); a throw counts
     only from within 2.2 m of it.
+- **Bocce is open**: no court. The pallino is thrown from anywhere (a ring on the grass shows
+  where, `lg_e` "from"); the frame's scored as before, then every ball is gathered where the
+  pallino lay (`_next_frame`, kept inside the hedges and off the tub deck) and the next frame is
+  thrown from there. Past the hedges, on the patio or the tub's deck a ball is out (doesn't
+  count); the pallino out spoils the frame. New game / Return all bring the balls back by the
+  stand.
+- **The scoreboard** is a table: a row per side, a cell per turn (a round, a frame, a hole, a
+  pong turn's cups, a darts turn's points) filled left to right, the total at the end (cups
+  left for pong). Each game records its turns with `add_turn` (`turns`, sent in its state;
+  `round_done` records rounds) and can change the columns (`cells`, `columns`: 10, the
+  latest shown when there are more; disc golf a column per hole with `headers`;
+  `total_header`/`total_text`). It's drawn by a Node2D into a SubViewport (1536 x 816) only
+  when something changes (UPDATE_ONCE) and shown on one unshaded quad: one draw call, fewer than
+  the four Label3Ds it replaced. `board()` still gives it as text for logs and tests.
 - **Beer pong** follows the USA vs Vietnam game: the cup is a hollow trimesh (both faces
   solid), the ball 2.7 g with bounce 0.9, friction 0.01 and drag 0.12 v^2, slowed to 60% off a
   cup's back lip (`_cup_give`), sunk once below the drink's surface inside the cup. Ten cups a
@@ -558,7 +581,7 @@ up a free thing the hand aims at and flies it in.
   redemption and three-cup overtime. Not ported: obstacles, power-ups, swatting, reracks.
 - **Cost**: each game's fixtures merged; its moving parts drawn as MultiMeshes (bocce balls,
   bolas and ropes, darts, cups), so a game adds a handful of draw calls, plus the stand's
-  buttons and labels and the board's five labels.
+  buttons and labels and the board's one quad (its SubViewport drawn only when it changes).
 - Testing on the PC: a scratch script with a pretend hand (`lawn.grab` / `let_go`) plays them;
   `tests/_multi.gd` `_test_lawn` checks the shared choice, a sunk cup and New game.
 
@@ -2988,11 +3011,14 @@ up a free thing the hand aims at and flies it in.
      still reaching its limit.
 62. **Backyard games (2026-12-14)**: the owner asked for a panel on the lawn to swap between
     games (bocce, ladder ball, beer pong from USA vs Vietnam, beer darts, disc golf), all
-    really working for two players, with the score kept and shown. `src/games/lawn/` (section
+    really working for two players, with the score kept and shown. After watching the films the
+    owner asked for bocce to be open rather than on a court, for disc flights to be physically
+    accurate (curve, drift and fall away by their angle), and for the board to show each side's
+    score per turn in a two-row table (no turn counter). `src/games/lawn/` (section
     5, "Backyard games"): a stand by the stepping stones with a button per game, New game,
-    Return all and the game's rules, and a scoreboard beside the lane. Cornhole stays
+    Return all and the game's rules, and a scoreboard beside the lane (a table of turns). Cornhole stays
     `props.gd`'s boards and bags, now scored (3 in the hole, 1 on the board, cancellation, to
-    21) and put away while another game is on. Bocce has a sand court on the lane; ladder ball
+    21) and put away while another game is on. Bocce is open play anywhere on the lawn; ladder ball
     a ladder at the far end and bolas that wrap round its rungs; beer pong a table with ten
     cups a side (the pong rules: balls back, bounce shots, redemption, overtime); beer darts
     two cans on posts; disc golf three par-3 holes round the lawn (the hot tub deck is out of

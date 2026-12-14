@@ -28,6 +28,8 @@ const THROW_BOOST := 1.05
 ## toward the patio steps and the lane), and the scoreboard beside the lane, facing up it.
 const STAND := [Vector3(-2.6, -0.05, 22.7), 2.36]
 const BOARD := [Vector3(-3.7, -0.05, 30.4), 1.86]
+const BOARD_SIZE := Vector2(2.24, 1.19)   # the scoreboard's face (m) and its pixels
+const BOARD_PX := Vector2i(1536, 816)
 const GROUND := -0.05
 const RED := Color(0.85, 0.16, 0.13)
 const BLUE := Color(0.2, 0.42, 0.92)
@@ -40,9 +42,8 @@ var things: Array = []
 
 var _buttons: Array = []
 var _how: Label3D
-var _title: Label3D
-var _lines: Array[Label3D] = []
-var _status: Label3D
+var _board_vp: SubViewport   # the scoreboard's face, drawn again only when it changes
+var _board_draw: Node2D
 var _dirty := true
 
 
@@ -118,6 +119,9 @@ func _build_stand() -> void:
 	_how.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
+## The scoreboard: a title, a table of what each side scored on each turn (a row each, a cell a
+## turn, filled in left to right, the total at the end) and the line under it. Drawn into a
+## SubViewport only when it changes (UPDATE_ONCE) and shown on one unshaded quad: one draw call.
 func _build_board() -> void:
 	var p := Node3D.new()
 	p.position = BOARD[0]
@@ -128,14 +132,26 @@ func _build_board() -> void:
 		Kit.add_box(p, Vector3(0.1, 2.6, 0.1), Vector3(sx, 1.3, -0.06), wood, Kit.LAYER_FURNITURE)
 	Kit.add_box(p, Vector3(2.3, 1.25, 0.06), Vector3(0, 1.95, -0.03), Kit.mat(Color(0.08, 0.1, 0.09), 0.9), Kit.LAYER_FURNITURE)
 	Kit.add_box(p, Vector3(2.4, 0.06, 0.1), Vector3(0, 2.6, -0.04), wood)
-	_title = Kit.add_label(p, "", 0.1, Vector3(0, 2.42, 0.005), 0.0, Color(1, 0.95, 0.8))
-	for c: Color in [RED.lightened(0.2), BLUE.lightened(0.3)]:
-		var l := Kit.add_label(p, "", 0.13, Vector3(0, 2.18 - 0.22 * _lines.size(), 0.005), 0.0, c)
-		_lines.append(l)
-	_status = Kit.add_label(p, "", 0.075, Vector3(0, 1.62, 0.005), 0.0, Color(1.0, 0.86, 0.4))
-	_status.width = 2900.0
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_board_vp = SubViewport.new()
+	_board_vp.size = BOARD_PX
+	_board_vp.disable_3d = true
+	_board_vp.transparent_bg = false
+	_board_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_board_draw = Node2D.new()
+	_board_draw.draw.connect(_draw_board)
+	_board_vp.add_child(_board_draw)
+	p.add_child(_board_vp)
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = BOARD_SIZE
+	mi.mesh = qm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_texture = _board_vp.get_texture()
+	mi.material_override = m
+	mi.position = Vector3(0, 1.95, 0.004)
+	mi.layers = Kit.vis_layers
+	p.add_child(mi)
 
 
 func _refresh() -> void:
@@ -146,11 +162,61 @@ func _refresh() -> void:
 	if g == null:
 		return
 	_how.text = g.how
-	var b: Array = g.board()
-	_title.text = b[0]
-	_lines[0].text = b[1]
-	_lines[1].text = b[2]
-	_status.text = b[3]
+	_board_draw.queue_redraw()
+	_board_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+## Draws the scoreboard's face (BOARD_PX pixels) for the game that's on.
+func _draw_board() -> void:
+	var g: Node = games[active]
+	var d := _board_draw
+	var font: Font = ThemeDB.fallback_font
+	var w := float(BOARD_PX.x)
+	d.draw_rect(Rect2(Vector2.ZERO, Vector2(BOARD_PX)), Color(0.08, 0.1, 0.09))
+	d.draw_string(font, Vector2(0, 100), g.board_title(), HORIZONTAL_ALIGNMENT_CENTER, w, 72, Color(1, 0.95, 0.8))
+	# The table: names, the turn cells (the latest columns() of them), the total.
+	var n: int = g.columns()
+	var cl: Array = [g.cells(0), g.cells(1)]
+	var start := maxi(0, maxi(cl[0].size(), cl[1].size()) - n)
+	var x0 := 480.0
+	var x1 := 1270.0
+	var cw := (x1 - x0) / n
+	var tx := 1290.0
+	var tw := w - 30.0 - tx
+	var top := 214.0
+	var rh := 172.0
+	var heads: Array = g.headers()
+	var dim := Color(0.75, 0.75, 0.7)
+	for k in mini(n, heads.size() - start):
+		d.draw_string(font, Vector2(x0 + cw * k, top - 14), str(heads[start + k]), HORIZONTAL_ALIGNMENT_CENTER, cw, 30, dim)
+	d.draw_string(font, Vector2(tx, top - 14), g.total_header(), HORIZONTAL_ALIGNMENT_CENTER, tw, 30, dim)
+	for team in 2:
+		var y := top + team * (rh + 14.0)
+		var c: Color = RED if team == 0 else BLUE
+		var name := _fit_text(font, team_name(team, g.team_slot[team]), 58, x0 - 50.0)
+		d.draw_string(font, Vector2(30, y + rh / 2.0 + 20), name, HORIZONTAL_ALIGNMENT_LEFT, -1, 58, c.lightened(0.3))
+		var row: Array = cl[team]
+		for k in n:
+			var i := start + k
+			var txt: String = str(row[i]) if i < row.size() else ""
+			var cell := Rect2(x0 + cw * k + 3.0, y, cw - 6.0, rh)
+			d.draw_rect(cell, c.darkened(0.55) if txt != "" else Color(0.15, 0.17, 0.16))
+			if txt != "":
+				d.draw_string(font, Vector2(cell.position.x, y + rh / 2.0 + 27), txt, HORIZONTAL_ALIGNMENT_CENTER, cell.size.x, 78, Color(1, 1, 0.97))
+		var tot := Rect2(tx, y, tw, rh)
+		d.draw_rect(tot, c.darkened(0.3))
+		d.draw_string(font, Vector2(tx, y + rh / 2.0 + 36), g.total_text(team), HORIZONTAL_ALIGNMENT_CENTER, tw, 104, Color(1, 1, 1))
+	d.draw_multiline_string(font, Vector2(30, top + 2.0 * rh + 14.0 + 80.0), g.status, HORIZONTAL_ALIGNMENT_CENTER, w - 60.0, 54, 3, Color(1.0, 0.86, 0.4))
+
+
+## text, cut short with "..." to fit in width px at size.
+static func _fit_text(font: Font, text: String, size: int, width: float) -> String:
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= width:
+		return text
+	var t := text
+	while t.length() > 1 and font.get_string_size(t + "...", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > width:
+		t = t.substr(0, t.length() - 1)
+	return t + "..."
 
 
 ## Redraws the board and the stand (a game's score or state changed).
