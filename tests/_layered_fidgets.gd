@@ -63,8 +63,9 @@ func _make() -> void:
 		stand_ankle[i] = g * p._bone_o(l[2])
 		stand_toe[i] = (g * p._bone_o(_toe(l))).y
 		foot_pitch[i] = _pitch(l)
+	# (stand_neck_roll is left out for now: the owner wants more work on it first.)
 	for f: Array in [["stand_glance_back", _glance_back()], ["stand_hair_tuck", _hair_tuck()], ["stand_giggle", _giggle()],
-			["stand_hip_sway", _hip_sway()], ["stand_neck_roll", _neck_roll()]]:
+			["stand_hip_sway", _hip_sway()]]:
 		if _wanted(f[0]):
 			_layered(f[0], f[1][0], f[1][1], f[1][2])
 
@@ -381,8 +382,8 @@ func _giggle() -> Array:
 	var beats := [
 		[0.0, {"Upper chest": Vector3(-3, 0, 0), "Head": Vector3(-4, 0, 0), "L collarbone": Vector3(0, 0, 3),
 			"R collarbone": Vector3(0, 0, -3), "face:Surprised": 0.25}],
-		[0.3, {"face:Surprised": 0.0, "face:Laugh": 0.9, "L reach": [1.0, chest, Vector3(0.02, 0.04, 0.16), Vector3(18, -6, 8)],
-			"L hand": Vector3(-20, 0, 0), "L fingers": Vector2(25, 4), "Eyes": [Vector3(6, -10, 0), 0.0],
+		[0.3, {"face:Surprised": 0.0, "face:Laugh": 0.9, "L reach": [1.0, chest, Vector3(0.02, 0.01, 0.155), Vector3(14, -6, 8)],
+			"L hand": Vector3(-4, 0, 0), "L fingers": Vector2(25, 4), "Eyes": [Vector3(6, -10, 0), 0.0],
 			"Head": [Vector3(4, -14, -6), 0.04], "Neck": Vector3(2, -5, -2)}],
 	]
 	# The bursts: chest and shoulders forward, then back up, smaller each time.
@@ -401,7 +402,7 @@ func _giggle() -> Array:
 		[t + 0.1, {"Chest": Vector3.ZERO, "Upper chest": Vector3(-1.5, 0, 0), "L collarbone": Vector3.ZERO,
 			"R collarbone": Vector3.ZERO, "Pelvis": Vector3.ZERO, "Eyes": [Vector3(0, 4, 0), 0.0],
 			"Head": [Vector3(-1, 4, 3), 0.05], "Neck": Vector3.ZERO, "face:Laugh": 0.0, "face:Happy": 0.9}],
-		[t + 0.6, {"L reach": [0.0, chest, Vector3(0.02, 0.04, 0.16), Vector3(18, -6, 8)], "L hand": Vector3.ZERO,
+		[t + 0.6, {"L reach": [0.0, chest, Vector3(0.02, 0.01, 0.155), Vector3(14, -6, 8)], "L hand": Vector3.ZERO,
 			"L fingers": Vector2.ZERO, "Eyes": Vector3.ZERO}],
 		[t + 1.3, {"Head": Vector3.ZERO, "Upper chest": Vector3.ZERO, "face:Happy": 0.35}],
 		[t + 2.0, {"face:Happy": 0.0}],

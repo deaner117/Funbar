@@ -2940,7 +2940,9 @@ up a free thing the hand aims at and flies it in.
    for a quick shimmy to start her breasts jiggling, plus more natural fidgets for the secret
    room guest and the hot tub guests: "lots of parts of the body moving at once", with
    overshoot and corrections, like her own clip.
-   - **Shimmy** (`desk_hands_lean`, `tests/_desk_fidgets.gd` `_shimmy_keys`): a breath in, then
+   - **Shimmy** (`tests/_desk_fidgets.gd` `_shimmy_keys`, **off**: `SHIMMY_ON` is false, so the
+     baked `desk_hands_lean` keeps its old sway; the owner reviewed it and wants more work on it
+     before it goes in): a breath in, then
      each shoulder in turn pushed forward and down toward its hand (`SHIMMY`: the collarbone the
      most, the chest a little, hips and waist the other way, the head kept on you), three sizes
      dying away (`SHIMMY_AMP`), about 3 swings a second (near the jiggle's 2.6 Hz), smiling. With
@@ -2952,7 +2954,9 @@ up a free thing the hand aims at and flies it in.
      left shoulder back, so the chest twist has to go the other way from the collarbone push.
    - **Layered fidgets** for the secret room guest (`tests/_layered_fidgets.gd`, baked into
      `models/npcobserver/baked/` like the desk ones): `stand_glance_back`, `stand_hair_tuck`,
-     `stand_giggle`, `stand_hip_sway`, `stand_neck_roll`. A fidget is a list of beats (a time and
+     `stand_giggle`, `stand_hip_sway` (approved by the owner; the giggle's raised hand lowered a
+     little and its wrist straightened after review). `_neck_roll` is written but not baked: the
+     owner wants more work on it first. A fidget is a list of beats (a time and
      the turns parts head for); every part follows on a spring of its own (`SPRINGS`: speed,
      damping, delay), so hips lead and chest, shoulders, arms and hands follow later and looser,
      or eyes and head lead a turn; "Body" moves her, "L/R reach" put a hand somewhere (a weight
@@ -2967,7 +2971,8 @@ up a free thing the hand aims at and flies it in.
      on the lip or thigh), "head" after her look. New kinds: the teal guest's "laugh", the lip
      guest's "glance", the bather's "sigh" (in their fidget lists and times).
    - Reviewed with GIFs filmed on the PC (a scratch recorder: `--fixed-fps 20`, raw frames, a
-     small GIF encoder in Node); none of it tried on the headset yet.
+     small GIF encoder in Node; the chat showed GIFs as stills, so a private claude.ai page
+     played them from JPEG frame sheets); none of it tried on the headset yet.
 
 ---
 

@@ -3,8 +3,9 @@ extends SceneTree
 ## guest_poser.gd's own controls (turns, Body, Reach, Curl and Spread), saves them as key frames,
 ## plays them as sequences and bakes each (guest_anim.bake) into models/npcobserver/baked/, so
 ## every headset has them as fidgets:
-## - desk_hands_lean: she leans over the desk onto both straight arms, back straight, a quick shoulder
-##   shimmy (_shimmy_keys), looks up at you, then bends further at her hips;
+## - desk_hands_lean: she leans over the desk onto both straight arms, back straight, sways her
+##   shoulders (or, with SHIMMY_ON, a quick shoulder shimmy: _shimmy_keys), looks up at you, then
+##   bends further at her hips;
 ## - desk_elbows: she leans down onto her elbows, forearms on the glass, hands flat
 ##   side by side, then props her chin on her right fist;
 ## - desk_side_lean_right / _left: standing mostly upright, she reaches one straight arm out to the
@@ -385,7 +386,15 @@ func _hands_lean() -> Array:
 	_pose(lean, Vector3(0, 0, a_fit.bz), fing)
 	_plant(a_fit.at)
 	var a := _save()
+	if not SHIMMY_ON:
+		var sw := _sway_keys(lean, Vector3(0, 0, a_fit.bz), fing, func() -> void: _plant(a_fit.at))
+		return _hands_lean_rest(lean, fing, a, a_fit, _sway_steps(a, sw), [a, 1.4, 1.2])
 	var sh := _shimmy_keys(lean, Vector3(0, 0, a_fit.bz), fing, func() -> void: _plant(a_fit.at))
+	return _hands_lean_rest(lean, fing, a, a_fit, _shimmy_steps(a, sh), [a, 1.4, 1.0])
+
+
+## The rest of the hands lean after its shoulder steps: she looks up at you, then bends further.
+func _hands_lean_rest(lean: Dictionary, fing: Dictionary, a: int, a_fit: Dictionary, shoulders: Array, first: Array) -> Array:
 	var look := lean.duplicate()
 	look["Waist"] = (lean.Waist as Vector3) + Vector3(0, 6, 3)
 	look["Head"] = (lean.Head as Vector3) + Vector3(-6, 8, -8)
@@ -398,7 +407,7 @@ func _hands_lean() -> Array:
 	_pose(deep, Vector3(0, 0, c_fit.bz), {"L fingers": Vector2(4, 10), "R fingers": Vector2(4, 10)})
 	_plant(c_fit.at)
 	var c := _save()
-	return [[a, 1.4, 1.0]] + _shimmy_steps(a, sh) + [[b, 1.3, 1.8], [a, 1.1, 0.4], [c, 1.3, 1.8], [a, 1.2, 0.5]]
+	return [first] + shoulders + [[b, 1.3, 1.8], [a, 1.1, 0.4], [c, 1.3, 1.8], [a, 1.2, 0.5]]
 
 
 ## The best [hinge, hips back] for hands(): bent at her hips, back arched in, elbows on the glass.
@@ -634,7 +643,9 @@ func _sway_keys(offs: Dictionary, body: Vector3, fing: Dictionary, settle: Calla
 ## arms about themselves): each keeps the plane it has in the planted pose, its elbow found from
 ## its shoulder's new place and its wrist's old one, its upper arm and forearm swung there by the
 ## least turn, its hand as it was. Key frames: a breath in first, then [left, right] at each of
-## SHIMMY_AMP (it dies away).
+## SHIMMY_AMP (it dies away). Off for now (SHIMMY_ON): the owner wants more work on it first, so the
+## baked desk_hands_lean keeps its sway.
+const SHIMMY_ON := false
 const SHIMMY := {"L collarbone": Vector3(0, 9, -3), "R collarbone": Vector3(0, 9, 3), "Chest": Vector3(0, 2.5, 0),
 	"Upper chest": Vector3(0, 2, 1), "Waist": Vector3(0, -1.2, 0), "Pelvis": Vector3(0, -1, 0.6),
 	"Neck": Vector3(0, -2.5, -1), "Head": Vector3(1, -2, -1.5)}
