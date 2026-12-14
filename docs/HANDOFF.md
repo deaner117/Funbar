@@ -39,7 +39,7 @@ as a separate app).
 | Upper Hall | floor at y 6.2, over the lounge (x -18.7..-16.3, z -17.5..4.6) and along the Grand Hall's south side (to x 1.6, z 4.6..7) | a long hallway with a red runner, lamps, pictures and plants, ending in the arch onto the balcony and a sky panel set into its end wall |
 | Balcony | over the patio door, x -2.2..2.2, z 7.38..9.58, y 6.2, on stone brackets | two Adirondack chairs looking out at the cornhole, angled toward each other, a **hookah** between them you can smoke (`hookah.gd`) |
 | Patio | south, x -10..10, z 7..21 (outdoors, under one of nine skies) | sunken **pool** (water shader, ladder, floats), **fire pit** (stone ring, fire, marshmallow stand, woodpile), **gas BBQ** with meat, **drinks cooler**, umbrella tables, loungers, **string lights on wires**, two **outdoor speakers**, a **glass railing** with a 4.4 m opening (`PATIO_GAP`) to the lawn |
-| Lawn | south of the patio, through a gap in the railing | **cornhole** (2 boards, red/blue bags), **hot tub** with steps and a **swim-up bar** (second bartender, `bt2`; tiki torches either side, steps down into its pit) on a deck at x 8, z 26 (`hot_tub.gd`), hedges, flowers, trees |
+| Lawn | south of the patio, through a gap in the railing | **backyard games** on the lane down the middle, picked at a stand by the stepping stones, score on a board beside the lane (`src/games/lawn/`): **cornhole** (2 boards, red/blue bags), bocce, ladder ball, beer pong, beer darts, disc golf (three holes round the lawn); **hot tub** with steps and a **swim-up bar** (second bartender, `bt2`; tiki torches either side, steps down into its pit) on a deck at x 8, z 26 (`hot_tub.gd`), hedges, flowers, trees |
 
 North is -z and east is +x. The floor is at y = 0 everywhere; the lawn is at y = -0.05.
 
@@ -204,6 +204,15 @@ src/characters/    The people who live here (all from models/, see CREDITS.md)
 src/games/         The games
   air_hockey.gd, connect_four.gd, basketball.gd
   gym.gd           The gym's LED scoreboard you run from a scorer's table, and its gravity panel
+src/games/lawn/    The backyard games on the lawn (module `lg`, history item 62)
+  lawn_games.gd    The stand that picks the game, the scoreboard, and the shared throwables'
+                   networking (lg_o/lg_e/lg_s...)
+  lawn_game.gd     Base of a game: Red v Blue score, names, rounds with cancellation, hooks
+  lawn_thing.gd    A throwable (a rigid ball, or moved by its game's own simulation)
+  cornhole.gd      Scoring for props.gd's boards and bags     bocce.gd   Open bocce
+  ladder_ball.gd   Ladder and bolas (a two-ball rope simulation that wraps on the rungs)
+  beer_pong.gd     Table, cups and rules from the owner's USA vs Vietnam game
+  beer_darts.gd    Two cans and darts that stick        disc_golf.gd  Three holes round the lawn
 src/games/arcade/  The arcade machines
   arcade_kit.gd    Shared pieces: cabinets with lit marquees, CRT-style SubViewport screens,
                    synthesized sound effects
@@ -353,7 +362,7 @@ it. The startup log prints what it read (`local.env: ...`). A clean checkout has
 whatever is in it.
 
 **Two-player test** (run this after any gameplay or network change; it should print
-`269 passed, 0 failed`):
+`276 passed, 0 failed`):
 ```powershell
 cd server; npx wrangler dev --port 8787      # in another terminal
 tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd
@@ -510,6 +519,71 @@ up a free thing the hand aims at and flies it in.
   goes into the water is put out.
 - A **"Tidy up"** button on the cooler sends every prop that nobody is holding back home (one
   log per rack slot; the other logs go back to the pool).
+
+### Backyard games (src/games/lawn/, module `lg`, history item 62)
+- **One game on the lane at a time.** The stand (`lawn_games.STAND`, by the stepping stones)
+  picks it for everyone (`lg_sel`); the others are put away: hidden and
+  `PROCESS_MODE_DISABLED` (their bodies leave the physics world), cornhole through
+  `props.set_cornhole()` (its two boards are merged on their own so they can be hidden; its
+  bags hidden like spent logs). Only the game that's on runs any per-tick code.
+- **Red v Blue, the host referees.** Each game is a `lawn_game.gd` with `scores`,
+  `team_slot` (who last threw for each side: the names on the board) and a `status` line. Only
+  the host's headset (`main.is_host()`) runs `referee()`, decides points and sends the game's
+  `state()` (`lg_s`); everyone draws the board from it. Buttons on a guest's stand (New game,
+  Return all) go to the host as `lg_c`. Cornhole and ladder ball score rounds with cancellation
+  (`round_done`: once both sides have thrown a round only the difference counts; a side
+  playing alone scores straight); ladder ball must hit 21 exactly.
+- **Throwables** (`lawn_thing.gd`) work like the basketballs: whoever grabbed one last
+  simulates and streams it (`lg_o`, with the game's own extra: a bola's second ball, a dart
+  stuck, a disc's mode); `thrown`/`thrower` go with it, `still_for` is worked out on every
+  headset from where it's shown, so the referee can wait for everything to lie still. A
+  rolling ball of ours about to hit someone else's takes it over first (`_claim_near`), so
+  bocce knock-ons work. `put_home` sends one back (the referee does it after a round).
+  The thrower's headset judges what needs exact physics and sends it as an event (`lg_e`): a
+  sunk pong cup, a dart in a can, a disc in the chains, a stroke, a lie, out of bounds.
+- **Custom simulations** (things with `custom`, always kinematic, moved by `simulate`):
+  - Bola: two points on a rope (4 substeps, position-based); a rope sweeping across a rung
+    (`_catch`: the rung segment against the two triangles the rope swept) catches it; then each
+    ball hangs from its own side of the rung on its share of the rope, and the rope slips only
+    when one side pulls `SLIP` (2.5) times harder (a capstan), so off-centre catches fall off.
+  - Dart: gravity, a little drag, nose into the wind; sticks where a ray from its tip hits.
+  - Disc (`disc_golf._fly`): a spinning wing, nothing scripted. Lift and drag from its angle
+    of attack (golf-disc numbers: CL 0.2 + 2.4a, CD 0.07 + 1.0(a + 3 deg)^2, at most 1.3; past
+    20 to 34 deg its lift blends to a flat plate's, sin 2a), lift square to its path on its top's
+    side (so a tilted disc curves that way: hyzer left, anhyzer right for a right-hand backhand),
+    and a pitching moment (CM -0.02 + 0.2a, at most 0.12) that, as it spins, tips its axis
+    sideways instead (gyroscopic precession, dn = torque h / (I w)): fast and flat (small a) a
+    little drift right, slower (a grows as it drops) the fade left; a forehand spins the other
+    way and mirrors it. Spin: rim speed half its speed (at least 20 rad/s), its sign from how
+    the hand turned the disc about its axis as it let go (`held_step`, smoothed), else a
+    backhand for that hand. A 15 m/s flat backhand goes about 44 m, 11 m/s about 18 m (the
+    lawn is about 16 m long: throw soft). Then a skid to a stop; the chains catch it within
+    27 cm of the pole. A disc waits 0.9 m over its lie (no stooping); a throw counts
+    only from within 2.2 m of it.
+- **Bocce is open**: no court. The pallino is thrown from anywhere (a ring on the grass shows
+  where, `lg_e` "from"); the frame's scored as before, then every ball is gathered where the
+  pallino lay (`_next_frame`, kept inside the hedges and off the tub deck) and the next frame is
+  thrown from there. Past the hedges, on the patio or the tub's deck a ball is out (doesn't
+  count); the pallino out spoils the frame. New game / Return all bring the balls back by the
+  stand.
+- **The scoreboard** is a table: a row per side, a cell per turn (a round, a frame, a hole, a
+  pong turn's cups, a darts turn's points) filled left to right, the total at the end (cups
+  left for pong). Each game records its turns with `add_turn` (`turns`, sent in its state;
+  `round_done` records rounds) and can change the columns (`cells`, `columns`: 10, the
+  latest shown when there are more; disc golf a column per hole with `headers`;
+  `total_header`/`total_text`). It's drawn by a Node2D into a SubViewport (1536 x 816) only
+  when something changes (UPDATE_ONCE) and shown on one unshaded quad: one draw call, fewer than
+  the four Label3Ds it replaced. `board()` still gives it as text for logs and tests.
+- **Beer pong** follows the USA vs Vietnam game: the cup is a hollow trimesh (both faces
+  solid), the ball 2.7 g with bounce 0.9, friction 0.01 and drag 0.12 v^2, slowed to 60% off a
+  cup's back lip (`_cup_give`), sunk once below the drink's surface inside the cup. Ten cups a
+  side, two balls a turn, balls back, bounce shots (first touch the table) take two cups,
+  redemption and three-cup overtime. Not ported: obstacles, power-ups, swatting, reracks.
+- **Cost**: each game's fixtures merged; its moving parts drawn as MultiMeshes (bocce balls,
+  bolas and ropes, darts, cups), so a game adds a handful of draw calls, plus the stand's
+  buttons and labels and the board's one quad (its SubViewport drawn only when it changes).
+- Testing on the PC: a scratch script with a pretend hand (`lawn.grab` / `let_go`) plays them;
+  `tests/_multi.gd` `_test_lawn` checks the shared choice, a sunk cup and New game.
 
 ### Firewood (firewood.gd, props.gd, fire.gd; history item 20)
 - Every log is made from a seed by `Firewood.spec()`: 30% rounds (8–12 cm), halves, thirds and
@@ -2975,6 +3049,25 @@ up a free thing the hand aims at and flies it in.
    - Reviewed with GIFs filmed on the PC (a scratch recorder: `--fixed-fps 20`, raw frames, a
      small GIF encoder in Node; the chat showed GIFs as stills, so a private claude.ai page
      played them from JPEG frame sheets); none of it tried on the headset yet.
+62. **Backyard games (2026-12-14)**: the owner asked for a panel on the lawn to swap between
+    games (bocce, ladder ball, beer pong from USA vs Vietnam, beer darts, disc golf), all
+    really working for two players, with the score kept and shown. After watching the films the
+    owner asked for bocce to be open rather than on a court, for disc flights to be physically
+    accurate (curve, drift and fall away by their angle), and for the board to show each side's
+    score per turn in a two-row table (no turn counter). `src/games/lawn/` (section
+    5, "Backyard games"): a stand by the stepping stones with a button per game, New game,
+    Return all and the game's rules, and a scoreboard beside the lane (a table of turns). Cornhole stays
+    `props.gd`'s boards and bags, now scored (3 in the hole, 1 on the board, cancellation, to
+    21) and put away while another game is on. Bocce is open play anywhere on the lawn; ladder ball
+    a ladder at the far end and bolas that wrap round its rungs; beer pong a table with ten
+    cups a side (the pong rules: balls back, bounce shots, redemption, overtime); beer darts
+    two cans on posts; disc golf three par-3 holes round the lawn (the hot tub deck is out of
+    bounds) and a stroke count per hole.
+   - Played on the PC by a scratch script with a pretend hand; films of each game sent to the
+     owner. Not yet tried on the headset: throw strength (`THROW_BOOST`), how easy the bolas
+     catch, and the disc's flight need a feel test there.
+   - `tests/_multi.gd` `_test_lawn`: the stand's choice reaches the other player, a cup sunk
+     by one is gone for both, New game from a guest's stand racks it again.
 
 ---
 
@@ -3061,8 +3154,8 @@ up a free thing the hand aims at and flies it in.
   but just start with Caucasian"). `HandModel.set_skin()` is ready; it needs a Me-page option
   and a network field in `hello`.
 - Look at other VR hangout apps (Rec Room, Horizon Worlds, Bigscreen, VRChat worlds) for more
-  backyard and party activities: e.g. beer pong (see the owner's earlier USA vs Vietnam
-  project), a TV or projector, darts, a dance floor with lights.
+  backyard and party activities: e.g. a TV or projector, a dance floor with lights. (Beer pong,
+  beer darts and more are on the lawn now: history item 62.)
 - **NPCs in the hot tub**: three guests are in: the bather on the left bench (`hot_tub_bather.gd`,
   history item 11, which replaced the code-dressed base mesh of item 8), the realistic one on
   the back-right bench (`hot_tub_guest.gd`, item 9), and one sitting on the lip
@@ -3075,7 +3168,6 @@ up a free thing the hand aims at and flies it in.
 - **Diving** (history item 32): try the hand-over-hand climb, the 6 m drop and the underwater
   view on the headset. Ideas: a bounce off the springboard, a slide, swimming strokes with the
   arms instead of the stick.
-- The cornhole score is only announced, not kept. A scoreboard like basketball's would help.
 - Possibly a forearm or sleeve to the elbow, and a more human avatar body for friends (still a
   capsule and a head sphere).
 - Test with two real headsets in different places (only tested in-process so far). The voice

@@ -1,6 +1,7 @@
 extends SceneTree
 ## Two players in one process (each in its own SubViewport world) join the same room on a local
 ## relay and check that everything is shared: names, poses, Connect Four, air hockey, basketball,
+## the backyard games,
 ## voice, the jukebox, and leaving.
 ##
 ##   (in server/) npx wrangler dev --port 8787
@@ -1056,6 +1057,40 @@ func _test_debug(a: Main, b: Main) -> void:
 
 
 ## The meshes and lights in some nodes and under them.
+## The backyard games: the stand's choice is shared (the cornhole put away), a pong ball dropped
+## into a cup sinks it for both, and New game from either stand racks the cups again.
+func _test_lawn(a: Main, b: Main) -> void:
+	var al: Node = a.modules["lg"]
+	var bl: Node = b.modules["lg"]
+	var bpr: Node = b.modules["pr"]
+	bl._buttons[3].on_press.call()
+	await _wait(0.6)
+	check(al.active == 3 and bl.active == 3, "lawn: Bob picks beer pong at the stand, Alice's lane switches too")
+	check(not bpr.props_of("bag")[0].visible and not a.modules["pr"].props_of("bag")[0].visible, "lawn: the cornhole bags are put away on both")
+	var ag: Node = al.games[3]
+	var bg: Node = bl.games[3]
+	var ah := _hand(a)
+	var ball: Node3D = ag.things[0]
+	ah.global_position = ball.global_position
+	a.try_grab(ah)
+	check(ah.held == ball, "lawn: Alice grabbed a pong ball")
+	var cup: Vector3 = ag._cup_pos[1][9]
+	ah.global_position = cup + Vector3(0, 0.35, 0)
+	await _wait(0.3)
+	ah.velocity = Vector3.ZERO
+	a.release(ah)
+	await _wait(1.2)
+	check(not ag._alive[1][9] and not bg._alive[1][9], "lawn: the cup Alice sank is gone for both")
+	check(bg.total_text(1) == "9", "lawn: Bob's board: " + str(bg.board()))
+	bl._command("new")
+	await _wait(0.8)
+	check(ag._alive[1][9] and bg._alive[1][9], "lawn: New game from Bob's stand racks the cups again for both")
+	al._choose(0)
+	await _wait(0.6)
+	check(bl.active == 0 and bpr.props_of("bag")[0].visible, "lawn: back to cornhole, the bags are out again for Bob")
+	ah.queue_free()
+
+
 func _visuals(nodes: Array) -> Array:
 	var out := []
 	for n: Node in nodes:
@@ -2354,6 +2389,7 @@ func _run() -> void:
 	await _test_jump(a, b)
 	await _test_debug(a, b)
 	await _test_tune(a)
+	await _test_lawn(a, b)
 
 	# Bob leaves.
 	var bob_slot := b.my_slot
