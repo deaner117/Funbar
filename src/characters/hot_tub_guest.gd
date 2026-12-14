@@ -621,6 +621,7 @@ func _pose(delta: float) -> void:
 	# Sitting back, breathing.
 	_turn("Hip", Vector3.RIGHT, LEAN)
 	_turn("Spine02", Vector3.RIGHT, -0.03 + 0.012 * sin(_t * 1.5))
+	_layered("body")   # (a layered fidget's body turns, before her arms and legs: LAYERED)
 	for s: float in [-1.0, 1.0]:   # her left is -x
 		_legs_on_bench(s)
 		_arm_on_lip(s, ARM_ELBOW_IN, ARM_BACK, ARM_WRIST_IN, ARM_SHRUG)
@@ -628,6 +629,7 @@ func _pose(delta: float) -> void:
 	if _fid_kind == "hug":
 		_hug(_fid_w(), _fid_s)
 	_look_around(delta)
+	_layered("head")
 
 
 ## The arm bones the "hug" fidget moves (each side's, after "L_" or "R_"; those the rig lacks are
@@ -956,13 +958,13 @@ var _fid_wait := randf_range(3.0, 8.0)
 const FIDGET_GAP := Vector2(4.0, 11.0)
 ## The teal guest's fidgets ([kind, side]; picked at random, a kind listed twice comes twice as
 ## often).
-const TEAL_FIDGETS := [["lip", -1.0], ["lip", 1.0], ["kick", -1.0], ["kick", 1.0], ["hug", -1.0], ["hug", 1.0]]
+const TEAL_FIDGETS := [["lip", -1.0], ["lip", 1.0], ["kick", -1.0], ["kick", 1.0], ["hug", -1.0], ["hug", 1.0], ["laugh", 1.0]]
 ## How long each of her fidgets takes (seconds, set on the headset): easing into it, held at its
 ## fullest, easing back out. Each guest has her own (her class's setup sets _fid_times); kinds
 ## not listed take FIDGET_TIME_SHORT. Each time, each of the three is stretched or shortened by
 ## up to FIDGET_VARY (a share), so no two are quite alike.
 const TEAL_TIMES := {"lip": Vector3(0.8, 1.0, 1.5), "kick": Vector3(0.65, 2.0, 0.75),
-	"hug": Vector3(2.0, 1.0, 3.0)}
+	"hug": Vector3(2.0, 1.0, 3.0), "laugh": Vector3(0.3, 1.4, 1.8)}
 const FIDGET_TIME_SHORT := Vector3(0.65, 0.75, 0.75)
 const FIDGET_VARY := 0.3
 var _fid_times: Dictionary = TEAL_TIMES
@@ -984,6 +986,7 @@ func start_fidget(kind: String, s: float) -> void:
 	for i in 3:
 		_fid_ph[i] *= randf_range(1.0 - FIDGET_VARY, 1.0 + FIDGET_VARY)
 	_fid_len = _fid_ph.x + _fid_ph.y + _fid_ph.z
+	_lay_prev = -1.0
 
 
 ## Starts kind on side s and holds it at its fullest; called again while it's held, lets it
@@ -1052,6 +1055,89 @@ func _fidget(delta: float, kinds: Array) -> void:
 			var out := (fore.normalized() + global_basis.x * _fid_s * 0.8 + Vector3.UP * 0.3).normalized() * fore.length()
 			out = out.rotated(Vector3.UP, 0.3 * sin(_t * 3.5) * w)
 			_swing(side + "Forearm", fore, fore.slerp(out, w))
+
+
+# ---------------------------------------------------------------- layered fidgets
+
+## Fidgets where much of her moves at once (owner, 2026-12-14: one part moving alone looks rigid).
+## Each part turns on a spring of its own, starting a little after the part that leads it, so the
+## movement runs through her, overshoots and settles back. Per kind:
+## - "parts": [bone, axis (this node's frame: +x her right, +y up, +z her back), degrees, delay
+##   (s), hz, damping (1 none, less overshoots), phase]: the part heads for the turn from its delay
+##   till the fidget's time on (into it and held) is over, then back, both on its spring;
+## - "shakes": [bone, axis, degrees, hz, from (s), for (s), phase]: a quick wobble that dies away;
+## - "smile": her smile while it's on (at most about 0.5: past 0.6 her cheeks darken);
+## - "blinks": when she blinks (s).
+## Phase "body" is turned before her arms and legs are posed (so hands on the lip or a thigh stay
+## there), "head" after her look (so it adds to where she's looking). Bones a rig lacks are skipped.
+## Cost: while one is on, a few exp and sin a part, a frame.
+const LAYERED := {
+	"laugh": {"smile": 0.5, "blinks": [0.05, 1.75], "parts": [
+		["Spine02", Vector3.RIGHT, 8.0, 0.0, 1.6, 0.5, "body"],
+		["Spine01", Vector3.RIGHT, 3.0, 0.05, 1.6, 0.55, "body"],
+		["NeckTwist01", Vector3.RIGHT, 5.0, 0.08, 2.0, 0.5, "head"],
+		["Head", Vector3.RIGHT, 16.0, 0.1, 2.2, 0.45, "head"],
+		["Head", Vector3.UP, -14.0, 0.18, 1.8, 0.6, "head"],
+		["Head", Vector3.BACK, -6.0, 0.22, 1.8, 0.6, "head"]],
+		"shakes": [["Spine02", Vector3.RIGHT, 3.5, 5.0, 0.15, 1.4, "body"], ["Head", Vector3.RIGHT, 5.0, 5.0, 0.2, 1.4, "head"]]},
+	"glance": {"smile": 0.4, "blinks": [0.0, 1.75], "parts": [
+		["Head", Vector3.UP, 38.0, 0.0, 2.0, 0.55, "head"],
+		["NeckTwist01", Vector3.UP, 12.0, 0.05, 2.0, 0.6, "head"],
+		["Head", Vector3.RIGHT, -5.0, 0.05, 2.0, 0.6, "head"],
+		["Spine02", Vector3.UP, 14.0, 0.12, 1.6, 0.6, "body"],
+		["Spine01", Vector3.UP, 7.0, 0.2, 1.5, 0.65, "body"],
+		["Spine02", Vector3.BACK, 4.0, 0.15, 1.6, 0.6, "body"]],
+		"shakes": []},
+	"sigh": {"smile": 0.45, "blinks": [0.7, 2.6], "parts": [
+		["Spine02", Vector3.RIGHT, 8.0, 0.0, 1.2, 0.7, "body"],
+		["Spine01", Vector3.RIGHT, 3.0, 0.1, 1.2, 0.7, "body"],
+		["Hip", Vector3.RIGHT, 3.0, 0.3, 1.0, 0.8, "body"],
+		["NeckTwist01", Vector3.RIGHT, 4.0, 0.12, 1.3, 0.65, "head"],
+		["Head", Vector3.RIGHT, 14.0, 0.18, 1.3, 0.6, "head"],
+		["Head", Vector3.BACK, 5.0, 0.3, 1.2, 0.7, "head"]],
+		"shakes": [["Head", Vector3.UP, 7.0, 3.2, 2.5, 0.9, "head"], ["Spine02", Vector3.UP, 2.0, 3.2, 2.55, 0.8, "body"]]},
+}
+
+
+## A spring's way (hz, damping z) from 0 to 1 tau seconds after a step (0 before it).
+static func _spring_step(tau: float, hz: float, z: float) -> float:
+	if tau <= 0.0:
+		return 0.0
+	var w := TAU * hz
+	var zz := minf(z, 0.999)
+	var wd := w * sqrt(1.0 - zz * zz)
+	return 1.0 - exp(-zz * w * tau) * (cos(wd * tau) + zz / sqrt(1.0 - zz * zz) * sin(wd * tau))
+
+
+## The layered fidget under way (if it is one), its phase's parts turned.
+func _layered(phase: String) -> void:
+	var def: Dictionary = LAYERED.get(_fid_kind, {})
+	if def.is_empty():
+		return
+	var t := _fid_t
+	var on := _fid_ph.x + _fid_ph.y
+	for p: Array in def.parts:
+		if p[6] != phase or not _b.has(p[0]):
+			continue
+		var d := float(p[3])
+		var e := _spring_step(t - d, p[4], p[5]) - _spring_step(t - d - on, p[4], p[5])
+		if absf(e) > 0.0005:
+			_turn(p[0], p[1], deg_to_rad(float(p[2])) * e)
+	for s: Array in def.shakes:
+		if s[6] != phase or not _b.has(s[0]):
+			continue
+		var u := (t - float(s[4])) / float(s[5])
+		if u > 0.0 and u < 1.0:
+			_turn(s[0], s[1], deg_to_rad(float(s[2])) * sin(TAU * float(s[3]) * (t - float(s[4]))) * sin(PI * u) * (1.0 - u))
+	if phase == "head":
+		_smile_w = maxf(_smile_w, float(def.smile) * clampf(_spring_step(t, 1.5, 0.9) - _spring_step(t - on, 1.0, 0.9), 0.0, 1.0))
+		for bt: float in def.blinks:
+			if _blink_t < 0.0 and t >= bt and _lay_prev < bt:
+				_blink_t = 0.0
+		_lay_prev = t
+
+
+var _lay_prev := -1.0   # (the fidget's time at the last head phase: a blink starts as it passes)
 
 
 ## Turns bone b about axis (skeleton space) so that ref, a direction fixed to the bone (given in

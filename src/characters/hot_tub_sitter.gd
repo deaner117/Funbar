@@ -20,10 +20,10 @@ var _seat_at := 0.0              # the seat height her model was last placed for
 ## Parts she doesn't wear sitting on the edge of a hot tub.
 const SITTER_OFF := ["Cloth", "Lace", "Sandals"]
 ## Her fidgets ([kind, side], picked at random; see hot_tub_guest.gd TEAL_FIDGETS).
-const EDGE_FIDGETS := [["splash", -1.0], ["splash", 1.0], ["hair", -1.0], ["hair", 1.0], ["stretch", 1.0], ["lean", 1.0], ["lean", 1.0]]
+const EDGE_FIDGETS := [["splash", -1.0], ["splash", 1.0], ["hair", -1.0], ["hair", 1.0], ["stretch", 1.0], ["lean", 1.0], ["lean", 1.0], ["glance", 1.0]]
 ## Her fidgets' timing (seconds: into it, held, back out; see hot_tub_guest.gd TEAL_TIMES).
 const EDGE_TIMES := {"splash": Vector3(0.65, 4.2, 1.0), "hair": Vector3(1.4, 0.75, 0.9),
-	"stretch": Vector3(1.0, 2.75, 1.7), "lean": Vector3(2.2, 3.8, 3.5)}
+	"stretch": Vector3(1.0, 2.75, 1.7), "lean": Vector3(2.2, 3.8, 3.5), "glance": Vector3(0.4, 1.3, 1.8)}
 const SITTER_CUTOUT := ["Hair", "Eyelashes", "Scrunchie", "Bikini", "Clock"]
 const SITTER_OVERLAY := ["Moles", "Eye_Shadows"]
 
@@ -190,6 +190,7 @@ func _pose(delta: float) -> void:
 	# Sitting up, leaning forward a little (upright in a stretch, well forward in a lean), breathing.
 	_turn("Hip", Vector3.RIGHT, -0.1 + 0.1 * stretch - deg_to_rad(LEAN_HIP) * _lean)
 	_turn("Spine02", Vector3.RIGHT, 0.02 + 0.012 * sin(_t * 1.5) + 0.12 * stretch - deg_to_rad(LEAN_SPINE) * _lean)
+	_layered("body")
 	for s: float in [-1.0, 1.0]:   # her left is -x
 		var side := _side(s)
 		# Thighs out over the edge, knees a little apart; shins hanging into the water, each
@@ -210,6 +211,7 @@ func _pose(delta: float) -> void:
 		var up := stretch if stretch > 0.0 else (w if _fid_kind == "hair" and s == _fid_s else 0.0)
 		_hand_on_thigh(s, up, stretch > 0.0)
 	_look_around(delta)
+	_layered("head")
 	if _lean > 0.0 and LEAN_HEAD != 0.0:
 		_turn("Head", Vector3.RIGHT, deg_to_rad(LEAN_HEAD) * _lean)
 
