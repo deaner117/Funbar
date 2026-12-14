@@ -2954,8 +2954,10 @@ up a free thing the hand aims at and flies it in.
      left shoulder back, so the chest twist has to go the other way from the collarbone push.
    - **Layered fidgets** for the secret room guest (`tests/_layered_fidgets.gd`, baked into
      `models/npcobserver/baked/` like the desk ones): `stand_glance_back`, `stand_hair_tuck`,
-     `stand_giggle`, `stand_hip_sway` (approved by the owner; the giggle's raised hand lowered a
-     little and its wrist straightened after review). `_neck_roll` is written but not baked: the
+     `stand_giggle`, `stand_hip_sway` (approved by the owner; after two reviews the giggle's raised hand
+     sits lower and its wrist is straight: "L wrist" lines the hand up with its forearm after
+     Reach places it, then lifts it toward the ceiling, since Reach keeps the hand's earlier turn
+     and "L hand" alone barely moved it; `--wrist` prints the wrist's angles). `_neck_roll` is written but not baked: the
      owner wants more work on it first. A fidget is a list of beats (a time and
      the turns parts head for); every part follows on a spring of its own (`SPRINGS`: speed,
      damping, delay), so hips lead and chest, shoulders, arms and hands follow later and looser,

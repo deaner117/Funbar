@@ -14,6 +14,9 @@ extends "res://tests/_desk_fidgets.gd"
 ##   pull (cm)], the wrist's place blended from where her arm has it
 ##   to there by the weight (a spring too); the place is from the anchor bone along her own axes
 ##   (x her left, y up, z ahead);
+## - "L wrist" / "R wrist": after the hand is put somewhere, [how far its hand turns to line up with
+##   its forearm (0 to 1), then how far it lifts toward the ceiling (deg), 0]: a straight wrist
+##   (Reach keeps the hand's turn from before, so "L hand" alone can't straighten it);
 ## - "face:<expression>": an expression's weight (guest_face PRESETS), several mixed;
 ## - "blink": her eyes shut and open again at each time listed (BLINK s).
 ## Every frame (BAKE_FPS) is posed with the poser's own controls and kept, then made into an
@@ -78,6 +81,8 @@ func _spring_of(ch: String) -> Array:
 	for k: String in ["collarbone", "upper arm", "forearm", "hand", "fingers", "thumb", "reach"]:
 		if ch.ends_with(k):
 			return SPRINGS[k]
+	if ch.ends_with("wrist"):
+		return SPRINGS.reach
 	return [2.5, 0.7, 0.0]
 
 
@@ -153,7 +158,7 @@ func _apply(vals: Dictionary, raw: Dictionary, blinks: Array, t: float) -> void:
 			body = x
 		elif ch.begins_with("face:"):
 			faces[ch.substr(5)] = clampf(x.x, 0.0, 1.0)
-		elif ch.ends_with("reach"):
+		elif ch.ends_with("reach") or ch.ends_with("wrist"):
 			pass
 		elif ch.ends_with("fingers") or ch.ends_with("thumb"):
 			fing[ch] = Vector2(x.x, x.y)
@@ -177,6 +182,9 @@ func _apply(vals: Dictionary, raw: Dictionary, blinks: Array, t: float) -> void:
 		hands[side] = [free.lerp(spot, w), (r[3] as Vector3) * minf(w, 1.0)]
 	if not hands.is_empty():
 		_plant(hands)
+	for side: String in ["L", "R"]:
+		if vals.has(side + " wrist"):
+			_straighten(side, vals[side + " wrist"])
 	# Her face: the expressions mixed (the most of each shape), then the blinks.
 	var f: Node = p.face
 	var weights := {}
@@ -228,6 +236,8 @@ func _layered(name: String, beats: Array, length: float, blinks: Array) -> void:
 					if ch.ends_with("reach"):
 						raw[ch] = b[1][ch]
 		_apply(vals, raw, blinks, t)
+		if OS.get_cmdline_user_args().has("--wrist") and i % 6 == 0:
+			_wrist_report(t)
 		frames.append(_frame())
 	var a := _animation(frames, dt)
 	# The source to edit on the headset: a key frame per beat, still, with eased steps.
@@ -252,6 +262,42 @@ func _layered(name: String, beats: Array, length: float, blinks: Array) -> void:
 	DirAccess.make_dir_recursive_absolute(OUT)
 	var err := ResourceSaver.save(a, OUT.path_join(name + ".res"))
 	print("Layered fidget %s: %.1f s, %d tracks, %d beats (%s)" % [name, a.length, a.get_track_count(), beats.size(), error_string(err)])
+
+
+## A hand turned toward lining up with its forearm (x: 0 to 1), then lifted toward the ceiling
+## (y deg): see "L wrist" at the top.
+func _straighten(side: String, v: Vector3) -> void:
+	if absf(v.x) < 0.002 and absf(v.y) < 0.05:
+		return
+	var l := _arm(side)
+	var e: Vector3 = g * p._bone_o(l[1])
+	var w: Vector3 = g * p._bone_o(l[2])
+	var mid: Vector3 = g * p._bone_o(p._find("CC_Base_%s_Mid1" % side))
+	var f := (w - e).normalized()
+	var h := (mid - w).normalized()
+	var q := Quaternion.IDENTITY.slerp(Quaternion(h, f), clampf(v.x, 0.0, 1.0))
+	var h2 := q * h
+	var ax := h2.cross(Vector3.UP)
+	if ax.length_squared() > 0.0001:
+		q = Quaternion(ax.normalized(), deg_to_rad(v.y)) * q
+	var gb := Quaternion(g.basis.orthonormalized())
+	p._turn_global(l[2], gb.inverse() * q * gb)
+
+
+## (--wrist) Her left wrist now: how far the hand is bent off straight from the forearm (deg),
+## how much of that is toward her thumb, and how far the hand points up.
+func _wrist_report(t: float) -> void:
+	var l := _arm("L")
+	var e: Vector3 = g * p._bone_o(l[1])
+	var w: Vector3 = g * p._bone_o(l[2])
+	var mid: Vector3 = g * p._bone_o(p._find("CC_Base_L_Mid1"))
+	var th: Vector3 = g * p._bone_o(p._find("CC_Base_L_Thumb1"))
+	var f := (w - e).normalized()
+	var h := (mid - w).normalized()
+	var tdir := (th - w) - f * (th - w).dot(f)
+	tdir = tdir.normalized()
+	print("  wrist t %.1f: off straight %.0f deg, toward thumb %+.0f deg, hand up %+.0f deg, forearm up %+.0f deg" % [t,
+		rad_to_deg(f.angle_to(h)), rad_to_deg(asin(clampf(h.dot(tdir), -1, 1))), rad_to_deg(asin(h.y)), rad_to_deg(asin(f.y))])
 
 
 ## Her pose now as guest_anim._bake_frame keeps it, stood between her ankles (_reroot).
@@ -377,13 +423,19 @@ func _hair_tuck() -> Array:
 ## forward in little bursts that die away, her head tipping forward and to the side with each and
 ## turning half away, her left hand coming up to her chest, her right hand loose, her hips
 ## rocking back against it; then she looks back at you, still smiling.
+## Where her left hand goes on her chest in the giggle (from her upper chest, m) and its wrist (deg).
+const GIGGLE_AT := Vector3(0.02, -0.03, 0.155)
+const GIGGLE_WRIST := Vector3(0.85, 10, 0)   # (see "L wrist" at the top)
+const GIGGLE_HAND := Vector3(-4, 0, 0)
+
+
 func _giggle() -> Array:
 	var chest := "CC_Base_Spine02"
 	var beats := [
 		[0.0, {"Upper chest": Vector3(-3, 0, 0), "Head": Vector3(-4, 0, 0), "L collarbone": Vector3(0, 0, 3),
 			"R collarbone": Vector3(0, 0, -3), "face:Surprised": 0.25}],
-		[0.3, {"face:Surprised": 0.0, "face:Laugh": 0.9, "L reach": [1.0, chest, Vector3(0.02, 0.01, 0.155), Vector3(14, -6, 8)],
-			"L hand": Vector3(-4, 0, 0), "L fingers": Vector2(25, 4), "Eyes": [Vector3(6, -10, 0), 0.0],
+		[0.3, {"face:Surprised": 0.0, "face:Laugh": 0.9, "L reach": [1.0, chest, GIGGLE_AT, Vector3(14, -6, 8)],
+			"L hand": GIGGLE_HAND, "L wrist": GIGGLE_WRIST, "L fingers": Vector2(25, 4), "Eyes": [Vector3(6, -10, 0), 0.0],
 			"Head": [Vector3(4, -14, -6), 0.04], "Neck": Vector3(2, -5, -2)}],
 	]
 	# The bursts: chest and shoulders forward, then back up, smaller each time.
@@ -402,7 +454,7 @@ func _giggle() -> Array:
 		[t + 0.1, {"Chest": Vector3.ZERO, "Upper chest": Vector3(-1.5, 0, 0), "L collarbone": Vector3.ZERO,
 			"R collarbone": Vector3.ZERO, "Pelvis": Vector3.ZERO, "Eyes": [Vector3(0, 4, 0), 0.0],
 			"Head": [Vector3(-1, 4, 3), 0.05], "Neck": Vector3.ZERO, "face:Laugh": 0.0, "face:Happy": 0.9}],
-		[t + 0.6, {"L reach": [0.0, chest, Vector3(0.02, 0.01, 0.155), Vector3(14, -6, 8)], "L hand": Vector3.ZERO,
+		[t + 0.6, {"L reach": [0.0, chest, GIGGLE_AT, Vector3(14, -6, 8)], "L hand": Vector3.ZERO, "L wrist": Vector3.ZERO,
 			"L fingers": Vector2.ZERO, "Eyes": Vector3.ZERO}],
 		[t + 1.3, {"Head": Vector3.ZERO, "Upper chest": Vector3.ZERO, "face:Happy": 0.35}],
 		[t + 2.0, {"face:Happy": 0.0}],
