@@ -137,6 +137,9 @@ var builders := {}
 ## kind -> Callable(prop, event, from slot): events of a kind another module handles.
 var event_handlers := {}
 var _boards: Array[Node3D] = []
+## The two cornhole boards' pivots (lawn_games.gd puts them away while another game is on).
+var _corn: Array[Node3D] = []
+var _corn_on := true
 var _sizzle: AudioStreamPlayer3D
 var _grill: Grill
 var _shapes := {}
@@ -161,14 +164,17 @@ func setup(anchors: Dictionary) -> void:
 	specs += _build_cooler(_pivot(anchors["cooler"]))
 	specs += _build_woodpile(_pivot(anchors["woodpile"]), 1.7, false, 0.5)
 	specs += _build_marsh_stand(_pivot(anchors["marsh_stand"]))
-	specs += _build_cornhole(_pivot(anchors["cornhole_a"]), Color(0.78, 0.12, 0.12))
-	specs += _build_cornhole(_pivot(anchors["cornhole_b"]), Color(0.12, 0.3, 0.75))
+	_corn = [_pivot(anchors["cornhole_a"]), _pivot(anchors["cornhole_b"])]
+	specs += _build_cornhole(_corn[0], Color(0.78, 0.12, 0.12))
+	specs += _build_cornhole(_corn[1], Color(0.12, 0.3, 0.75))
 	Kit.vis_layers = Kit.VIS_INDOOR
 	specs += _build_woodpile(_pivot(anchors["woodpile_lounge"]), 0.78, true, 0.0)
 	Kit.vis_layers = layers_before
 	# Merge the fixtures' meshes (before the props exist, so those stay separate); the lounge's
 	# log rack apart from the rest, which are outdoors.
-	Kit.merge_static(self, [], func(p: Vector3) -> String: return "lounge" if p.x < -14.0 and p.z < 7.0 else "out")
+	Kit.merge_static(self, _corn, func(p: Vector3) -> String: return "lounge" if p.x < -14.0 and p.z < 7.0 else "out")
+	for c in _corn:   # each board merged on its own, so it can be put away
+		Kit.merge_static(c, [], func(_p: Vector3) -> String: return "")
 	for s: Array in specs:
 		_make(s[0], s[1], s[2])
 	# Only one log per rack slot is out to begin with; the rest wait in the pool.
@@ -435,6 +441,36 @@ func _build_cornhole(p: Node3D, bag_color: Color) -> Array:
 	for i in 4:
 		specs.append(["bag", p.transform * Transform3D(Basis(Vector3.UP, i * 0.4), Vector3(0.5, 0.02 + i * 0.036, 0.75)), bag_color])
 	return specs
+
+
+## Shows the cornhole boards and bags, or puts them away (on this headset; every headset does
+## the same from lawn_games.gd's choice of game). Put away, the boards' colliders and stands are
+## out of the world and the bags are hidden; shown again, the bags are back on their piles.
+func set_cornhole(on: bool) -> void:
+	_corn_on = on
+	for c in _corn:
+		c.visible = on
+		c.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
+	for b in props_of("bag"):
+		if on and b.gone_until > 0.0:
+			_restore(b)
+		elif not on:
+			_hide(b, RESERVE)
+
+
+## Puts a prop back where it started, owned by this headset, for everyone.
+func return_home(b: Prop) -> void:
+	if b.hand != null or b.gone_until > 0.0:
+		return
+	b.owner_slot = main.me()
+	b.remote_held = false
+	_restore(b)
+	_send(b)
+
+
+## The cornhole boards (their surface is the local y = 0.0125 plane, the hole at z = -0.37).
+func cornhole_boards() -> Array[Node3D]:
+	return _boards
 
 
 # ---------------------------------------------------------------- the props themselves
@@ -1465,6 +1501,9 @@ func handle(msg: Dictionary, from: int) -> void:
 				else:
 					return
 			if b.gone_until > 0.0:
+				if b.kind == "bag" and not _corn_on:   # put away here (a late update)
+					b.owner_slot = from
+					return
 				_restore(b)
 			b.owner_slot = from
 			b.remote_held = bool(msg.get("held", false))

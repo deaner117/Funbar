@@ -32,6 +32,7 @@ const TunePanel := preload("res://src/ui/tune_panel.gd")
 const AirHockey := preload("res://src/games/air_hockey.gd")
 const ConnectFour := preload("res://src/games/connect_four.gd")
 const Basketball := preload("res://src/games/basketball.gd")
+const LawnGames := preload("res://src/games/lawn/lawn_games.gd")
 const Jukebox := preload("res://src/hangout/jukebox.gd")
 const Props := preload("res://src/hangout/props.gd")
 const Gym := preload("res://src/games/gym.gd")
@@ -501,6 +502,12 @@ func _build_games() -> void:
 	add_child(pr)
 	pr.setup(mansion.anchors)
 	modules["pr"] = pr
+	# The backyard games on the lawn (cornhole's boards and bags are the props').
+	var lg := LawnGames.new()
+	lg.main = self
+	add_child(lg)
+	lg.setup(pr)
+	modules["lg"] = lg
 	# The arcade (the ball games add their balls and blasters to the props, so after them).
 	var sk := SkeeBall.new()
 	sk.main = self

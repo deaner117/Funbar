@@ -26,7 +26,8 @@ GitHub account you're using is his.
   into your hand), a jump on A/X (onto the bars,
   tables, loungers and cornhole boards, over the balcony's railing, into the pool, out by its
   ladder), games (air hockey, Connect Four, basketball,
-  cornhole, and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
+  backyard games on the lawn picked at a stand (cornhole, bocce, ladder ball, beer pong, beer
+  darts, disc golf; `src/games/lawn/`), and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
   racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool with a deep end and a diving tower (a 6 ft springboard and a 20 ft platform, up ladders you climb hand over hand), a walk-in hot tub with a tiki bar,
   a jukebox, speakers, a throwable cake), a bartender who serves drinks, a secret room behind a
   lounge bookshelf (code 69420, typed in a hidden book) with a spiral stair tower up to a
@@ -54,7 +55,7 @@ GitHub account you're using is his.
   it): see "Benchmark on the headset" in docs/HANDOFF.md section 4.
 - Desktop screenshots of every area:
   `tools\Godot_v4.7.2-stable_win64_console.exe --xr-mode off --path . --resolution 1280x720 -- --solo --shots=<abs dir>`
-- Multiplayer test (expect `269 passed, 0 failed`): start `npx wrangler dev --port 8787` in
+- Multiplayer test (expect `276 passed, 0 failed`): start `npx wrangler dev --port 8787` in
   `server/`, then
   `tools\Godot_v4.7.2-stable_win64_console.exe --headless --xr-mode off --path . -s tests/_multi.gd`
 - Pass `--xr-mode off` to every Godot run on the PC, scratch `-s` scripts and
