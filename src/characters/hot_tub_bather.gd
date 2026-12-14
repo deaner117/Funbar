@@ -24,10 +24,10 @@ const IRIS_BATHER := {"px": Vector2(2048, 1024), "c": Vector2(1546, 888.5), "r":
 const IRIS_BATHER_MEAN := 0.153
 const BATHER_EYES := Vector3(0.535, 0.2, 0.3)   # hue, saturation, brightness (set on the headset)
 ## Her fidgets ([kind, side], picked at random; see hot_tub_guest.gd TEAL_FIDGETS).
-const BATHER_FIDGETS := [["lip", -1.0], ["thigh", 1.0], ["kick", -1.0], ["kick", 1.0], ["hair", 1.0]]
+const BATHER_FIDGETS := [["lip", -1.0], ["thigh", 1.0], ["kick", -1.0], ["kick", 1.0], ["hair", 1.0], ["sigh", 1.0]]
 ## Her fidgets' timing (seconds: into it, held, back out; see hot_tub_guest.gd TEAL_TIMES).
 const BATHER_TIMES := {"lip": Vector3(0.65, 0.75, 0.75), "thigh": Vector3(1.0, 2.8, 2.0),
-	"kick": Vector3(0.65, 4.5, 0.75), "hair": Vector3(1.2, 0.8, 2.0)}
+	"kick": Vector3(0.65, 4.5, 0.75), "hair": Vector3(1.2, 0.8, 2.0), "sigh": Vector3(0.8, 1.6, 2.2)}
 const BIKINI := Color(0.9, 0.8748, 0.27)   # (hue 0.16, saturation 0.7, value 0.9: set on the headset)
 ## Mixamo bone name (without "mixamorig_", the side and the number) -> the name used here.
 const ALIASES := {
@@ -363,6 +363,7 @@ func _pose(delta: float) -> void:
 	# Sitting back, breathing; her left arm up along the lip, her right hand on her thigh.
 	_turn("Hip", Vector3.RIGHT, 0.06)
 	_turn("Spine02", Vector3.RIGHT, -0.03 + 0.012 * sin(_t * 1.5 + 1.0))
+	_layered("body")
 	for s: float in [-1.0, 1.0]:
 		_legs_on_bench(s)
 	# Elbow just onto the lip's inner edge and the collarbone straight out, so the upper arm goes
@@ -372,6 +373,7 @@ func _pose(delta: float) -> void:
 	_hand_on_thigh(1.0, _fid_w() if _fid_kind == "hair" else 0.0)   # now and then up to her hair
 	_fidget(delta, BATHER_FIDGETS)
 	_look_around(delta)
+	_layered("head")
 
 
 ## Her hand on side s resting on her thigh in a relaxed, neutral way: the wrist almost in line

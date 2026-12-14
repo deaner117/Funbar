@@ -2935,6 +2935,46 @@ up a free thing the hand aims at and flies it in.
      the same day and is in `OWNERS`. Rebaked again by the owner on 2026-12-11 (1.97 s, 4 key
      frames, 7 steps) and copied in: its feet at most 4 mm under where she stood, the jiggle
      still reaching its limit.
+61. **A two-hand shimmy and layered fidgets (2026-12-14, branch `guest-fidgets`)**: the owner
+   found the two-hand lean's shoulder sway unnatural (her upper arms seemed to turn) and asked
+   for a quick shimmy to start her breasts jiggling, plus more natural fidgets for the secret
+   room guest and the hot tub guests: "lots of parts of the body moving at once", with
+   overshoot and corrections, like her own clip.
+   - **Shimmy** (`tests/_desk_fidgets.gd` `_shimmy_keys`, **off**: `SHIMMY_ON` is false, so the
+     baked `desk_hands_lean` keeps its old sway; the owner reviewed it and wants more work on it
+     before it goes in): a breath in, then
+     each shoulder in turn pushed forward and down toward its hand (`SHIMMY`: the collarbone the
+     most, the chest a little, hips and waist the other way, the head kept on you), three sizes
+     dying away (`SHIMMY_AMP`), about 3 swings a second (near the jiggle's 2.6 Hz), smiling. With
+     her arms near straight a shoulder can't go back (8 mm of slack), so only the forward one
+     moves. The arms aren't solved again by Reach (that twisted the upper arms): `_keep_arms`
+     keeps each arm in the plane it has in the planted pose, its elbow worked out from the
+     shoulder's new place and the wrist's old one, the upper arm and forearm swung by the least
+     turn, the hand as it was (wrists within 8 mm). Careful: the poser's Chest +y turn takes her
+     left shoulder back, so the chest twist has to go the other way from the collarbone push.
+   - **Layered fidgets** for the secret room guest (`tests/_layered_fidgets.gd`, baked into
+     `models/npcobserver/baked/` like the desk ones): `stand_glance_back`, `stand_hair_tuck`,
+     `stand_giggle`, `stand_hip_sway` (approved by the owner; after two reviews the giggle's raised hand
+     sits lower and its wrist is straight: "L wrist" lines the hand up with its forearm after
+     Reach places it, then lifts it toward the ceiling, since Reach keeps the hand's earlier turn
+     and "L hand" alone barely moved it; `--wrist` prints the wrist's angles). `_neck_roll` is written but not baked: the
+     owner wants more work on it first. A fidget is a list of beats (a time and
+     the turns parts head for); every part follows on a spring of its own (`SPRINGS`: speed,
+     damping, delay), so hips lead and chest, shoulders, arms and hands follow later and looser,
+     or eyes and head lead a turn; "Body" moves her, "L/R reach" put a hand somewhere (a weight
+     on a spring, an anchor bone, a place in her axes, an elbow pull), "face:<preset>" mixes
+     expressions and "blink" lists blinks (her own blinks and eye contact are off while a
+     fidget plays, so they're baked in). Each frame is posed with the poser's controls, kept and
+     made into an Animation as `guest_anim.bake` does; its `source` for "Edit it" is a key frame
+     per beat with eased steps (a simpler version, not the springs).
+   - **Hot tub guests** (`hot_tub_guest.gd` `LAYERED`, `_layered(phase)`): the same idea live,
+     per part an analytic spring step (`_spring_step`) on and off, plus wobbles that die away
+     ("shakes"), a smile and blinks; phase "body" before arms and legs are posed (so hands stay
+     on the lip or thigh), "head" after her look. New kinds: the teal guest's "laugh", the lip
+     guest's "glance", the bather's "sigh" (in their fidget lists and times).
+   - Reviewed with GIFs filmed on the PC (a scratch recorder: `--fixed-fps 20`, raw frames, a
+     small GIF encoder in Node; the chat showed GIFs as stills, so a private claude.ai page
+     played them from JPEG frame sheets); none of it tried on the headset yet.
 
 ---
 
