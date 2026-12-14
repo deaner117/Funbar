@@ -4,7 +4,8 @@ extends SceneTree
 ## plays them as sequences and bakes each (guest_anim.bake) into models/npcobserver/baked/, so
 ## every headset has them as fidgets:
 ## - desk_hands_lean: she leans over the desk onto both straight arms, back straight, sways her
-##   shoulders, looks up at you, then bends further at her hips;
+##   shoulders (or, with SHIMMY_ON, a quick shoulder shimmy: _shimmy_keys), looks up at you, then
+##   bends further at her hips;
 ## - desk_elbows: she leans down onto her elbows, forearms on the glass, hands flat
 ##   side by side, then props her chin on her right fist;
 ## - desk_side_lean_right / _left: standing mostly upright, she reaches one straight arm out to the
@@ -385,7 +386,15 @@ func _hands_lean() -> Array:
 	_pose(lean, Vector3(0, 0, a_fit.bz), fing)
 	_plant(a_fit.at)
 	var a := _save()
-	var sw := _sway_keys(lean, Vector3(0, 0, a_fit.bz), fing, func() -> void: _plant(a_fit.at))
+	if not SHIMMY_ON:
+		var sw := _sway_keys(lean, Vector3(0, 0, a_fit.bz), fing, func() -> void: _plant(a_fit.at))
+		return _hands_lean_rest(lean, fing, a, a_fit, _sway_steps(a, sw), [a, 1.4, 1.2])
+	var sh := _shimmy_keys(lean, Vector3(0, 0, a_fit.bz), fing, func() -> void: _plant(a_fit.at))
+	return _hands_lean_rest(lean, fing, a, a_fit, _shimmy_steps(a, sh), [a, 1.4, 1.0])
+
+
+## The rest of the hands lean after its shoulder steps: she looks up at you, then bends further.
+func _hands_lean_rest(lean: Dictionary, fing: Dictionary, a: int, a_fit: Dictionary, shoulders: Array, first: Array) -> Array:
 	var look := lean.duplicate()
 	look["Waist"] = (lean.Waist as Vector3) + Vector3(0, 6, 3)
 	look["Head"] = (lean.Head as Vector3) + Vector3(-6, 8, -8)
@@ -398,7 +407,7 @@ func _hands_lean() -> Array:
 	_pose(deep, Vector3(0, 0, c_fit.bz), {"L fingers": Vector2(4, 10), "R fingers": Vector2(4, 10)})
 	_plant(c_fit.at)
 	var c := _save()
-	return [[a, 1.4, 1.2]] + _sway_steps(a, sw) + [[b, 1.3, 1.8], [a, 1.1, 0.4], [c, 1.3, 1.8], [a, 1.2, 0.5]]
+	return [first] + shoulders + [[b, 1.3, 1.8], [a, 1.1, 0.4], [c, 1.3, 1.8], [a, 1.2, 0.5]]
 
 
 ## The best [hinge, hips back] for hands(): bent at her hips, back arched in, elbows on the glass.
@@ -624,6 +633,119 @@ func _sway_keys(offs: Dictionary, body: Vector3, fing: Dictionary, settle: Calla
 		print("  sway %+.0f: her left shoulder %.3f m ahead of her right" % [sgn, sh.call("L") - sh.call("R")])
 		out.append(_save())
 	return out
+
+
+## A quick shoulder shimmy with both hands planted (the hands lean), to start her breasts
+## jiggling: each shoulder in turn pushed forward and down toward its hand (SHIMMY: her collarbones
+## the most, her chest a little, her hips and waist the other way, her head turned back to stay on
+## you and tipped with it), smiling. With her arms near straight her shoulders can't go back, so
+## the other one just comes back to the pose. Her arms aren't solved again (that turned her upper
+## arms about themselves): each keeps the plane it has in the planted pose, its elbow found from
+## its shoulder's new place and its wrist's old one, its upper arm and forearm swung there by the
+## least turn, its hand as it was. Key frames: a breath in first, then [left, right] at each of
+## SHIMMY_AMP (it dies away). Off for now (SHIMMY_ON): the owner wants more work on it first, so the
+## baked desk_hands_lean keeps its sway.
+const SHIMMY_ON := false
+const SHIMMY := {"L collarbone": Vector3(0, 9, -3), "R collarbone": Vector3(0, 9, 3), "Chest": Vector3(0, 2.5, 0),
+	"Upper chest": Vector3(0, 2, 1), "Waist": Vector3(0, -1.2, 0), "Pelvis": Vector3(0, -1, 0.6),
+	"Neck": Vector3(0, -2.5, -1), "Head": Vector3(1, -2, -1.5)}
+const SHIMMY_AMP := [1.0, 0.6, 0.25]
+
+
+func _shimmy_keys(offs: Dictionary, body: Vector3, fing: Dictionary, settle: Callable) -> Array:
+	_pose(offs, body, fing)
+	settle.call()
+	var base := {}
+	for side: String in ["L", "R"]:
+		var l := _arm(side)
+		base[side] = {"s": p._bone_o(l[0]), "e": p._bone_o(l[1]), "w": p._bone_o(l[2]),
+			"qu": _gq(l[0]), "qf": _gq(l[1]), "qh": _gq(l[2])}
+	# Which way each collarbone's turn takes its shoulder forward (her front is +z).
+	var fwd_sign := {}
+	for side: String in ["L", "R"]:
+		var o := offs.duplicate()
+		o[side + " collarbone"] = (o.get(side + " collarbone", Vector3.ZERO) as Vector3) + Vector3(0, 5, 0)
+		_pose(o, body, fing)
+		fwd_sign[side] = signf(p._bone_o(_arm(side)[0]).z - (base[side].s as Vector3).z)
+	var out := []
+	# A breath in: her chest up, chin up a touch, a smile starting.
+	var breath := {"Upper chest": Vector3(-2.5, 0, 0), "Chest": Vector3(-1, 0, 0), "Head": Vector3(-2, 0, 0)}
+	var o0 := offs.duplicate()
+	for k: String in breath:
+		o0[k] = (o0.get(k, Vector3.ZERO) as Vector3) + (breath[k] as Vector3)
+	_pose(o0, body, fing)
+	_smile("Happy", 0.5)
+	_keep_arms(base)
+	out.append(_save())
+	for amp: float in SHIMMY_AMP:
+		for side: String in ["L", "R"]:
+			var o := offs.duplicate()
+			var sgn := -1.0 if side == "L" else 1.0   # (a turn about -y takes her left shoulder ahead)
+			for k: String in SHIMMY:
+				var v: Vector3 = SHIMMY[k]
+				if k.ends_with("collarbone"):
+					# Only the shoulder going forward moves (the other is held by its straight arm).
+					if not k.begins_with(side):
+						continue
+					v = Vector3(v.x, v.y * fwd_sign[side], v.z)
+				else:
+					v = Vector3(v.x, v.y * sgn, v.z * sgn)
+				o[k] = (o.get(k, Vector3.ZERO) as Vector3) + v * amp
+			_pose(o, body, fing)
+			_smile("Laugh" if amp > 0.9 else "Happy", 0.55 if amp > 0.9 else 0.8)
+			var miss := _keep_arms(base)
+			var ahead: float = (g * p._bone_o(_arm(side)[0]) - g * (base[side].s as Vector3)).dot(fwd)
+			print("  shimmy %s %.2f: that shoulder %.3f m ahead, wrists off by %.3f m" % [side, amp, ahead, miss])
+			out.append(_save())
+	p.face.default_face()
+	return out
+
+
+## Her rotation of bone b (skeleton space).
+func _gq(b: int) -> Quaternion:
+	return p._sk.get_bone_global_pose(b).basis.get_rotation_quaternion()
+
+
+## Each arm into the plane it had in base (from _shimmy_keys) with its wrist where it was there:
+## the elbow found from the shoulder's place now, the upper arm and forearm swung from base by
+## the least turn, the hand turned as it was. How far the worse wrist is from its place (m).
+func _keep_arms(base: Dictionary) -> float:
+	var worst := 0.0
+	for side: String in ["L", "R"]:
+		var l := _arm(side)
+		var b: Dictionary = base[side]
+		var s0: Vector3 = b.s
+		var e0: Vector3 = b.e
+		var w0: Vector3 = b.w
+		var l1 := s0.distance_to(e0)
+		var l2 := e0.distance_to(w0)
+		var s: Vector3 = p._bone_o(l[0])
+		var d: Vector3 = w0 - s
+		var dl := clampf(d.length(), absf(l1 - l2) + 1e-4, l1 + l2 - 1e-4)
+		var dn: Vector3 = d.normalized()
+		var along0 := (w0 - s0).normalized()
+		var perp := (e0 - s0) - along0 * (e0 - s0).dot(along0)
+		perp = (perp - dn * perp.dot(dn)).normalized()
+		var x := (l1 * l1 - l2 * l2 + dl * dl) / (2.0 * dl)
+		var e: Vector3 = s + dn * x + perp * sqrt(maxf(l1 * l1 - x * x, 0.0))
+		var want_u := Quaternion((e0 - s0).normalized(), (e - s).normalized()) * (b.qu as Quaternion)
+		p._turn_global(l[0], want_u * _gq(l[0]).inverse())
+		var e_now: Vector3 = p._bone_o(l[1])
+		var want_f := Quaternion((w0 - e0).normalized(), (s + dn * dl - e_now).normalized()) * (b.qf as Quaternion)
+		p._turn_global(l[1], want_f * _gq(l[1]).inverse())
+		p._turn_global(l[2], (b.qh as Quaternion) * _gq(l[2]).inverse())
+		worst = maxf(worst, (g * p._bone_o(l[2])).distance_to(g * w0))
+	return worst
+
+
+## Steps for the shimmy from key frame a and back to it (keys from _shimmy_keys: the breath, then
+## left and right at each amplitude): a breath in, then quick, eased swings, a little slower as
+## it dies away, and an easy settle back into the pose.
+func _shimmy_steps(a: int, sh: Array) -> Array:
+	var st := [[sh[0], 0.45, 0.1]]
+	for i in range(1, sh.size()):
+		st.append([sh[i], 0.15 if i == 1 else 0.17 + 0.012 * i, 0.0])
+	return st + [[a, 0.4, 0.6]]
 
 
 ## Steps for a sway from key frame a and back to it: twice each way, eased, no holds.
