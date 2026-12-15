@@ -230,6 +230,20 @@ static func _splash_stream() -> AudioStreamWAV:
 func handle(msg: Dictionary, _from: int) -> void:
 	if str(msg.get("t", "")) == "pl_s":
 		splash(Kit.unpack_v3(msg.get("p")), clampf(float(msg.get("k", 0.5)), 0.0, 1.0))
+	elif str(msg.get("t", "")) == "pl_b":
+		_bounce_here(int(msg.get("i", -1)), clampf(float(msg.get("k", 0.5)), 0.0, 1.0))
+
+
+## You bounced on diving board i (k 0..1): it flexes with a boing, here and for everyone.
+func bounce(i: int, k: float) -> void:
+	_bounce_here(i, k)
+	main.send({"t": "pl_b", "i": i, "k": snappedf(k, 0.01)})
+
+
+func _bounce_here(i: int, k: float) -> void:
+	var sb: Node = main.mansion.springboards if main.mansion else null
+	if sb:
+		sb.bounce(i, k)
 
 
 func full_state() -> Dictionary:

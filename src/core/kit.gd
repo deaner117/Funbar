@@ -595,14 +595,15 @@ static func soft_texture() -> Texture2D:
 
 
 ## Greyscale detail textures that tint a material's colour. Kinds: planks, tiles, pavers,
-## grain, bricks, ashlar, plaster, carpet, fabric, grass, bark; and "marble", in colour (white
+## grain, bricks, ashlar, perforated (a speaker grille's holes), plaster, carpet, fabric, grass,
+## bark; and "marble", in colour (white
 ## with gold veins, _marble: use it with a white material).
 static func tex(kind: String) -> Texture2D:
 	if _texs.has(kind):
 		return _texs[kind]
 	var t: Texture2D
 	match kind:
-		"planks", "tiles", "pavers", "grain", "bricks", "ashlar":
+		"planks", "tiles", "pavers", "grain", "bricks", "ashlar", "perforated":
 			# Mipmaps, or the patterns shimmer and stair-step in the distance.
 			var img := _pattern(kind)
 			img.generate_mipmaps()
@@ -807,6 +808,17 @@ static func _pattern(kind: String) -> Image:
 					var v := tints[row * 3 + col] * (0.95 + 0.05 * n.get_noise_2d(x * 1.2, y * 1.2))
 					if y % 64 < 2 or (x + shift) % 128 < 2:
 						v = 0.8
+					img.set_pixel(x, y, Color(v, v, v))
+		"perforated":   # round holes in staggered rows, 16 across (a speaker grille's metal)
+			var pitch := 16.0
+			var r := 5.2
+			for y in size:
+				var row := int(y / pitch)
+				for x in size:
+					var cx := (floorf((x - (pitch / 2.0 if row % 2 == 1 else 0.0)) / pitch) + 0.5) * pitch + (pitch / 2.0 if row % 2 == 1 else 0.0)
+					var cy := (row + 0.5) * pitch
+					var dist := Vector2(x + 0.5 - cx, y + 0.5 - cy).length()
+					var v := lerpf(0.12, 1.0, smoothstep(r - 0.8, r + 0.8, dist)) * (0.96 + 0.04 * n.get_noise_2d(x * 2.0, y * 2.0))
 					img.set_pixel(x, y, Color(v, v, v))
 		"pavers":   # 3 x 3 stone slabs
 			var tints := PackedFloat32Array()

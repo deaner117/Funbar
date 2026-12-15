@@ -149,11 +149,20 @@ var _empty_for := {}     # slot -> seconds it has had no log on it
 var _slot_home := {}     # slot -> where its log sits on the rack
 var _fuel := {}          # fire -> fuel on it this frame (_burn_log)
 var _flame_pts := {}     # fire -> Array of world points along its burning logs
+var _crumb_pm: ParticleProcessMaterial   # the cake's splat: made once (_crumb_parts)
+var _crumb_mesh: QuadMesh
 
 
 ## anchors: the mansion's anchor dictionary (cake, bbq, cooler, woodpile, marsh_stand,
 ## cornhole_a, cornhole_b, pool).
 func setup(anchors: Dictionary) -> void:
+	_crumb_parts()
+	# One crumb at your feet a moment after the start, so the splat's shaders are compiled then
+	# and not mid-throw.
+	get_tree().create_timer(1.5).timeout.connect(func() -> void:
+		var cam: Node3D = main.camera if main else null
+		if cam and cam.is_inside_tree():
+			_make_crumbs(cam.global_position - cam.global_basis.z * 0.5 + Vector3(0, -1.3, 0), 1))
 	var specs: Array = []   # [kind, home Transform3D, extra]
 	var cake: Array = anchors["cake"]
 	specs.append(["cake", Transform3D(Basis(Vector3.UP, cake[1]), cake[0]), null])
@@ -1429,13 +1438,10 @@ func _on_cake_hit(_other: Node, b: Prop) -> void:
 		_event(b, "splat")
 
 
-func _crumbs(at: Vector3) -> void:
-	var p := GPUParticles3D.new()
-	p.amount = 40
-	p.lifetime = 1.3
-	p.one_shot = true
-	p.explosiveness = 0.95
-	p.local_coords = false
+## The splat's crumbs. Their materials and mesh are made once, here: every splat made new ones
+## before, so the Quest compiled their shaders (and Kit.safe_lighting's lit copy) the moment the
+## cake hit, and the game hung for a moment. Unshaded: tiny crumbs need no lighting.
+func _crumb_parts() -> void:
 	var pm := ParticleProcessMaterial.new()
 	pm.direction = Vector3.UP
 	pm.spread = 80.0
@@ -1450,21 +1456,40 @@ func _crumbs(at: Vector3) -> void:
 	var gt := GradientTexture1D.new()
 	gt.gradient = g
 	pm.color_initial_ramp = gt
-	p.process_material = pm
+	_crumb_pm = pm
 	var q := QuadMesh.new()
 	q.size = Vector2(0.035, 0.035)
 	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	m.vertex_color_use_as_albedo = true
 	m.albedo_texture = Kit.soft_texture()
 	q.material = m
-	p.draw_pass_1 = q
+	_crumb_mesh = q
+
+
+## A burst of crumbs at `at` that frees itself when it's done. A new node each time (one made
+## at startup would be sorted into a room by room_cull and could vanish elsewhere), sharing
+## _crumb_parts' resources, so nothing new compiles.
+func _make_crumbs(at: Vector3, amount := 40) -> void:
+	var p := GPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = 1.3
+	p.one_shot = true
+	p.explosiveness = 0.95
+	p.local_coords = false
+	p.process_material = _crumb_pm
+	p.draw_pass_1 = _crumb_mesh
 	p.layers = Kit.VIS_ALL
 	add_child(p)
 	p.global_position = at
 	p.emitting = true
 	p.finished.connect(p.queue_free)
+
+
+func _crumbs(at: Vector3) -> void:
+	_make_crumbs(at)
 	main.notify("SPLAT!")
 
 

@@ -766,12 +766,27 @@ up a free thing the hand aims at and flies it in.
   end you stand where it's shallower than that. You swim by walking (the stick or roomscale).
   With your eyes under the water, `pool.gd` puts a tinted sphere round the camera (made the
   first time, after room_cull's startup sort, so it's never culled).
-- **Diving tower** (`dive_tower.gd`, history item 32), south of the deep end: a concrete
-  plinth with a 6 ft (`LOW` 1.83 m) deck and a springboard reaching over the water, and behind
-  it a pier carrying the 20 ft (`HIGH` 6.1 m) platform, which juts out over the deep end.
-  Railings (structure colliders, 1 m) are open only at the ladders and the front. Each ladder
-  is a `DiveTower.Ladder` grabbable (its `grab_distance` is the nearest rail or rung); its
-  rails bend over the top by `OVER` so there's something to hold as you step off.
+- **Diving tower** (`dive_tower.gd`, history items 32, 68), at the deep end: three
+  springboards, 6 ft (`LOW` 1.83 m), 20 ft (`HIGH` 6.1 m) and 40 ft (`PEAK_Y` 12.19 m). The 6 ft
+  deck (`DECK`) stands on the patio south of the pool; the 20 ft deck (`TOP`) over its east half
+  reaches to the patio's east edge and runs north along the pool's east side as a walkway
+  (`WALK`) to the 40 ft deck (`PEAK`), whose board points west over the deep end (the other two
+  point north). Each deck (and the walkway's north end) stands on a concrete pedestal
+  (`_pedestal`, a lofted mesh of rounded sections, merged): a slim column that sweeps out, a
+  quarter ellipse from upright to level, into the deck's underside, mostly toward the pool, like
+  the towers at a real dive pool, so the patio still sees past them. An invisible collider keeps
+  you from walking under the 6 ft deck; each column has one up to head height.
+  Railings (structure colliders, 1 m) are open only at the ladders and where the boards go out.
+  Each ladder is a `DiveTower.Ladder` grabbable (its `grab_distance` is the nearest rail or
+  rung; `foot` and `across` say where its rails are): the patio to 6 ft, 6 ft to 20 ft, and the
+  walkway's north end to 40 ft (facing north). Rungs stop at the deck's lip; the rails go on up
+  by `OVER` and bend over onto the deck, so there's something to hold as you step off between
+  them. **Springboards** (`DiveTower.Springboards`, kept out of the merge): a jump from a board
+  goes `BOUNCE_HEIGHT` 2.4 m up (a jump is 1.35), landing on one throws you back up at `REBOUND`
+  0.5 of the speed you hit it (above `MIN_REBOUND` 2 m/s, so a bounce dies out), and each
+  bounce dips the board on a pivot at its back (a few wobbles, then it stops processing) with a
+  synthesized boing; `pool.bounce` sends it to everyone (`pl_b`). main's `jump()` and
+  `_vertical()` ask `Springboards.at(p, feet)` which board you're on.
   **Climbing** (`main.climb_grab/climb_release/_climb_move`): grip a ladder and your hand
   stays put; moving the hand moves you the other way (at most `CLIMB_STEP` 0.2 m a tick), with
   no gravity, stick or turning while you hold on. Swap hands to go on; let go with your feet
@@ -784,22 +799,43 @@ up a free thing the hand aims at and flies it in.
 ### Audio
 - Jukebox songs are synthesized on a `WorkerThreadPool` task into an `AudioStreamWAV`. Its
   `_exit_tree` waits for the task, because quitting mid-render hangs.
-- **Speaker zones** (history item 18). The jukebox plays through speakers in four zones
-  (`ZoneControl.ZONES`): **Patio** (two stand speakers by the back door), **Yard** (stands by
-  the hot tub deck and the cornhole lane), **Games Room** (four in the ceiling, with a volume
-  plate on the wall by the door) and **Lounge** (the jukebox's own player and two small
-  speakers on the mantel, whose controls pop up over the clock when you're within 1.6 m).
-  Builders in jukebox.gd: `add_speaker(pos, yaw, zone)` (stand, with Play/Next and the zone's
-  controls), `add_shelf_speaker`, `add_ceiling_speaker`, `add_zone_plate`, `add_zone_popup`;
-  main.gd places them from mansion anchors. Each speaker's static parts are merged
-  (`_merge`).
+- **Speaker zones** (history items 18, 64, 66). The jukebox plays through speakers in four
+  zones (`ZoneControl.ZONES`): **Patio** (two stand speakers by the back door), **Yard** (five
+  on the grass: the back corners and the west end against the hedges, the east side past the
+  hot tub deck, and one by the steps down from the patio), **Games Room** (four in the ceiling,
+  with a volume plate on the wall by the door) and **Lounge** (the jukebox itself, two small
+  speakers on the mantel, whose controls pop up over the clock when you're within 1.6 m, and
+  four in the secret room's ceiling, so the lounge's volume and mute work those too). Every
+  speaker's controls have Prev / Play-Stop / Next (`_transport`) with the zone's volume row.
+  Builders in jukebox.gd: `add_speaker` (a stand, a now-playing label), `add_ground_speaker(pos,
+  yaw, zone, near)` (tilted back, its controls popping up within `near` m: 2.6 for the one by
+  the steps), `add_shelf_speaker`, `add_ceiling_speakers(ats, zone, vis, trim, unit, reach)`
+  (one root per room, painted to match its ceiling), `add_zone_plate`, `add_zone_popup`; main.gd
+  places them from mansion anchors. The drivers are real shapes, not grilles: `_woofer`
+  (basket rim, metal frame ring, rolled rubber surround, cone, dust cap) and `_tweeter`, built
+  from `_dish` (a surface of revolution from a profile), standing proud of the cabinet (a cone
+  sunk into a solid box wouldn't show); the ceiling's are a shallow coaxial driver. All share
+  `_cone_m`, `_rubber_m` and `_metal_m`, and each speaker (or room of ceiling speakers) is
+  merged (`_merge`), so a speaker is about four draw calls.
 - Each zone has a level 0..10 (6 at start) and a mute, shared like the song. Levels map on a
   log curve, `DB_MAX + DB_CURVE * log10(level / 10)`: +6 dB at 10, -4 at 6, -39 at 1, and
   level 0 is silent. `jb_z` sends one zone, and `jb_full` carries `zv`/`zm` for joiners. Vol + also unmutes.
-- Speakers only decode while their zone is audible and your head is within their
-  `max_distance` + 3 m (`_update_speakers()`, every 0.25 s). One that starts joins at the
-  jukebox player's position. The jukebox's own player always runs (it's the clock and sends
-  `finished`), and now carries 20 m instead of 40.
+- **One player** (history item 64). The song plays once, on `_player`; the speakers are only
+  points it's heard from (`_speakers`: node, zone, trim, unit, reach). Each frame `_mix()` sets
+  its volume from the speakers in earshot (each as loud as a 3D player of its own would be:
+  zone + trim, unit / distance up to +3 dB, fading out over the last fifth of its reach; their
+  powers summed) and puts it 2 m from your head toward them, weighted by loudness, with
+  `panning_strength` the length of that mean direction (speakers all round: less pan). Godot's
+  own attenuation and filter are off on it. Before, every speaker had its own player, started
+  as you came into earshot, and a late one landed a little behind the rest: they echoed. It's
+  also one MP3 decode instead of one per speaker. `speakers_heard(z)` counts a zone's
+  speakers in earshot (the test reads it).
+- **Muffling** (history item 66). A low-pass on the Music bus (after the spectrum analyser),
+  set by `_mix`: each speaker in earshot has a cutoff, 20 kHz close up down to 3.5 kHz at its
+  reach when it's in your room (room_cull's `_room_index`; outdoors is one room), 800 Hz and
+  5 dB quieter when it's in another; the bus takes their loudness-weighted mix in log Hz, eased
+  at 3/s, so leaving a room closes the music in and walking up to new speakers opens it out
+  (Godot's own 3D players did a milder version by distance alone). `muffle_hz()` for the test.
 - **Own music, the queue and album art** (history item 63). `jukebox.current` is the song on now
   as an entry: `id` (unique per play: slot.count), `o` (owner slot, -1 bundled), `b` (bundled
   index or -1), `h` (an own song's path hash), `n` (its bytes), `ti`/`ar`/`al`. Anyone plays a
@@ -3125,6 +3161,53 @@ up a free thing the hand aims at and flies it in.
     (`permissions/manage_external_storage`). deploy.ps1 and push-music.ps1 grant it with
     `appops set --uid ... MANAGE_EXTERNAL_STORAGE allow`; without it, jukebox.gd's
     `_ask_all_files` asks once (Android's settings page) when a song can't be read.
+
+64. **Speakers in step, out of the way, and in the secret room (2026-12-15)**. The owner heard
+    speakers playing their song a little out of step with each other, and asked for the song
+    to play once, for the yard speakers to sit on the ground out of the way, a more realistic
+    speaker, and speakers in the secret room's ceiling. One player now (`_mix`, section 5);
+    the stand speakers became `add_ground_speaker` (patio 2, yard 4 at the hedges); the ceiling
+    speakers got a trim ring and a domed perforated grille matched to their ceiling, and the
+    secret room has four (the lounge zone's, VIS_SECRET, a 9 m reach). The stands' Play / Next
+    buttons went with them (the menu's Music page and the jukebox have them). New views:
+    `speaker_yard`, `speaker_yard_close`, `speaker_yard_low`, `speaker_yard_far`,
+    `speaker_patio`, `speakers_secret`.
+    The laser also stopped vanishing on the Songs page: Button3D, Slider3D and the menu's Grip
+    set their collider on entering the tree too (the hidden typing pane's keys had kept theirs
+    and caught it unseen), the laser looks past hidden targets, and the menu's back
+    (`PanelHit`) catches it between buttons.
+
+65. **No hitch when the cake splats (2026-12-15)**. The owner saw a big frame drop as the cake
+    splatted. `props._crumbs` made a new GPUParticles3D with a new process material and a new
+    lit, alpha-scissor billboard material every time, so the Quest compiled their shaders (and
+    Kit.safe_lighting's lit copy) on the spot. `_crumb_parts()` now makes them once at setup
+    (the draw material unshaded), each splat's emitter shares them (`_make_crumbs`; a new node
+    each time, so room_cull never sorts it into a room), and one crumb is burst at your feet
+    1.5 s after the start so the shaders compile while loading. The test checks a splat's
+    crumbs use the startup materials. Any new effect made mid-game should do the same: make
+    its materials up front and use them once early.
+
+66. **Stands back, real drivers, muffling and a speaker by the steps (2026-12-15)**. The owner
+    wanted the patio's stand speakers back, visible woofers and tweeters instead of grilles,
+    the old muffling between rooms back and stronger, the secret room on the lounge's volume
+    (it already was; the test checks it), a yard speaker by the steps down from the patio, and
+    Prev / Play / Next on every speaker. See section 5 (Speaker zones, Muffling). New views:
+    `speaker_patio_close`, `speaker_yard_gate`.
+
+67. **A-Z on the Songs page, a lighter muffle (2026-12-15)**. A column of # and A-Z buttons
+    down the Songs page's left side, outside the panel (`menu._build_letters`): a letter jumps
+    the list to the first song filed under it (`Jukebox.letter_start`; `search` now keeps the
+    jukebox's own songs in the same artist, album, title order), and letters with no songs are
+    dimmed. Button3D takes a text height (`text_h`) for the single letters. The menu's title
+    moved right (it ran past the panel's left edge). Through walls the music is now 800 Hz and
+    5 dB down (was 650 Hz, 6 dB).
+
+68. **Diving boards on legs, a 40 ft board, springs (2026-12-15)**. The owner wanted the solid
+    bases gone (legs that don't block the view), the ladders' rungs only up to the decks' lips
+    (open to step forward onto them), a 40 ft board round the corner of the pool reached from
+    the 20 ft one, and all three as bouncy springboards with a springy sound. See Diving tower in
+    section 5. New views: `dive_east`, `dive_walk`, `dive_peak`, `dive_legs`. Then the legs
+    became curved concrete pedestals, after the owner's photos of real dive towers.
 
 ---
 

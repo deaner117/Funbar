@@ -121,14 +121,21 @@ var anchors := {
 	"cornhole_a": [Vector3(0, -0.05, 24.5), 0.0],
 	"cornhole_b": [Vector3(0, -0.05, 31.5), PI],
 	"hot_tub": [Vector3(8.0, -0.05, 26.0), -PI / 2],   # steps face west, toward the cornhole
-	"speaker_l": [Vector3(-1.95, 0, 7.85), 0.0],   # between the doorway and the columns
+	# Patio speakers on stands, between the doorway and the columns, facing out.
+	"speaker_l": [Vector3(-1.95, 0, 7.85), 0.0],
 	"speaker_r": [Vector3(1.95, 0, 7.85), 0.0],
 	"sky_panel": [Vector3(4.875, 0, 7.75), 0.0],   # in the first arch right of the back door, between the columns
 	"sky_panel_upstairs": Upstairs.SKY_PANEL,   # in the upstairs hallway's end wall, by the arch onto the balcony
-	# Yard speakers on stands: just off the hot tub deck's north edge, facing the tub and a little
-	# toward the steps, and beside the cornhole lane (west of the stepping stones) facing it.
-	"speaker_tub": [Vector3(6.2, -0.05, 23.05), -0.35],
-	"speaker_cornhole": [Vector3(-3.1, -0.05, 28.0), PI / 2],
+	# Yard speakers on the grass against the hedges, out of the games' way, each facing the
+	# middle of the lawn (0, 30): the back corners, the west end by the patio, and the east side
+	# past the hot tub's deck (clear of disc golf's tees and baskets).
+	"speaker_yard_0": [Vector3(-12.0, -0.05, 37.15), atan2(12.0, -7.15)],
+	"speaker_yard_1": [Vector3(12.0, -0.05, 37.15), atan2(-12.0, -7.15)],
+	"speaker_yard_2": [Vector3(-12.05, -0.05, 23.0), atan2(12.05, 7.0)],
+	"speaker_yard_3": [Vector3(12.05, -0.05, 30.2), atan2(-12.05, -0.2)],
+	# And one by the steps down from the patio (the railing's gap is x -2.2..2.2 at z 21), east of
+	# them, facing the lawn: its volume pops up as you pass.
+	"speaker_yard_gate": [Vector3(2.75, -0.05, 21.42), atan2(-2.75, 4.6)],
 	# Small speakers on the lounge mantel (its top is at y 1.375), between the vases and the
 	# candlesticks, facing the room.
 	"speaker_mantel_l": [Vector3(-20.13, 1.375, -0.73), PI / 2],
@@ -141,6 +148,12 @@ var anchors := {
 	"ceiling_speaker_2": [Vector3(-4.0, 4.5, -21.5), 0.0],
 	"ceiling_speaker_3": [Vector3(4.0, 4.5, -21.5), 0.0],
 	"games_volume": [Vector3(2.1, 1.35, -7.2), PI],
+	# Speakers in the secret room's ceiling (its underside is at y 3.6), one over each quarter,
+	# clear of the pendant lamp in the middle; they're the lounge zone's.
+	"secret_speaker_0": [Vector3(-19.25, 3.6, -9.6), 0.0],
+	"secret_speaker_1": [Vector3(-15.75, 3.6, -9.6), 0.0],
+	"secret_speaker_2": [Vector3(-19.25, 3.6, -14.4), 0.0],
+	"secret_speaker_3": [Vector3(-15.75, 3.6, -14.4), 0.0],
 	"hookah": [Upstairs.HOOKAH, 0.0],   # on the balcony over the patio door, between the chairs
 	"pool": [POOL, WATER_Y],
 }
@@ -166,9 +179,11 @@ var pool_nodes: Array = []
 ## The invisible wall round the pool that stops you walking in. main turns it off while you're
 ## in the air (so you can jump in) or in the pool, and back on once you're clear of it.
 var pool_blocker: StaticBody3D
-## The diving tower's two ladders (DiveTower.Ladder: the patio to the 6 ft deck, the deck to the
-## 20 ft platform).
+## The diving tower's three ladders (DiveTower.Ladder: the patio to the 6 ft deck, it to the
+## 20 ft deck, the 20 ft walkway to the 40 ft deck), and its springboards (they flex, so they
+## aren't merged).
 var ladders: Array = []
+var springboards: Node3D
 ## The facade's carving, which "Facade, cellar" off hides: its merged marble and accent meshes
 ## (columns, pilasters, mouldings, cornices, the pediment, the fan over the door) and the
 ## balusters (roof, balcony, niches), leaving the flat stone skin with its arches and the doorway.
@@ -200,12 +215,15 @@ func build() -> void:
 	_patio()
 	Upstairs.build_balcony(self)
 	_pool()
-	ladders = DiveTower.build(self)
+	var tower := DiveTower.build(self)
+	ladders = tower[0]
+	springboards = tower[1]
 	_string_lights()
 	_grounds()
 	Kit.vis_layers = Kit.VIS_INDOOR
 	# One mesh per material per room: the Quest is limited by draw calls, not triangles.
 	var skip: Array = _floats.duplicate()
+	skip.append(springboards)
 	for f in find_children("*", "Node3D", false, false):
 		if f is Fire:
 			skip.append(f)

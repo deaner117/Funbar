@@ -22,6 +22,7 @@ extends Node3D
 
 const Kit := preload("res://src/core/kit.gd")
 const Mansion := preload("res://src/house/mansion.gd")
+const DiveTower := preload("res://src/hangout/dive_tower.gd")
 const Hand := preload("res://src/player/hand.gd")
 const HandModel := preload("res://src/player/hand_model.gd")
 const Net := preload("res://src/core/net.gd")
@@ -66,6 +67,9 @@ const SNAP_ANGLE := PI / 6
 ## Jumping (A or X; Space on the laptop) and falling: see _vertical().
 const JUMP_HEIGHT := 1.35   # up onto the bars and high tables (1.11 m) and over the balcony's railing
 const GRAVITY := 13.0       # a bit more than real: a quicker hop and a shorter fall
+const BOUNCE_HEIGHT := 2.4   # a jump off a diving board (DiveTower.Springboards) goes this high
+const REBOUND := 0.5         # landing on one throws you back up at this much of the speed you hit it
+const MIN_REBOUND := 2.0     # (m/s) below which you just land
 const MAX_FALL := 9.0       # m/s: the 6.2 m off the balcony takes about 1 s
 const STEP_DOWN := 0.25     # a floor dropping less than this in a tick is walked down; more, and you fall
 const HEAD_ROOM := 0.15     # a jump stops rising with the eyes this far under a ceiling
@@ -476,16 +480,23 @@ func _build_games() -> void:
 	modules["jb"] = jb
 	for k: String in ["speaker_l", "speaker_r"]:
 		jb.add_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.PATIO)
-	for k: String in ["speaker_tub", "speaker_cornhole"]:
-		jb.add_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.YARD)
+	for i in 4:
+		a = mansion.anchors["speaker_yard_%d" % i]
+		jb.add_ground_speaker(a[0], a[1], Jukebox.YARD)
+	# The one by the steps down from the patio: its volume shows as you pass.
+	a = mansion.anchors["speaker_yard_gate"]
+	jb.add_ground_speaker(a[0], a[1], Jukebox.YARD, 2.6)
 	for k: String in ["speaker_mantel_l", "speaker_mantel_r"]:
 		jb.add_shelf_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.LOUNGE)
 	a = mansion.anchors["mantel_volume"]
 	jb.add_zone_popup(a[0], a[1], Jukebox.LOUNGE)
-	for i in 4:
-		jb.add_ceiling_speaker(mansion.anchors["ceiling_speaker_%d" % i][0], Jukebox.GAMES)
+	jb.add_ceiling_speakers(range(4).map(func(i: int) -> Vector3: return mansion.anchors["ceiling_speaker_%d" % i][0]), Jukebox.GAMES)
 	a = mansion.anchors["games_volume"]
 	jb.add_zone_plate(a[0], a[1], Jukebox.GAMES, "GAMES ROOM SPEAKERS")
+	# The secret room's, dark to match its ceiling; a short reach, so the lounge hears little of
+	# them through the wall.
+	jb.add_ceiling_speakers(range(4).map(func(i: int) -> Vector3: return mansion.anchors["secret_speaker_%d" % i][0]),
+		Jukebox.LOUNGE, Kit.VIS_SECRET, Color(0.27, 0.235, 0.205), 2.5, 9.0)
 	var sy := Skies.new()
 	sy.main = self
 	add_child(sy)
@@ -764,7 +775,16 @@ func jump() -> void:
 		return   # in the pool you climb out by its ladder
 	_airborne = true
 	_coyote = 0.0
-	_vy = sqrt(2.0 * GRAVITY * JUMP_HEIGHT)
+	var board := _board_under(floor_level)
+	_vy = sqrt(2.0 * GRAVITY * (BOUNCE_HEIGHT if board >= 0 else JUMP_HEIGHT))
+	if board >= 0 and modules.has("pl"):
+		modules["pl"].bounce(board, 1.0)   # it springs you up: higher, with a boing
+
+
+## The diving board your feet are on (at height feet), or -1.
+func _board_under(feet: float) -> int:
+	var bp := body.global_position
+	return DiveTower.Springboards.at(Vector2(bp.x, bp.z), feet)
 
 
 ## Whether you're in the air (jumping or falling).
@@ -810,7 +830,12 @@ func _vertical(delta: float) -> void:
 	var s := _support(p, floor_level, base)
 	if f <= s:
 		f = s
-		if _vy <= 0.0:
+		var board := _board_under(s) if _vy <= 0.0 and v0 < -1.5 else -1
+		if board >= 0 and modules.has("pl"):
+			modules["pl"].bounce(board, clampf(-v0 / 8.0, 0.0, 1.0))
+		if board >= 0 and -v0 * REBOUND > MIN_REBOUND:
+			_vy = -v0 * REBOUND   # a diving board throws you back up
+		elif _vy <= 0.0:
 			_airborne = false
 			_vy = 0.0
 			_coyote = COYOTE
@@ -1513,7 +1538,11 @@ static func shot_views() -> Array:
 		# on the springboard, and under water in the deep end.
 		["dive_tower", Vector3(0.6, 0, 11.6), -2.62, 0.2],
 		["dive_ladder", Vector3(3.0, 0, 19.7), -PI / 2, 0.25],
-		["dive_top", Vector3(6.8, 6.1, 18.0), 0.0, -0.6],
+		["dive_top", Vector3(7.0, 6.1, 19.75), 0.0, -0.6],
+		["dive_east", Vector3(3.0, 0, 9.4), -2.47, 0.35],
+		["dive_walk", Vector3(9.05, 6.1, 19.6), 0.0, 0.45],
+		["dive_peak", Vector3(9.4, 12.19, 16.3), PI / 2 - 0.2, -0.55],
+		["dive_legs", Vector3(1.2, 0, 17.6), -1.9, 0.05],
 		["dive_board", Vector3(4.8, 1.88, 18.6), 0.0, -0.35],
 		["pool_under", Vector3(5.0, 0, 16.5), 0.0, 0.25],
 		# The secret room: the bookshelf door shut, the book on it, the book open in your hands
@@ -1662,8 +1691,14 @@ static func shot_views() -> Array:
 		["speaker_mantel_close", Vector3(-19.5, 0, 0.55), PI / 2 - 0.3, -0.3],
 		["speakers_ceiling", Vector3(0, 0, -9.0), 0.0, 0.55],
 		["games_volume", Vector3(2.1, 0, -8.2), PI, -0.25],
-		["speaker_tub", Vector3(5.6, 0, 24.7), -0.35, -0.3],
-		["speaker_cornhole", Vector3(-1.5, 0, 28.0), PI / 2, -0.3],
+		["speaker_yard", Vector3(-10.4, 0, 35.9), 2.24, -0.35],
+		["speaker_yard_far", Vector3(0.0, 0, 29.0), -1.67, -0.1],
+		["speaker_patio", Vector3(-1.0, 0, 9.6), 0.5, -0.2],
+		["speaker_patio_close", Vector3(-1.95, 0, 8.75), 0.0, -0.35],
+		["speaker_yard_gate", Vector3(1.4, 0, 23.0), -0.707, -0.45],
+		["speaker_yard_close", Vector3(-11.06, 0, 36.59), 2.108, -0.8],
+		["speaker_yard_low", Vector3(-10.55, 0, 36.32), 2.108, -0.55],
+		["speakers_secret", Vector3(-17.0, 0, -7.8), 0.15, 0.62],
 		["yard_wide", Vector3(1.0, 0, 34.5), 0.0, -0.1],
 		["tub_panel", Vector3(4.7, 0, 27.6), -PI / 2, -0.25],
 		["tub_panel_side", Vector3(5.3, 0, 28.5), -0.35, -0.3],
