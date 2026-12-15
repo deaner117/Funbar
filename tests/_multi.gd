@@ -1328,6 +1328,11 @@ func _test_own_music(a: Main, b: Main) -> void:
 	check(int(hj.current.b) == 7 and int(gj.current.b) == 7 and hj.queue.is_empty(), "queue: the guest's song ends, the host plays the next")
 	# The menu's Songs page: type a search, queue a result, take it out again.
 	var m: Node = (a if a.is_host() else b).menu
+	# Nothing hidden may catch the lasers: the typing pane's keys were made while it was hidden,
+	# and once stayed on LAYER_UI unseen over the results, so the laser vanished on "+ Q".
+	m.open_library(m.main.camera.global_transform)
+	var blocking := _hidden_ui(m)
+	check(blocking.is_empty(), "songs page: no hidden button can catch the laser (%d: %s)" % [blocking.size(), ", ".join(blocking.slice(0, 5))])
 	m.open_library(m.main.camera.global_transform, true)
 	for c in "FOLDER":
 		m._on_search_key(c)
@@ -1344,6 +1349,16 @@ func _test_own_music(a: Main, b: Main) -> void:
 	hj.toggle_play()
 	await _wait(0.3)
 	check(not gj.playing, "jukebox: Stop stops it for both")
+
+
+## The laser targets under n that are hidden but still on LAYER_UI (their names or texts).
+func _hidden_ui(n: Node) -> PackedStringArray:
+	var out := PackedStringArray()
+	for c in n.get_children():
+		if c is CollisionObject3D and (c as CollisionObject3D).collision_layer & 8 and not (c as Node3D).is_visible_in_tree():
+			out.append(str(c.get_text()) if c.has_method("get_text") else str(c.name))
+		out.append_array(_hidden_ui(c))
+	return out
 
 
 func _run() -> void:

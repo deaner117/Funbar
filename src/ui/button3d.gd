@@ -76,7 +76,9 @@ func press() -> bool:
 
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_VISIBILITY_CHANGED:
+	# Also on entering the tree: one added under a hidden parent (a page or pane that's hidden)
+	# gets no visibility notice, and would block the lasers unseen.
+	if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE:
 		collision_layer = Kit.LAYER_UI if is_visible_in_tree() else 0
 
 

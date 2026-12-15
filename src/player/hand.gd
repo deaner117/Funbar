@@ -384,7 +384,7 @@ func _physics_process(delta: float) -> void:
 			_carry = _hover
 			_carry_len = ray_from.distance_to(_hover_at)
 			buzz(0.3, 0.04)
-		elif hand_tracked:
+		elif hand_tracked and _hover == null:   # (a pinch on a panel's back does nothing)
 			if _palm_to_face() and _hand_menu_ok():
 				menu_pressed.emit()
 			else:
@@ -479,6 +479,12 @@ func _update_laser() -> void:
 	if held == null and not _drag and is_tracked():
 		var q := PhysicsRayQueryParameters3D.create(ray_from, ray_from + ray_dir * RAY_LENGTH, Kit.LAYER_UI)
 		hit = get_world_3d().direct_space_state.intersect_ray(q)
+		# Look past anything hidden that's still on LAYER_UI, rather than losing the laser.
+		for i in 3:
+			if hit.is_empty() or (hit.collider as Node3D).is_visible_in_tree():
+				break
+			q.exclude = q.exclude + [hit.rid]
+			hit = get_world_3d().direct_space_state.intersect_ray(q)
 	if hit.is_empty() or not (hit.collider as Node3D).is_visible_in_tree():
 		_laser.visible = false
 		_dot.visible = false

@@ -99,6 +99,8 @@ func _ready() -> void:
 	bg.position.z = -0.012
 	bg.layers = Kit.VIS_ALL
 	add_child(bg)
+	# The lasers stop on the panel too, so they stay on in the gaps between buttons.
+	add_child(PanelHit.new(Vector3(W, H, 0.004), Vector3(0, 0, -0.012)))
 	# The bar under it to grab and move it by, by hand or with the laser (Grip).
 	var grip := Grip.new(self, GRIP_W, Color(0.55, 0.58, 0.66))
 	grip.mesh = Kit.rbox_mesh(Vector3(GRIP_W, 0.024, 0.016), 0.008)
@@ -908,6 +910,24 @@ class Grip extends MeshInstance3D:
 			set_process(false)
 
 
+## The panel's back, for the lasers to stop on (LAYER_UI, off while hidden); pressing it does
+## nothing.
+class PanelHit extends StaticBody3D:
+	func _init(size: Vector3, pos: Vector3) -> void:
+		collision_layer = Kit.LAYER_UI
+		collision_mask = 0
+		position = pos
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = size
+		cs.shape = box
+		add_child(cs)
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE:
+			collision_layer = Kit.LAYER_UI if is_visible_in_tree() else 0
+
+
 ## The Grip's target for the lasers (LAYER_UI, off while hidden, like a Button3D's): passes the
 ## laser's hover, grab, moves and letting go on to the bar.
 class GripHit extends StaticBody3D:
@@ -924,7 +944,9 @@ class GripHit extends StaticBody3D:
 		add_child(cs)
 
 	func _notification(what: int) -> void:
-		if what == NOTIFICATION_VISIBILITY_CHANGED:
+		# Also on entering the tree: one added under a hidden parent (a page or pane that's hidden)
+		# gets no visibility notice, and would block the lasers unseen.
+		if what == NOTIFICATION_VISIBILITY_CHANGED or what == NOTIFICATION_ENTER_TREE:
 			collision_layer = Kit.LAYER_UI if is_visible_in_tree() else 0
 
 	func hover() -> void:
