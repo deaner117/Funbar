@@ -1781,8 +1781,17 @@ func _run() -> void:
 	ah.velocity = Vector3(0, -2, -7)
 	a.release(ah)
 	ah.velocity = Vector3.ZERO
+	var splat_from := Time.get_ticks_msec()
 	await _wait(1.0)
 	check(not apr.props[ci].visible and not bpr.props[ci].visible, "props: cake splatted for both")
+	# Its crumbs reuse the materials made at the start: new ones compiled shaders mid-game on the
+	# Quest, and the game hung for a moment as it splatted.
+	var bursts: Array = []
+	for pr: Node in [apr, bpr]:
+		bursts.append_array(pr.get_children().filter(func(n: Node) -> bool: return n is GPUParticles3D and n.amount == 40))
+	check(bursts.size() == 2 and bursts.all(func(p: GPUParticles3D) -> bool:
+		return p.process_material == apr._crumb_pm or p.process_material == bpr._crumb_pm),
+		"props: the splat's crumbs reuse the startup materials (%d bursts, %d ms)" % [bursts.size(), Time.get_ticks_msec() - splat_from])
 	await _wait(3.0)
 	check(apr.props[ci].visible and apr.props[ci].global_position.distance_to(apr.props[ci].home.origin) < 0.1, "props: fresh cake back on the table")
 	# Cornhole: a bag dropped into the hole scores.

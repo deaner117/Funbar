@@ -3149,6 +3149,16 @@ up a free thing the hand aims at and flies it in.
     and caught it unseen), the laser looks past hidden targets, and the menu's back
     (`PanelHit`) catches it between buttons.
 
+65. **No hitch when the cake splats (2026-12-15)**. The owner saw a big frame drop as the cake
+    splatted. `props._crumbs` made a new GPUParticles3D with a new process material and a new
+    lit, alpha-scissor billboard material every time, so the Quest compiled their shaders (and
+    Kit.safe_lighting's lit copy) on the spot. `_crumb_parts()` now makes them once at setup
+    (the draw material unshaded), each splat's emitter shares them (`_make_crumbs`; a new node
+    each time, so room_cull never sorts it into a room), and one crumb is burst at your feet
+    1.5 s after the start so the shaders compile while loading. The test checks a splat's
+    crumbs use the startup materials. Any new effect made mid-game should do the same: make
+    its materials up front and use them once early.
+
 ---
 
 ## 7. Gotchas
