@@ -3,8 +3,8 @@ extends RefCounted
 ## three springboards, 6 ft (LOW), 20 ft (HIGH) and 40 ft (PEAK_Y) up. The 6 ft deck stands on
 ## the patio between the pool and its railing; the 20 ft deck over its east half reaches east to
 ## the patio's edge and runs north along the pool's east side as a walkway (WALK) to the 40 ft
-## deck (PEAK), whose board points west over the deep end. They stand on slim legs (no solid
-## bases, so you can see past them). A ladder climbs from the patio to the 6 ft deck, one from
+## deck (PEAK), whose board points west over the deep end. Each stands on a concrete pedestal
+## that rises slim and sweeps out into the deck (_pedestal), so you see past them. A ladder climbs from the patio to the 6 ft deck, one from
 ## there to the 20 ft deck, and one from the walkway's north end to the 40 ft deck: you climb
 ## them hand over hand (main.climb_grab), and let go near the top to step on. The boards are
 ## springy (Springboards): a jump from one goes higher, a landing bounces, and they flex with a
@@ -207,44 +207,32 @@ static func build(root: Node3D) -> Array:
 	var deck_mat := Kit.tmat(Color("5b8fb0"), "pavers", 2.5, 0.85)
 	var board_mat := Kit.tmat(Color("2f7dc4"), "plaster", 6.0, 0.6)
 	var steel := Kit.mat(Color(0.97, 0.97, 0.98), 0.2, 0.95)
-	var paint := Kit.mat(Color(0.93, 0.93, 0.9), 0.45, 0.3)
 	# The decks: a concrete slab each with a blue non-slip top, on legs.
 	_slab(root, DECK, LOW, 0.16, concrete, deck_mat)
 	_slab(root, TOP, HIGH, 0.17, concrete, deck_mat)
 	_slab(root, WALK, HIGH, 0.17, concrete, deck_mat)
 	_slab(root, PEAK, PEAK_Y, 0.17, concrete, deck_mat)
-	# Nobody walks under the 6 ft deck (they'd be in it to the neck).
+	# Nobody walks under the 6 ft deck (they'd be in it to the neck; its pedestal flares out under it).
 	_box_col(root, Vector3(DECK.size.x, LOW - 0.17, DECK.size.y), Vector3(DECK.get_center().x, (LOW - 0.17) / 2.0, DECK.get_center().y), Kit.LAYER_STRUCTURE)
-	# Legs: [x, z, from, to]. The 6 ft deck's west corners; its east corners on up to the 20 ft
-	# deck; the 20 ft deck's west corners standing on the 6 ft deck; its east end and the
-	# walkway's; the 40 ft deck's corners from the ground (the walkway's north end hangs on them).
-	var lo := 0.055
-	var legs := [
-		[DECK.position.x + lo, DECK.position.y + lo, 0.0, LOW], [DECK.position.x + lo, DECK.end.y - lo, 0.0, LOW],
-		[DECK.end.x - lo, DECK.position.y + lo, 0.0, HIGH], [DECK.end.x - lo, DECK.end.y - lo, 0.0, HIGH],
-		[TOP.position.x + lo, TOP.position.y + lo, LOW, HIGH], [TOP.position.x + lo, TOP.end.y - lo, LOW, HIGH],
-		[WALK.position.x + lo, TOP.position.y + lo, 0.0, HIGH], [TOP.end.x - lo, TOP.end.y - lo, 0.0, HIGH],
-		[TOP.end.x - lo, 18.6, 0.0, HIGH],
-		[PEAK.position.x + lo, PEAK.position.y + lo, 0.0, PEAK_Y], [PEAK.end.x - lo, PEAK.position.y + lo, 0.0, PEAK_Y],
-		[PEAK.position.x + lo, PEAK.end.y - lo, 0.0, PEAK_Y], [PEAK.end.x - lo, PEAK.end.y - lo, 0.0, PEAK_Y]]
-	for l: Array in legs:
-		var h: float = float(l[3]) - float(l[2]) - 0.17
-		var r := 0.05 if float(l[3]) - float(l[2]) > 5.0 else 0.04
-		Kit.add_cylinder(root, r, h - 0.01, Vector3(l[0], float(l[2]) + 0.01 + (h - 0.01) / 2.0, l[1]), paint, 0, -1.0, 10)
-		Kit.add_cylinder(root, r + 0.03, 0.03, Vector3(l[0], float(l[2]) + 0.018, l[1]), paint, 0, -1.0, 10)
-		_box_col(root, Vector3(0.14, h, 0.14), Vector3(l[0], float(l[2]) + h / 2.0, l[1]), Kit.LAYER_STRUCTURE)
-	# Thin ties between the 40 ft legs, at the walkway's height and halfway up from there.
-	var ties: Array = []
-	for y: float in [HIGH - 0.1, (HIGH + PEAK_Y) / 2.0]:
-		var c := [Vector3(PEAK.position.x + lo, y, PEAK.position.y + lo), Vector3(PEAK.end.x - lo, y, PEAK.position.y + lo),
-			Vector3(PEAK.end.x - lo, y, PEAK.end.y - lo), Vector3(PEAK.position.x + lo, y, PEAK.end.y - lo)]
-		for i in 4:
-			ties.append(PackedVector3Array([c[i], c[(i + 1) % 4]]))
-	var tm := MeshInstance3D.new()
-	tm.mesh = Kit.tube_mesh(ties, 0.022, 8)
-	tm.material_override = paint
-	tm.layers = Kit.vis_layers
-	root.add_child(tm)
+	# The pedestals: one under each deck (two under the 20 ft, its deck and its walkway), a
+	# slim concrete column that sweeps out into the deck's underside, mostly toward the pool:
+	# [its foot (x, z middle, half sizes), the deck it holds up, its top, where along its height
+	# the sweep starts (0..1)].
+	for pd: Array in [
+			[Rect2(5.0, 19.72, 1.2, 0.56), DECK, LOW - 0.16, 0.0],
+			[Rect2(7.72, 19.72, 0.5, 0.56), TOP, HIGH - 0.17, 0.25],
+			[Rect2(9.23, 17.45, 0.44, 0.6), Rect2(WALK.position.x, WALK.position.y, WALK.size.x, 1.65), HIGH - 0.17, 0.2],
+			[Rect2(9.23, 15.45, 0.44, 1.2), PEAK, PEAK_Y - 0.17, 0.35]]:
+		var foot: Rect2 = pd[0]
+		var deck: Rect2 = (pd[1] as Rect2).grow(-0.03)
+		var mi := MeshInstance3D.new()
+		mi.mesh = _pedestal(foot, deck, pd[2] + 0.03, pd[3])
+		mi.material_override = concrete
+		mi.layers = Kit.vis_layers
+		root.add_child(mi)
+		# Its column, solid to walk into (above head height it only sweeps out overhead).
+		var ch := minf(2.3, pd[2])
+		_box_col(root, Vector3(foot.size.x, ch, foot.size.y), Vector3(foot.get_center().x, ch / 2.0, foot.get_center().y), Kit.LAYER_STRUCTURE)
 	# Each deck's height on its slab's front, facing the pool (the 40 ft deck's faces west).
 	var sign := Color("2f7dc4")
 	Kit.add_label(root, "6 FT", 0.12, Vector3(6.75, LOW - 0.085, DECK.position.y - 0.006), PI, sign)
@@ -301,6 +289,52 @@ static func build(root: Node3D) -> Array:
 	var high := _ladder(root, steel, Vector3(TOP.position.x - 0.08, LOW, LADDER_Z), east, HIGH)
 	var peak := _ladder(root, steel, Vector3(PEAK_LADDER_X, HIGH, PEAK.end.y + 0.08), Vector3(0, 0, -1), PEAK_Y)
 	return [[low, high, peak], boards]
+
+
+## A pedestal from the ground (its foot, an x-z rectangle) up to `top`, under `deck` (x-z): a
+## rounded column that stays the foot's size up to `sweep` of the way, then curves out (a quarter
+## ellipse: upright at first, level at the top) to the deck's size, so it meets the deck's
+## underside like the concrete towers at a real dive pool. Open at both ends (in the ground and
+## in the slab). Smooth normals; textured world-space (triplanar), so no UVs.
+static func _pedestal(foot: Rect2, deck: Rect2, top: float, sweep: float) -> ArrayMesh:
+	const SIDES := 32
+	const LEVELS := 16
+	const ROUND := 0.5   # the cross-section's corners: 2 / its superellipse's power (4)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var fc := foot.get_center()
+	var dc := deck.get_center()
+	var rows := LEVELS + 2
+	for r in rows:
+		var t := 0.0
+		var g := 0.0
+		if r > 0:
+			# Rings closer together near the top, where it curves fastest.
+			var u := sin(PI / 2.0 * float(r - 1) / LEVELS)
+			t = sweep + (1.0 - sweep) * u
+			g = 1.0 - sqrt(maxf(1.0 - u * u, 0.0))
+		var y := lerpf(-0.02, top, t)
+		var c := fc.lerp(dc, g)
+		var h := (foot.size / 2.0).lerp(deck.size / 2.0, g)
+		for i in SIDES:
+			var a := TAU * i / SIDES
+			var ca := cos(a)
+			var sa := sin(a)
+			st.add_vertex(Vector3(c.x + h.x * signf(ca) * pow(absf(ca), ROUND), y, c.y + h.y * signf(sa) * pow(absf(sa), ROUND)))
+	for r in rows - 1:
+		for i in SIDES:
+			var a0 := r * SIDES + i
+			var a1 := r * SIDES + (i + 1) % SIDES
+			var b0 := a0 + SIDES
+			var b1 := a1 + SIDES
+			st.add_index(a0)
+			st.add_index(b0)
+			st.add_index(a1)
+			st.add_index(a1)
+			st.add_index(b0)
+			st.add_index(b1)
+	st.generate_normals()
+	return st.commit()
 
 
 ## A deck's slab: concrete `thick` deep with its blue top, its top at y; a collider (as deep)

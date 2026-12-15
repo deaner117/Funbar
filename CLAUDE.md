@@ -28,7 +28,7 @@ GitHub account you're using is his.
   ladder), games (air hockey, Connect Four, basketball,
   backyard games on the lawn picked at a stand (cornhole, bocce, ladder ball, beer pong, beer
   darts, disc golf; `src/games/lawn/`), and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
-  racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool with a deep end and a diving tower (springy 6, 20 and 40 ft boards on legs, up ladders you climb hand over hand), a walk-in hot tub with a tiki bar,
+  racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool with a deep end and a diving tower (springy 6, 20 and 40 ft boards on curved concrete pedestals, up ladders you climb hand over hand), a walk-in hot tub with a tiki bar,
   a jukebox (plus each player's own MP3s, sent to the room through the relay, with search, a
   shared queue and album art), speakers, a throwable cake), a bartender who serves drinks, a secret room behind a
   lounge bookshelf (code 69420, typed in a hidden book) with a spiral stair tower up to a

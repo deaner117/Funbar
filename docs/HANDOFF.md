@@ -771,8 +771,11 @@ up a free thing the hand aims at and flies it in.
   deck (`DECK`) stands on the patio south of the pool; the 20 ft deck (`TOP`) over its east half
   reaches to the patio's east edge and runs north along the pool's east side as a walkway
   (`WALK`) to the 40 ft deck (`PEAK`), whose board points west over the deep end (the other two
-  point north). All stand on slim white legs (no solid bases, so the patio sees through them);
-  an invisible collider keeps you from walking under the 6 ft deck, and each leg has one.
+  point north). Each deck (and the walkway's north end) stands on a concrete pedestal
+  (`_pedestal`, a lofted mesh of rounded sections, merged): a slim column that sweeps out, a
+  quarter ellipse from upright to level, into the deck's underside, mostly toward the pool, like
+  the towers at a real dive pool, so the patio still sees past them. An invisible collider keeps
+  you from walking under the 6 ft deck; each column has one up to head height.
   Railings (structure colliders, 1 m) are open only at the ladders and where the boards go out.
   Each ladder is a `DiveTower.Ladder` grabbable (its `grab_distance` is the nearest rail or
   rung; `foot` and `across` say where its rails are): the patio to 6 ft, 6 ft to 20 ft, and the
@@ -3203,7 +3206,8 @@ up a free thing the hand aims at and flies it in.
     bases gone (legs that don't block the view), the ladders' rungs only up to the decks' lips
     (open to step forward onto them), a 40 ft board round the corner of the pool reached from
     the 20 ft one, and all three as bouncy springboards with a springy sound. See Diving tower in
-    section 5. New views: `dive_east`, `dive_walk`, `dive_peak`, `dive_legs`.
+    section 5. New views: `dive_east`, `dive_walk`, `dive_peak`, `dive_legs`. Then the legs
+    became curved concrete pedestals, after the owner's photos of real dive towers.
 
 ---
 
