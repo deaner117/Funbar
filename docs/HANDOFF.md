@@ -3120,6 +3120,11 @@ up a free thing the hand aims at and flies it in.
     Skip, an own song ending, the Songs page, a leaver's songs leaving the queue).
     push-music.ps1 copies MP3s from a PC or NAS folder onto the Quest over adb (the headset
     didn't show up in File Explorer over USB).
+    On the headset every song first said "Couldn't read": READ_MEDIA_AUDIO lets the app list
+    the Music folder, but Godot opens files by path, which needs "All files access"
+    (`permissions/manage_external_storage`). deploy.ps1 and push-music.ps1 grant it with
+    `appops set --uid ... MANAGE_EXTERNAL_STORAGE allow`; without it, jukebox.gd's
+    `_ask_all_files` asks once (Android's settings page) when a song can't be read.
 
 ---
 

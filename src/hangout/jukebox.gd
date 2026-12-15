@@ -137,6 +137,7 @@ var _ids := 0
 var _played: Array = []        # my songs shuffled lately (hashes), not picked again soon
 var _fails := 0                # my songs that couldn't be read, in a row
 var _scan_task := -1
+var _asked_all_files := false   # asked Android for "All files access" (_ask_all_files)
 
 var _player: AudioStreamPlayer3D
 var _streams := {}
@@ -829,7 +830,8 @@ func _play_mine(from_s: float) -> void:
 	var s: Dictionary = _by_hash.get(int(current.get("h", 0)), {})
 	var bytes := FileAccess.get_file_as_bytes(str(s.p)) if not s.is_empty() else PackedByteArray()
 	if bytes.is_empty():
-		main.notify("Couldn't read %s" % song_name(current))
+		if not _ask_all_files():
+			main.notify("Couldn't read %s" % song_name(current))
 		_cur_bytes = PackedByteArray()
 		_stop_all()
 		_fails += 1
@@ -943,6 +945,22 @@ func _scan_local() -> void:
 	rescan()
 
 
+## Android lets the app list the Music folder with READ_MEDIA_AUDIO, but Godot opens files by
+## path, which needs "All files access" (MANAGE_EXTERNAL_STORAGE; deploy.ps1 and push-music.ps1
+## grant it over adb). Without it, asks once (Android opens its settings page for it) and scans
+## again when it's allowed. True if it asked.
+func _ask_all_files() -> bool:
+	if OS.get_name() != "Android" or _asked_all_files:
+		return false
+	_asked_all_files = true
+	main.notify("Allow \"All files access\" so your own songs can play")
+	get_tree().on_request_permissions_result.connect(func(p: String, granted: bool) -> void:
+		if granted and p.ends_with("MANAGE_EXTERNAL_STORAGE"):
+			rescan())
+	OS.request_permission("android.permission.MANAGE_EXTERNAL_STORAGE")
+	return true
+
+
 ## Lists my songs again, on a worker thread (the library updates when it's done).
 func rescan() -> void:
 	if scanning:
@@ -963,7 +981,10 @@ func _scanned(songs: Array) -> void:
 	_by_hash.clear()
 	for s: Dictionary in library:
 		_by_hash[int(s.h)] = s
-	print("Jukebox: %d songs in my music" % library.size())
+	var unread := library.filter(func(s: Dictionary) -> bool: return int(s.n) <= 0).size()
+	print("Jukebox: %d songs in my music (%d unreadable)" % [library.size(), unread])
+	if unread > 0:
+		_ask_all_files()
 	_refresh()
 	if main and main.get("menu") != null:
 		main.menu.library_changed()

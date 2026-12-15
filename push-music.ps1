@@ -32,6 +32,11 @@ if (-not $serial -and (Test-Path $ipFile)) {
 }
 if (-not $serial) { Write-Error "No headset found. Run .\deploy.ps1 -Wifi once with it on USB, or plug it in."; exit 1 }
 
+# The app needs "All files access" to open songs in Music (deploy.ps1 grants it too).
+if (adb -s $serial shell pm path com.homebrew.hangoutmansion 2>$null) {
+    adb -s $serial shell appops set --uid com.homebrew.hangoutmansion MANAGE_EXTERNAL_STORAGE allow 2>&1 | Out-Null
+}
+
 $dest = "/sdcard/Music"
 if ($Into -ne "") { $dest = "$dest/$($Into.Trim('/'))" }
 
