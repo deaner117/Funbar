@@ -327,12 +327,14 @@ static func _pedestal(foot: Rect2, deck: Rect2, top: float, sweep: float) -> Arr
 			var a1 := r * SIDES + (i + 1) % SIDES
 			var b0 := a0 + SIDES
 			var b1 := a1 + SIDES
+			# Clockwise seen from outside (Godot's front faces): the other way round shows the
+			# inside of the far wall through it.
 			st.add_index(a0)
-			st.add_index(b0)
-			st.add_index(a1)
 			st.add_index(a1)
 			st.add_index(b0)
+			st.add_index(a1)
 			st.add_index(b1)
+			st.add_index(b0)
 	st.generate_normals()
 	return st.commit()
 
