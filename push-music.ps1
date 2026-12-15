@@ -14,19 +14,23 @@ $ErrorActionPreference = "Stop"
 $port = 5555
 $ipFile = Join-Path $PSScriptRoot "quest-ip.txt"
 
-if (-not (Test-Path -LiteralPath $From -PathType Container)) { throw "Folder not found: $From" }
+if (-not (Test-Path -LiteralPath $From -PathType Container)) { Write-Error "Folder not found: $From"; exit 1 }
 $root = (Resolve-Path -LiteralPath $From).ProviderPath.TrimEnd('\')
 
-function Get-ReadyDevices { adb devices | Select-String "\tdevice$" | ForEach-Object { ($_ -split "\t")[0] } }
+# adb writes notes (and its progress) to stderr, which Windows PowerShell would turn into a
+# stopping error. A Godot import or export can stop adb's server; this starts it again.
+$ErrorActionPreference = "Continue"
+adb start-server 2>&1 | Out-Null
+function Get-ReadyDevices { adb devices 2>$null | Select-String "\tdevice$" | ForEach-Object { ($_ -split "\t")[0] } }
 $devices = @(Get-ReadyDevices)
 $serial = $devices | Where-Object { $_ -notmatch ":" } | Select-Object -First 1
 if (-not $serial) { $serial = $devices | Select-Object -First 1 }
 if (-not $serial -and (Test-Path $ipFile)) {
     $ip = (Get-Content $ipFile -Raw).Trim()
-    adb connect "${ip}:$port" | Out-Null
+    adb connect "${ip}:$port" 2>&1 | Out-Null
     $serial = @(Get-ReadyDevices) | Where-Object { $_ -eq "${ip}:$port" } | Select-Object -First 1
 }
-if (-not $serial) { throw "No headset found. Run .\deploy.ps1 -Wifi once with it on USB, or plug it in." }
+if (-not $serial) { Write-Error "No headset found. Run .\deploy.ps1 -Wifi once with it on USB, or plug it in."; exit 1 }
 
 $dest = "/sdcard/Music"
 if ($Into -ne "") { $dest = "$dest/$($Into.Trim('/'))" }
@@ -39,17 +43,30 @@ adb -s $serial shell "find /sdcard/Music -type f -iname '*.mp3' -exec stat -c '%
 }
 
 $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter *.mp3)
-# adb writes its progress to stderr, which Windows PowerShell would turn into a stopping error.
-$ErrorActionPreference = "Continue"
 Write-Host "$($files.Count) MP3s in $root -> $dest on $serial"
-$copied = 0; $skipped = 0; $failed = 0; $bytes = 0
+$copied = 0; $skipped = 0; $failed = 0; $bytes = 0; $inRow = 0
 $started = Get-Date
 foreach ($f in $files) {
     $rel = $f.FullName.Substring($root.Length).TrimStart('\') -replace '\\', '/'
     $target = "$dest/$rel"
     if ($have.ContainsKey($target) -and $have[$target] -eq $f.Length) { $skipped++; continue }
-    adb -s $serial push $f.FullName $target 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) { $copied++; $bytes += $f.Length } else { $failed++; Write-Host "Failed: $rel" -ForegroundColor Yellow }
+    $ok = $false
+    for ($try = 0; $try -lt 3 -and -not $ok; $try++) {
+        if ($try -gt 0) {
+            # The link dropped (the headset slept, Wi-Fi blipped, or something stopped adb's
+            # server): start it again, reconnect and try once more.
+            Start-Sleep -Seconds (2 * $try)
+            adb start-server 2>&1 | Out-Null
+            if ($serial -match ":") { adb connect $serial 2>&1 | Out-Null }
+        }
+        adb -s $serial push $f.FullName $target 2>&1 | Out-Null
+        $ok = $LASTEXITCODE -eq 0
+    }
+    if ($ok) { $copied++; $bytes += $f.Length; $inRow = 0 } else { $failed++; $inRow++; Write-Host "Failed: $rel" -ForegroundColor Yellow }
+    if ($inRow -ge 5) {
+        Write-Host "Lost the headset (5 songs in a row failed). Wake it or check its Wi-Fi, then run this again: it carries on where it stopped." -ForegroundColor Red
+        break
+    }
     if (($copied + $failed) % 25 -eq 0) {
         Write-Host ("  {0} copied ({1:N0} MB), {2} skipped, {3} to go" -f $copied, ($bytes / 1MB), $skipped, ($files.Count - $copied - $skipped - $failed))
     }
