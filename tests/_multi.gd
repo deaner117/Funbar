@@ -1345,6 +1345,21 @@ func _test_own_music(a: Main, b: Main) -> void:
 	var removed: bool = (m._queue_rows[0][1] as Node).press()
 	await _wait(0.4)
 	check(removed and gj.queue.is_empty(), "songs page: x takes it out of the queue")
+	# The A-Z strip: everything listed in order, F jumps to Folder Artist, T to Test Artist,
+	# and a letter no one's filed under is dimmed.
+	m._on_search_key("CLR")
+	var keys: Array = m._results.map(func(r: Dictionary) -> String: return str(r.k))
+	var in_order := keys.size() == 16
+	for i in keys.size() - 1:
+		in_order = in_order and keys[i] <= keys[i + 1]
+	var f_btn: Node = m._letter_buttons[m.LETTERS.find("F")]
+	f_btn.press()
+	var at_f: String = (m._result_rows[0][0] as Node).get_text()
+	(m._letter_buttons[m.LETTERS.find("T")] as Node).press()
+	var at_t: String = (m._result_rows[0][0] as Node).get_text()
+	var q_btn: Node = m._letter_buttons[m.LETTERS.find("Q")]
+	check(in_order and at_f.begins_with("Folder Artist") and at_t.begins_with("Test Artist") and f_btn.enabled and not q_btn.enabled,
+		"songs page: the A-Z strip jumps to a letter (F: %s, T: %s), dims empty ones, list in order %s" % [at_f, at_t, in_order])
 	m.close()
 	hj.toggle_play()
 	await _wait(0.3)

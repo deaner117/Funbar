@@ -768,8 +768,8 @@ const MAX_GAIN := 1.4125   # +3 dB: how much louder than its volume a speaker ge
 const FADE := 0.2          # a speaker fades out over the last fifth of its reach
 const CLEAR_HZ := 20000.0  # a speaker right by you: nothing cut
 const FAR_HZ := 3500.0     # one at the edge of its reach, in your room (or both outdoors)
-const WALL_HZ := 650.0     # one in another room, through the walls...
-const WALL_DB := -6.0      # ...and that much quieter
+const WALL_HZ := 800.0     # one in another room, through the walls...
+const WALL_DB := -5.0      # ...and that much quieter
 const MUFFLE_EASE := 3.0   # how fast the muffling follows you (1/s)
 
 
@@ -1106,19 +1106,31 @@ func _shuffle_mine() -> bool:
 
 
 ## Songs matching every word of `query` in their title, artist or album (everything for ""):
-## my own (by artist, album and title), then the jukebox's. My own are library entries (they
-## have p); the jukebox's are {b, ti, ar, al}.
+## mine and the jukebox's, sorted by artist, album and title ("k"). Mine are library entries (they
+## have p); the jukebox's are {b, ti, ar, al, k}.
 func search(query: String) -> Array:
 	var words := query.to_lower().split(" ", false)
 	var out: Array = []
 	for s: Dictionary in library:
 		if _matches(str(s.s), words):
 			out.append(s)
+	# The jukebox's own go in among them in the same order (by artist, album, title; the
+	# Songs page's A-Z jumps by it), so the library's sort holds.
 	for i in SONGS.size():
 		var r := {"b": i, "ti": SONGS[i][1], "ar": BUNDLED_ARTIST, "al": SONGS[i][2]}
+		r.k = ("%s	%s	%s" % [r.ar, r.al, r.ti]).to_lower()
 		if _matches(("%s %s %s" % [r.ti, r.ar, r.al]).to_lower(), words):
-			out.append(r)
+			out.insert(out.bsearch_custom(r, func(a: Dictionary, b: Dictionary) -> bool: return str(a.k) < str(b.k)), r)
 	return out
+
+
+## Where in search() results (sorted by "k") the first song filed under letter starts ("#":
+## the top, before the letters).
+static func letter_start(results: Array, letter: String) -> int:
+	if letter == "#":
+		return 0
+	return results.bsearch_custom(letter.to_lower(), func(r: Variant, l: Variant) -> bool:
+		return str(r.k if r is Dictionary else r) < str(l.k if l is Dictionary else l))
 
 
 static func _matches(text: String, words: PackedStringArray) -> bool:

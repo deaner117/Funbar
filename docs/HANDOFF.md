@@ -817,8 +817,8 @@ up a free thing the hand aims at and flies it in.
   speakers in earshot (the test reads it).
 - **Muffling** (history item 66). A low-pass on the Music bus (after the spectrum analyser),
   set by `_mix`: each speaker in earshot has a cutoff, 20 kHz close up down to 3.5 kHz at its
-  reach when it's in your room (room_cull's `_room_index`; outdoors is one room), 650 Hz and
-  6 dB quieter when it's in another; the bus takes their loudness-weighted mix in log Hz, eased
+  reach when it's in your room (room_cull's `_room_index`; outdoors is one room), 800 Hz and
+  5 dB quieter when it's in another; the bus takes their loudness-weighted mix in log Hz, eased
   at 3/s, so leaving a room closes the music in and walking up to new speakers opens it out
   (Godot's own 3D players did a milder version by distance alone). `muffle_hz()` for the test.
 - **Own music, the queue and album art** (history item 63). `jukebox.current` is the song on now
@@ -3178,6 +3178,14 @@ up a free thing the hand aims at and flies it in.
     (it already was; the test checks it), a yard speaker by the steps down from the patio, and
     Prev / Play / Next on every speaker. See section 5 (Speaker zones, Muffling). New views:
     `speaker_patio_close`, `speaker_yard_gate`.
+
+67. **A-Z on the Songs page, a lighter muffle (2026-12-15)**. A column of # and A-Z buttons
+    down the Songs page's left side, outside the panel (`menu._build_letters`): a letter jumps
+    the list to the first song filed under it (`Jukebox.letter_start`; `search` now keeps the
+    jukebox's own songs in the same artist, album, title order), and letters with no songs are
+    dimmed. Button3D takes a text height (`text_h`) for the single letters. The menu's title
+    moved right (it ran past the panel's left edge). Through walls the music is now 800 Hz and
+    5 dB down (was 650 Hz, 6 dB).
 
 ---
 

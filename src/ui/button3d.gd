@@ -23,7 +23,8 @@ var _hovered := false
 var _flash := 0.0
 
 
-func _init(text := "", size := Vector2(0.12, 0.06), color := Color(0.22, 0.27, 0.36), callback := Callable()) -> void:
+## text_h: the text's height (0: half the button's, up to 4 cm).
+func _init(text := "", size := Vector2(0.12, 0.06), color := Color(0.22, 0.27, 0.36), callback := Callable(), text_h := 0.0) -> void:
 	collision_layer = Kit.LAYER_UI
 	collision_mask = 0
 	on_press = callback
@@ -42,7 +43,7 @@ func _init(text := "", size := Vector2(0.12, 0.06), color := Color(0.22, 0.27, 0
 	_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mi.material_override = _mat
 	add_child(mi)
-	_label = Kit.label(text, minf(size.y * 0.5, 0.04))
+	_label = Kit.label(text, text_h if text_h > 0.0 else minf(size.y * 0.5, 0.04))
 	_label.position.z = 0.008
 	_label.width = size.x / _label.pixel_size
 	_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

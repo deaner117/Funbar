@@ -79,6 +79,9 @@ var _query_label: Label3D
 var _count_label: Label3D
 var _prev_page: Button3D
 var _next_page: Button3D
+## The A-Z strip down the Songs page's left side: "#" then the letters, and their buttons.
+const LETTERS := "#ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+var _letter_buttons: Array = []
 ## Rows of [play button, queue button] (browse) and while typing; queue rows [button, remove].
 var _result_rows: Array = []
 var _typed_rows: Array = []
@@ -107,7 +110,7 @@ func _ready() -> void:
 	grip.position = Vector3(0, -H / 2 - 0.035, 0)
 	grip.layers = Kit.VIS_ALL
 	add_child(grip)
-	Kit.add_label(self, "SAM & DEAN WORLDWIDE", 0.032, Vector3(-W / 2 + 0.17, H / 2 - 0.035, 0), 0.0, Color(0.95, 0.8, 0.45))
+	Kit.add_label(self, "SAM & DEAN WORLDWIDE", 0.032, Vector3(-W / 2 + 0.23, H / 2 - 0.035, 0), 0.0, Color(0.95, 0.8, 0.45))
 	_button(self, "X", Vector2(0.06, 0.05), Vector3(W / 2 - 0.045, H / 2 - 0.04, 0), STOP, close)
 	var names := ["Home", "Travel", "Me", "Music", "Settings", "Debug", "Tune"]
 	# local.env TUNE_TAB=off (main.tune_tab) leaves the Tune tab out; its page is still built (and
@@ -318,6 +321,7 @@ func _build_library(p: Node3D) -> void:
 	var hint := _text(bp, "Press a song to play it now. Its owner's headset sends it to everyone.", 0.014, Vector3(0.21, -0.29, 0),
 		Color(0.6, 0.6, 0.65), 0.38)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_build_letters(bp)
 	# Typing.
 	var tp := _lib_typing
 	_query_label = _left(tp, 0.03, Vector3(-0.41, 0.18, 0), 0.6, Color.WHITE)
@@ -337,6 +341,47 @@ func _build_library(p: Node3D) -> void:
 	_button(tp, "DEL", Vector2(0.12, 0.048), Vector3(-0.04, -0.235, 0), KEY, _on_search_key.bind("DEL"))
 	_button(tp, "CLEAR", Vector2(0.12, 0.048), Vector3(0.1, -0.235, 0), KEY, _on_search_key.bind("CLR"))
 	_button(tp, "Done", Vector2(0.16, 0.048), Vector3(0.29, -0.235, 0), GO, _set_typing.bind(false))
+
+
+## The A-Z strip: a column of letter buttons on a backing of its own just outside the panel's
+## left edge (the page has no room inside it), the full height of the panel. A letter jumps the
+## list to the first song filed under it (by artist, as the list is sorted); letters with no
+## songs are dimmed.
+func _build_letters(parent: Node3D) -> void:
+	var sw := 0.07
+	var x := -W / 2.0 - 0.006 - sw / 2.0
+	var back := MeshInstance3D.new()
+	back.mesh = Kit.box_mesh(Vector3(sw, H, 0.01))
+	back.material_override = Kit.flat(Color(0.07, 0.08, 0.11))
+	back.position = Vector3(x, 0, -0.012)
+	back.layers = Kit.VIS_ALL
+	parent.add_child(back)
+	parent.add_child(PanelHit.new(Vector3(sw, H, 0.004), Vector3(x, 0, -0.012)))
+	var pitch := (H - 0.016) / LETTERS.length()
+	for i in LETTERS.length():
+		var y := H / 2.0 - 0.008 - pitch * (i + 0.5)
+		# Single letters, so the text can nearly fill the button.
+		var b := Button3D.new(LETTERS[i], Vector2(sw - 0.01, pitch - 0.003), KEY, _jump_to.bind(LETTERS[i]), pitch * 0.8)
+		b.position = Vector3(x, y, 0)
+		parent.add_child(b)
+		_letter_buttons.append(b)
+
+
+func _jump_to(letter: String) -> void:
+	var jb: Node = main.modules.get("jb")
+	if not _searched:
+		_do_search()
+	_first = clampi(jb.letter_start(_results, letter), 0, maxi(_results.size() - 1, 0))
+	_show_results()
+
+
+## Dim the letters no song is filed under.
+func _mark_letters() -> void:
+	var jb: Node = main.modules.get("jb")
+	for i in _letter_buttons.size():
+		var at: int = jb.letter_start(_results, LETTERS[i])
+		var next: int = _results.size() if i == LETTERS.length() - 1 else jb.letter_start(_results, LETTERS[i + 1])
+		(_letter_buttons[i] as Button3D).enabled = next > at
 
 
 ## A left-aligned label `width` wide, its top-left corner at pos (a left-aligned Label3D's text
@@ -379,6 +424,7 @@ func _do_search() -> void:
 	_results = jb.search(_query)
 	_first = 0
 	_searched = true
+	_mark_letters()
 	_show_results()
 
 
