@@ -784,17 +784,24 @@ up a free thing the hand aims at and flies it in.
 ### Audio
 - Jukebox songs are synthesized on a `WorkerThreadPool` task into an `AudioStreamWAV`. Its
   `_exit_tree` waits for the task, because quitting mid-render hangs.
-- **Speaker zones** (history item 18). The jukebox plays through speakers in four zones
-  (`ZoneControl.ZONES`): **Patio** (two all-weather speakers on the paving by the back door),
-  **Yard** (four on the grass against the hedges: the back corners, the west end and the east
-  side past the hot tub deck), **Games Room** (four in the ceiling, with a volume plate on the
-  wall by the door) and **Lounge** (the jukebox itself, two small speakers on the mantel, whose
-  controls pop up over the clock when you're within 1.6 m, and four in the secret room's
-  ceiling). Builders in jukebox.gd: `add_ground_speaker(pos, yaw, zone)` (tilted back, a
-  perforated grille, its zone's volume popping up over it within 1.5 m), `add_shelf_speaker`,
-  `add_ceiling_speaker(pos, zone, vis, trim, unit, reach)` (painted to match its ceiling),
-  `add_zone_plate`, `add_zone_popup`; main.gd places them from mansion anchors. Each speaker's
-  static parts are merged (`_merge`). Kit's "perforated" texture is their grilles.
+- **Speaker zones** (history items 18, 64, 66). The jukebox plays through speakers in four
+  zones (`ZoneControl.ZONES`): **Patio** (two stand speakers by the back door), **Yard** (five
+  on the grass: the back corners and the west end against the hedges, the east side past the
+  hot tub deck, and one by the steps down from the patio), **Games Room** (four in the ceiling,
+  with a volume plate on the wall by the door) and **Lounge** (the jukebox itself, two small
+  speakers on the mantel, whose controls pop up over the clock when you're within 1.6 m, and
+  four in the secret room's ceiling, so the lounge's volume and mute work those too). Every
+  speaker's controls have Prev / Play-Stop / Next (`_transport`) with the zone's volume row.
+  Builders in jukebox.gd: `add_speaker` (a stand, a now-playing label), `add_ground_speaker(pos,
+  yaw, zone, near)` (tilted back, its controls popping up within `near` m: 2.6 for the one by
+  the steps), `add_shelf_speaker`, `add_ceiling_speakers(ats, zone, vis, trim, unit, reach)`
+  (one root per room, painted to match its ceiling), `add_zone_plate`, `add_zone_popup`; main.gd
+  places them from mansion anchors. The drivers are real shapes, not grilles: `_woofer`
+  (basket rim, metal frame ring, rolled rubber surround, cone, dust cap) and `_tweeter`, built
+  from `_dish` (a surface of revolution from a profile), standing proud of the cabinet (a cone
+  sunk into a solid box wouldn't show); the ceiling's are a shallow coaxial driver. All share
+  `_cone_m`, `_rubber_m` and `_metal_m`, and each speaker (or room of ceiling speakers) is
+  merged (`_merge`), so a speaker is about four draw calls.
 - Each zone has a level 0..10 (6 at start) and a mute, shared like the song. Levels map on a
   log curve, `DB_MAX + DB_CURVE * log10(level / 10)`: +6 dB at 10, -4 at 6, -39 at 1, and
   level 0 is silent. `jb_z` sends one zone, and `jb_full` carries `zv`/`zm` for joiners. Vol + also unmutes.
@@ -808,6 +815,12 @@ up a free thing the hand aims at and flies it in.
   as you came into earshot, and a late one landed a little behind the rest: they echoed. It's
   also one MP3 decode instead of one per speaker. `speakers_heard(z)` counts a zone's
   speakers in earshot (the test reads it).
+- **Muffling** (history item 66). A low-pass on the Music bus (after the spectrum analyser),
+  set by `_mix`: each speaker in earshot has a cutoff, 20 kHz close up down to 3.5 kHz at its
+  reach when it's in your room (room_cull's `_room_index`; outdoors is one room), 650 Hz and
+  6 dB quieter when it's in another; the bus takes their loudness-weighted mix in log Hz, eased
+  at 3/s, so leaving a room closes the music in and walking up to new speakers opens it out
+  (Godot's own 3D players did a milder version by distance alone). `muffle_hz()` for the test.
 - **Own music, the queue and album art** (history item 63). `jukebox.current` is the song on now
   as an entry: `id` (unique per play: slot.count), `o` (owner slot, -1 bundled), `b` (bundled
   index or -1), `h` (an own song's path hash), `n` (its bytes), `ti`/`ar`/`al`. Anyone plays a
@@ -3158,6 +3171,13 @@ up a free thing the hand aims at and flies it in.
     1.5 s after the start so the shaders compile while loading. The test checks a splat's
     crumbs use the startup materials. Any new effect made mid-game should do the same: make
     its materials up front and use them once early.
+
+66. **Stands back, real drivers, muffling and a speaker by the steps (2026-12-15)**. The owner
+    wanted the patio's stand speakers back, visible woofers and tweeters instead of grilles,
+    the old muffling between rooms back and stronger, the secret room on the lounge's volume
+    (it already was; the test checks it), a yard speaker by the steps down from the patio, and
+    Prev / Play / Next on every speaker. See section 5 (Speaker zones, Muffling). New views:
+    `speaker_patio_close`, `speaker_yard_gate`.
 
 ---
 

@@ -121,7 +121,7 @@ var anchors := {
 	"cornhole_a": [Vector3(0, -0.05, 24.5), 0.0],
 	"cornhole_b": [Vector3(0, -0.05, 31.5), PI],
 	"hot_tub": [Vector3(8.0, -0.05, 26.0), -PI / 2],   # steps face west, toward the cornhole
-	# Patio speakers on the paving, between the doorway and the columns, facing out.
+	# Patio speakers on stands, between the doorway and the columns, facing out.
 	"speaker_l": [Vector3(-1.95, 0, 7.85), 0.0],
 	"speaker_r": [Vector3(1.95, 0, 7.85), 0.0],
 	"sky_panel": [Vector3(4.875, 0, 7.75), 0.0],   # in the first arch right of the back door, between the columns
@@ -133,6 +133,9 @@ var anchors := {
 	"speaker_yard_1": [Vector3(12.0, -0.05, 37.15), atan2(-12.0, -7.15)],
 	"speaker_yard_2": [Vector3(-12.05, -0.05, 23.0), atan2(12.05, 7.0)],
 	"speaker_yard_3": [Vector3(12.05, -0.05, 30.2), atan2(-12.05, -0.2)],
+	# And one by the steps down from the patio (the railing's gap is x -2.2..2.2 at z 21), east of
+	# them, facing the lawn: its volume pops up as you pass.
+	"speaker_yard_gate": [Vector3(2.75, -0.05, 21.42), atan2(-2.75, 4.6)],
 	# Small speakers on the lounge mantel (its top is at y 1.375), between the vases and the
 	# candlesticks, facing the room.
 	"speaker_mantel_l": [Vector3(-20.13, 1.375, -0.73), PI / 2],

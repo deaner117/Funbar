@@ -30,6 +30,7 @@ const ZoneControl := preload("res://src/ui/zone_control.gd")
 const MusicLibrary := preload("res://src/hangout/music_library.gd")
 const SongShare := preload("res://src/hangout/song_share.gd")
 const AlbumArt := preload("res://src/hangout/album_art.gd")
+const RoomCull := preload("res://src/core/room_cull.gd")
 
 const PATIO := 0
 const YARD := 1
@@ -163,9 +164,14 @@ var zone_controls: Array = []
 ## [Node3D, zone, trim dB, unit_size, reach]. The song plays once, on _player (_mix).
 var _speakers: Array = []
 var _heard: Array[int] = [0, 0, 0, 0]   # per zone, the speakers in earshot now (_mix)
+## The stand speakers' now-playing labels: [Label3D, idle text].
+var _speaker_labels: Array = []
 var _now_stream: AudioStream      # what's playing (null when stopped)
 var _gate := 0.0
 var _spectrum: AudioEffectSpectrumAnalyzerInstance
+var _lowpass: AudioEffectLowPassFilter   # on the Music bus: _mix's muffling
+var _muffle := log(CLEAR_HZ)              # the cutoff now (log Hz), eased toward its target
+var _speaker_rooms: Array[int] = []       # each speaker's room (room_cull's index; -1 outdoors)
 var _peak := 0.001
 var _pulse := 0.0
 var _ended_at := -1.0
@@ -215,6 +221,15 @@ func _setup_bus() -> void:
 		sa.fft_size = AudioEffectSpectrumAnalyzer.FFT_SIZE_1024
 		AudioServer.add_bus_effect(idx, sa)
 	_spectrum = AudioServer.get_bus_effect_instance(idx, 0) as AudioEffectSpectrumAnalyzerInstance
+	# The muffling (_mix), after the analyser so the jukebox's beat still sees the bass.
+	for k in AudioServer.get_bus_effect_count(idx):
+		if AudioServer.get_bus_effect(idx, k) is AudioEffectLowPassFilter:
+			_lowpass = AudioServer.get_bus_effect(idx, k)
+	if _lowpass == null:
+		_lowpass = AudioEffectLowPassFilter.new()
+		_lowpass.db = AudioEffectFilter.FILTER_24DB
+		AudioServer.add_bus_effect(idx, _lowpass)
+	_lowpass.cutoff_hz = CLEAR_HZ
 
 
 # ---------------------------------------------------------------- the cabinet
@@ -751,6 +766,11 @@ func ear() -> Variant:
 
 const MAX_GAIN := 1.4125   # +3 dB: how much louder than its volume a speaker gets close up
 const FADE := 0.2          # a speaker fades out over the last fifth of its reach
+const CLEAR_HZ := 20000.0  # a speaker right by you: nothing cut
+const FAR_HZ := 3500.0     # one at the edge of its reach, in your room (or both outdoors)
+const WALL_HZ := 650.0     # one in another room, through the walls...
+const WALL_DB := -6.0      # ...and that much quieter
+const MUFFLE_EASE := 3.0   # how fast the muffling follows you (1/s)
 
 
 ## The song plays once, on _player, so every speaker is in step (when each speaker had a player
@@ -758,8 +778,11 @@ const FADE := 0.2          # a speaker fades out over the last fifth of its reac
 ## echoed). Each frame _player is turned up by the speakers in earshot, each as loud as a player
 ## of its own would be there (its zone and trim, unit_size / distance, up to +3 dB, fading out at
 ## its reach), and set toward them, weighted by how loud each is; with speakers all round, it
-## pans less.
-func _mix() -> void:
+## pans less. And muffled: a speaker in your room a little more the further it is (CLEAR_HZ to
+## FAR_HZ across its reach), one in another room a lot (WALL_HZ, and WALL_DB quieter); the Music
+## bus's low-pass takes their loudness-weighted mix (in log Hz), eased (MUFFLE_EASE), so leaving
+## a room closes it in and walking up to new speakers opens it out. delta 0: no easing.
+func _mix(delta := 0.0) -> void:
 	_heard.fill(0)
 	if not _player.playing:
 		return
@@ -767,24 +790,60 @@ func _mix() -> void:
 	if e == null:
 		_player.volume_db = zone_db(LOUNGE)
 		return
+	var here := _room_of(e as Vector3, true)
 	var power := 0.0
 	var toward := Vector3.ZERO
-	for s: Array in _speakers:
+	var muffle := 0.0
+	for k in _speakers.size():
+		var s: Array = _speakers[k]
 		var g := _gain(s, e)
 		if g <= 0.0:
 			continue
 		_heard[s[1]] += 1
-		var d: Vector3 = (s[0] as Node3D).global_position - (e as Vector3)
+		var at: Vector3 = (s[0] as Node3D).global_position
+		var hz := WALL_HZ
+		if _speaker_room(k) == here:
+			hz = exp(lerpf(log(CLEAR_HZ), log(FAR_HZ), clampf(at.distance_to(e) / float(s[4]), 0.0, 1.0)))
+		else:
+			g *= db_to_linear(WALL_DB)
+		var d: Vector3 = at - (e as Vector3)
 		power += g * g
+		muffle += g * g * log(hz)
 		if d.length_squared() > 1e-4:
 			toward += d.normalized() * g * g
 	if power < 1e-8:
 		_player.volume_db = -80.0
 		return
+	var target := muffle / power
+	_muffle = target if delta <= 0.0 else lerpf(_muffle, target, 1.0 - exp(-MUFFLE_EASE * delta))
+	if _lowpass:
+		_lowpass.cutoff_hz = exp(_muffle)
 	_player.volume_db = linear_to_db(sqrt(power))
 	var m := toward / power   # the loudness-weighted mean direction, at most 1 long
 	_player.panning_strength = clampf(m.length(), 0.0, 1.0)
 	_player.global_position = (e as Vector3) + (m.normalized() if m.length_squared() > 1e-6 else Vector3.FORWARD) * 2.0
+
+
+## The muffling's cutoff now, in Hz (the test reads it).
+func muffle_hz() -> float:
+	return exp(_muffle)
+
+
+## The room a point is in (room_cull's index, -1 outdoors; everywhere's one room without it).
+func _room_of(p: Vector3, eye := false) -> int:
+	var rc: Node = main.get("room_cull") if main else null
+	if rc == null:
+		return -1
+	return rc._room_index(Vector2(p.x, p.z), eye and p.y > RoomCull.UP_EYE)
+
+
+## Speaker k's room, found once room_cull is up (they don't move).
+func _speaker_room(k: int) -> int:
+	if main == null or main.get("room_cull") == null:
+		return -1
+	while _speaker_rooms.size() < _speakers.size():
+		_speaker_rooms.append(_room_of((_speakers[_speaker_rooms.size()][0] as Node3D).global_position))
+	return _speaker_rooms[k]
 
 
 ## How loud (linear) a speaker [node, zone, trim, unit, reach] is at e.
@@ -1121,6 +1180,8 @@ func _refresh() -> void:
 	var b := int(current.get("b", -1))
 	for i in _song_buttons.size():
 		_song_buttons[i].active = playing and b == i
+	for l: Array in _speaker_labels:
+		(l[0] as Label3D).text = text if playing else str(l[1])
 	if _board_title:
 		var on := playing and not current.is_empty()
 		_board_title.text = _clip(str(current.get("ti", "")), 40) if on else "Nothing playing"
@@ -1140,7 +1201,7 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	_t += delta
-	_mix()
+	_mix(delta)
 	_gate -= delta
 	if _gate <= 0.0:
 		_gate = 0.25
@@ -1203,17 +1264,172 @@ func _merge(p: Node3D) -> void:
 	Kit.merge_static(p, skip, func(_q: Vector3) -> String: return "")
 
 
-## An all-weather speaker sitting on the ground (Patio and Yard), tilted back a little toward
-## its listeners, in a dark green that sinks into the hedges: a rounded cabinet on rubber feet, a
-## perforated metal grille, a bass port, a small badge and its cable into the ground. Its zone's
-## volume pops up over it while you're near. pos: the ground under its middle; yaw turns its +z
-## front toward the listeners.
-func add_ground_speaker(pos: Vector3, yaw: float, zone := YARD) -> void:
+## The materials every speaker's drivers share (made once, so each speaker merges to a few
+## draw calls): the cones, rubber (surrounds, baskets, feet, cables, ports), and metal (frame
+## rings, tweeter domes, badges, stands).
+var _cone_m: StandardMaterial3D
+var _rubber_m: StandardMaterial3D
+var _metal_m: StandardMaterial3D
+
+
+func _driver_mats() -> void:
+	if _cone_m == null:
+		_cone_m = Kit.mat(Color(0.13, 0.13, 0.14), 0.8)
+		_rubber_m = Kit.mat(Color(0.035, 0.035, 0.04), 0.85)
+		_metal_m = Kit.mat(Color(0.72, 0.73, 0.76), 0.3, 0.85)
+
+
+## A surface of revolution round z: profile points (radius, z), from the outside in; its front
+## faces the side profile's normal (dz, -dr) points to (toward +z for a disc).
+static func _dish(profile: PackedVector2Array, sides := 28) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := profile.size()
+	for k in n:
+		var t: Vector2 = profile[mini(k + 1, n - 1)] - profile[maxi(k - 1, 0)]
+		var nrm := Vector2(t.y, -t.x).normalized()
+		for j in sides + 1:
+			var a := TAU * j / sides
+			var c := Vector2(cos(a), sin(a))
+			st.set_normal(Vector3(c.x * nrm.x, c.y * nrm.x, nrm.y))
+			st.set_uv(Vector2(float(j) / sides, float(k) / maxf(n - 1, 1)))
+			st.add_vertex(Vector3(c.x * profile[k].x, c.y * profile[k].x, profile[k].y))
+	var row := sides + 1
+	for k in n - 1:
+		for j in sides:
+			var a0 := k * row + j
+			var b0 := a0 + 1
+			var c0 := a0 + row + 1
+			var d0 := a0 + row
+			# Clockwise from the front (Godot's front faces).
+			st.add_index(a0)
+			st.add_index(c0)
+			st.add_index(b0)
+			st.add_index(a0)
+			st.add_index(d0)
+			st.add_index(c0)
+	return st.commit()
+
+
+func _part(parent: Node3D, mesh: Mesh, at: Transform3D, m: Material) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = m
+	mi.layers = Kit.vis_layers
+	mi.transform = at
+	parent.add_child(mi)
+
+
+## A woofer of radius r on a face, its middle at `at` (its +z out of the face): a basket rim
+## standing out from the face, a metal frame ring, a rolled rubber surround, a shallow cone and a
+## domed dust cap. It stands proud of the face by about r / 4 (a cone sunk into a solid cabinet
+## wouldn't show).
+func _woofer(parent: Node3D, at: Transform3D, r: float) -> void:
+	_driver_mats()
+	var depth := r * 0.24
+	var front := depth + 0.004
+	_part(parent, _dish(PackedVector2Array([Vector2(r + 0.012, 0.001), Vector2(r + 0.012, front)]), 28), at, _rubber_m)
+	_part(parent, _dish(PackedVector2Array([Vector2(r + 0.013, front), Vector2(r + 0.012, front + 0.003),
+		Vector2(r + 0.002, front + 0.003), Vector2(r, front + 0.001)])), at, _metal_m)
+	var roll := PackedVector2Array()
+	var rr := 0.009
+	for k in 7:
+		var a := PI * k / 6.0
+		roll.append(Vector2(r - rr + rr * cos(a), front - 0.002 + rr * 0.8 * sin(a)))
+	_part(parent, _dish(roll), at, _rubber_m)
+	var lip := r - 2.0 * rr
+	_part(parent, _dish(PackedVector2Array([Vector2(lip, front - 0.002), Vector2(lerpf(lip, r * 0.32, 0.55), front - 0.002 - depth * 0.62),
+		Vector2(r * 0.32, front - 0.002 - depth)])), at, _cone_m)
+	var cap := PackedVector2Array()
+	var cr := r * 0.33
+	for k in 6:
+		var a := PI / 2.0 * k / 5.0
+		cap.append(Vector2(cr * cos(a), front - 0.002 - depth + cr * 0.45 * sin(a)))
+	_part(parent, _dish(cap), at, _rubber_m)
+
+
+## A dome tweeter of radius r on a face (as _woofer): a black faceplate and a metal dome.
+func _tweeter(parent: Node3D, at: Transform3D, r: float) -> void:
+	_driver_mats()
+	_part(parent, _dish(PackedVector2Array([Vector2(r + 0.014, 0.001), Vector2(r + 0.014, 0.004), Vector2(r + 0.012, 0.006),
+		Vector2(r + 0.002, 0.006), Vector2(r, 0.004)]), 24), at, _rubber_m)
+	var dome := PackedVector2Array()
+	for k in 6:
+		var a := PI / 2.0 * k / 5.0
+		dome.append(Vector2(r * cos(a), 0.004 + r * 0.6 * sin(a)))
+	_part(parent, _dish(dome, 24), at, _metal_m)
+
+
+## A cabinet's front: a woofer low and a tweeter above it, on the face at z = face of a w x h
+## cabinet whose bottom is at y = 0 (in parent's space).
+func _drivers(parent: Node3D, w: float, h: float, face: float) -> void:
+	var r := minf(w * 0.36, h * 0.27)
+	_woofer(parent, Transform3D(Basis.IDENTITY, Vector3(0, h * 0.37, face)), r)
+	_tweeter(parent, Transform3D(Basis.IDENTITY, Vector3(0, h * 0.37 + r + 0.075, face)), 0.019)
+
+
+## A row of Prev / Play-Stop / Next buttons, `width` wide, its middle at pos, under parent (a
+## speaker's controls; under a pop-up ZoneControl they show and hide with it).
+func _transport(parent: Node3D, pos: Vector3, width: float, h: float) -> void:
+	var gap := 0.008
+	var bw := (width - 2.0 * gap) / 3.0
+	var row := [["Prev", Color(0.3, 0.3, 0.5), _on_prev], ["Play / Stop", Color(0.2, 0.5, 0.3), _on_play],
+		["Next", Color(0.3, 0.3, 0.5), _on_next]]
+	for i in 3:
+		var b := Button3D.new(row[i][0], Vector2(bw, h), row[i][1], row[i][2])
+		b.position = pos + Vector3((i - 1) * (bw + gap), 0, 0)
+		parent.add_child(b)
+
+
+## A speaker on a stand (the patio's, by the back door) that plays whatever the jukebox plays,
+## with Prev / Play / Next buttons, its zone's volume and a now-playing label. pos/yaw in world space,
+## +z of the speaker faces its listeners.
+func add_speaker(pos: Vector3, yaw: float, zone := PATIO) -> void:
+	_driver_mats()
+	var p := _mount(pos, yaw)
+	var black := Kit.mat(Color(0.06, 0.06, 0.07), 0.6)
+	var before := Kit.vis_layers
+	Kit.vis_layers = Kit.VIS_OUTDOOR
+	for i in 3:
+		var a := TAU * i / 3.0
+		var foot := Vector3(sin(a) * 0.38, 0.0, cos(a) * 0.38)
+		var leg := MeshInstance3D.new()
+		leg.mesh = Kit.tube_mesh([PackedVector3Array([foot, Vector3(0, 0.55, 0)])], 0.012, 6)
+		leg.material_override = _metal_m
+		leg.layers = Kit.vis_layers
+		p.add_child(leg)
+	Kit.add_cylinder(p, 0.018, 0.75, Vector3(0, 0.82, 0), _metal_m, 0, -1.0, 8)
+	var cab := Node3D.new()
+	cab.position = Vector3(0, 1.17, 0)
+	p.add_child(cab)
+	Kit.add_rbox(cab, Vector3(0.36, 0.56, 0.3), Vector3(0, 0.28, 0), black, 0.03, Kit.LAYER_FURNITURE)
+	_drivers(cab, 0.36, 0.56, 0.15)
+	# A bass port low on the front.
+	Kit.add_rbox(cab, Vector3(0.14, 0.024, 0.006), Vector3(0, 0.045, 0.1515), _rubber_m, 0.01)
+	Kit.vis_layers = before
+	_add_source(p, Vector3(0, 1.45, 0.15), zone, 1.0, 6.0, 45.0)
+	var zc := ZoneControl.new(self, zone, 0.42, 0.05)
+	zc.position = Vector3(0, 0.995, 0.04)
+	zc.rotation.x = -0.5
+	p.add_child(zc)
+	# Under the volume row, where the panel's lean puts it in front of the pole (above, the pole
+	# went through the middle button).
+	_transport(zc, Vector3(0, -0.07, 0), 0.5, 0.06)
+	_speaker_labels.append([Kit.add_label(p, "", 0.035, Vector3(0, 1.8, 0.0), 0.0, Color(1, 0.9, 0.6)),
+		"%s speaker" % ZoneControl.ZONES[zone]])
+	_merge(p)
+	_refresh()
+
+
+## An all-weather speaker sitting on the ground (the yard's), tilted back a little toward its
+## listeners, in a dark green that sinks into the hedges: a rounded cabinet on rubber feet, a
+## woofer and a tweeter, a bass port, a small badge and its cable into the ground. Its zone's
+## volume pops up over it while you're within `near` m. pos: the ground under its middle; yaw
+## turns its +z front toward the listeners.
+func add_ground_speaker(pos: Vector3, yaw: float, zone := YARD, near := 1.5) -> void:
+	_driver_mats()
 	var p := _mount(pos, yaw)
 	var shell := Kit.mat(Color("27301f"), 0.6)
-	var grille := Kit.tmat(Color("566049"), "perforated", 14.0, 0.55, 0.0, false)
-	var rubber := Kit.mat(Color(0.035, 0.04, 0.035), 0.85)
-	var badge := Kit.mat(Color(0.72, 0.74, 0.76), 0.3, 0.9)
 	var before := Kit.vis_layers
 	Kit.vis_layers = Kit.VIS_OUTDOOR
 	var w := 0.3
@@ -1224,33 +1440,35 @@ func add_ground_speaker(pos: Vector3, yaw: float, zone := YARD) -> void:
 	var lift := foot + d * sin(tilt)   # the front edge, raised by the tilt
 	# Rubber feet: two at the back, a bar along the front (each 2 mm up into the cabinet).
 	for sx: float in [-1.0, 1.0]:
-		Kit.add_box(p, Vector3(0.04, foot + 0.002, 0.03), Vector3(sx * (w / 2.0 - 0.04), (foot + 0.002) / 2.0, -d / 2.0 + 0.02), rubber)
-	Kit.add_box(p, Vector3(w - 0.05, lift + 0.002, 0.03), Vector3(0, (lift + 0.002) / 2.0, d / 2.0 - 0.025), rubber)
+		Kit.add_box(p, Vector3(0.04, foot + 0.002, 0.03), Vector3(sx * (w / 2.0 - 0.04), (foot + 0.002) / 2.0, -d / 2.0 + 0.02), _rubber_m)
+	Kit.add_box(p, Vector3(w - 0.05, lift + 0.002, 0.03), Vector3(0, (lift + 0.002) / 2.0, d / 2.0 - 0.025), _rubber_m)
 	# The cabinet, turned back about its back-bottom edge (cab's origin).
 	var cab := Node3D.new()
 	cab.position = Vector3(0, foot, -d / 2.0)
 	cab.rotation.x = -tilt
 	p.add_child(cab)
 	Kit.add_rbox(cab, Vector3(w, h, d), Vector3(0, h / 2.0, d / 2.0), shell, 0.035, Kit.LAYER_FURNITURE)
-	# The grille over most of the front, its back 2 mm into the cabinet, and the port below it.
-	var gh := h - 0.08
-	Kit.add_rbox(cab, Vector3(w - 0.03, gh, 0.012), Vector3(0, 0.06 + gh / 2.0, d + 0.004), grille, 0.02)
-	Kit.add_rbox(cab, Vector3(w * 0.5, 0.02, 0.006), Vector3(0, 0.032, d + 0.001), rubber, 0.008)
-	Kit.add_box(cab, Vector3(0.05, 0.011, 0.003), Vector3(0, 0.082, d + 0.0115), badge)
+	var drv := Node3D.new()
+	drv.position = Vector3(0, 0.02, 0)
+	cab.add_child(drv)
+	_drivers(drv, w, h, d)
+	Kit.add_rbox(cab, Vector3(w * 0.45, 0.02, 0.006), Vector3(0, 0.035, d + 0.001), _rubber_m, 0.008)
+	Kit.add_box(cab, Vector3(0.05, 0.011, 0.003), Vector3(0, h - 0.035, d + 0.0015), _metal_m)
 	Kit.vis_layers = before
 	# The cable from a terminal on its back, down and into the ground behind.
 	var cable := MeshInstance3D.new()
 	cable.mesh = Kit.tube_mesh([PackedVector3Array([Vector3(0.06, 0.09, -d / 2.0 + 0.006), Vector3(0.07, 0.05, -d / 2.0 - 0.06),
 		Vector3(0.08, 0.008, -d / 2.0 - 0.14), Vector3(0.09, -0.03, -d / 2.0 - 0.24)])], 0.004, 6)
-	cable.material_override = rubber
+	cable.material_override = _rubber_m
 	cable.layers = Kit.VIS_OUTDOOR
 	p.add_child(cable)
 	_add_source(p, Vector3(0, foot + h / 2.0, d / 2.0), zone, 1.0, 6.0, 45.0)
 	_merge(p)
 	# Its zone's volume, over it while you're near.
 	var zc := ZoneControl.new(self, zone, 0.42, 0.05)
-	zc.near = 1.5
+	zc.near = near
 	zc.position = Vector3(0, 0.95, 0.1)
+	_transport(zc, Vector3(0, 0.065, 0), 0.42, 0.05)
 	p.add_child(zc)
 
 
@@ -1294,25 +1512,48 @@ func add_shelf_speaker(pos: Vector3, yaw: float, zone := LOUNGE) -> void:
 	_merge(p)
 
 
-## A round speaker set into a ceiling (the games room's, the secret room's): a slim trim ring and
-## a perforated metal grille, slightly domed, painted to match the ceiling (a touch lighter, so
-## they show; the default suits the games room's near-black one). pos: the middle of it,
-## on the ceiling. vis: its room's layer; trim: the ring's colour; unit/reach: as _add_source.
-func add_ceiling_speaker(pos: Vector3, zone := GAMES, vis := Kit.VIS_INDOOR, trim := Color(0.1, 0.095, 0.13),
+## Speakers set into a ceiling (the games room's, the secret room's), all under one root so a
+## room's merge to one draw call per material: a trim ring painted to match the ceiling and a
+## coaxial driver, a woofer with a tweeter on a bridge in its middle, only a centimetre or so
+## proud. ats: the middles of them, on the ceiling. vis: the room's layer; trim: the ring's colour
+## (the default, a dark grey, shows on the games room's near-black ceiling); unit/reach: as
+## _add_source.
+func add_ceiling_speakers(ats: Array, zone := GAMES, vis := Kit.VIS_INDOOR, trim := Color(0.24, 0.24, 0.27),
 		unit := 4.0, reach := 20.0) -> void:
-	var p := _mount(pos, 0.0)
+	_driver_mats()
+	var first: Vector3 = ats[0]
+	var p := _mount(first, 0.0)
 	var before := Kit.vis_layers
 	Kit.vis_layers = vis
 	var ring := Kit.mat(trim, 0.6)
-	var grille := Kit.tmat(trim.darkened(0.06), "perforated", 14.0, 0.6)
-	# The ring 2 mm below the ceiling; the grille inside it, a flat disc with a low dome under it.
-	Kit.add_cylinder(p, 0.128, 0.008, Vector3(0, -0.006, 0), ring, 0, 0.135, 40)
-	Kit.add_cylinder(p, 0.121, 0.004, Vector3(0, -0.011, 0), grille, 0, -1.0, 40)
-	var dome := Kit.add_sphere(p, 0.121, Vector3(0, -0.009, 0), grille, 0, 20)
-	dome.scale = Vector3(1.0, 0.06, 1.0)
+	# Facing down: the dish's +z turned to -y.
+	var down := Basis(Vector3.RIGHT, PI / 2.0)
+	var trim_mesh := _dish(PackedVector2Array([Vector2(0.14, 0.002), Vector2(0.138, 0.005), Vector2(0.126, 0.007),
+		Vector2(0.104, 0.007), Vector2(0.1, 0.005)]), 36)
+	for at: Vector3 in ats:
+		var l := at - first
+		_part(p, trim_mesh, Transform3D(down, l), ring)
+		# The woofer, shallow, its frame inside the trim ring.
+		var wf := Node3D.new()
+		wf.transform = Transform3D(down, l + Vector3(0, -0.004, 0))
+		p.add_child(wf)
+		_shallow_woofer(wf, 0.1)
+		_tweeter(wf, Transform3D(Basis.IDENTITY, Vector3(0, 0, 0.004)), 0.02)
+		_add_source(p, l + Vector3(0, -0.1, 0), zone, 0.0, unit, reach)
 	Kit.vis_layers = before
-	_add_source(p, Vector3(0, -0.1, 0), zone, 0.0, unit, reach)
 	_merge(p)
+
+
+## A flat woofer for a ceiling (a rolled surround and a cone only ~1 cm deep), at the node's
+## origin facing its +z.
+func _shallow_woofer(parent: Node3D, r: float) -> void:
+	var roll := PackedVector2Array()
+	var rr := 0.008
+	for k in 7:
+		var a := PI * k / 6.0
+		roll.append(Vector2(r - rr + rr * cos(a), 0.004 + rr * 0.7 * sin(a)))
+	_part(parent, _dish(roll, 32), Transform3D.IDENTITY, _rubber_m)
+	_part(parent, _dish(PackedVector2Array([Vector2(r - 2.0 * rr, 0.004), Vector2(0.036, 0.0)]), 32), Transform3D.IDENTITY, _cone_m)
 
 
 ## A volume plate on a wall for a zone you can't reach (the games room's ceiling speakers).
@@ -1321,12 +1562,13 @@ func add_zone_plate(pos: Vector3, yaw: float, zone: int, title: String) -> void:
 	var p := _mount(pos, yaw)
 	var before := Kit.vis_layers
 	Kit.vis_layers = Kit.VIS_INDOOR
-	Kit.add_rbox(p, Vector3(0.62, 0.2, 0.02), Vector3(0, 0, 0.012), Kit.mat(Color(0.1, 0.1, 0.13), 0.3, 0.3), 0.01)
+	Kit.add_rbox(p, Vector3(0.62, 0.28, 0.02), Vector3(0, -0.04, 0.012), Kit.mat(Color(0.1, 0.1, 0.13), 0.3, 0.3), 0.01)
 	Kit.vis_layers = before
 	Kit.add_label(p, title, 0.032, Vector3(0, 0.052, 0.025), 0.0, Color(0.3, 0.95, 1.0))
 	var zc := ZoneControl.new(self, zone, 0.58, 0.06, false)
 	zc.position = Vector3(0, -0.03, 0.03)
 	p.add_child(zc)
+	_transport(zc, Vector3(0, -0.08, 0), 0.58, 0.06)
 
 
 ## A zone's controls floating in the room, shown while you're within `near` metres of them
@@ -1335,6 +1577,7 @@ func add_zone_popup(pos: Vector3, yaw: float, zone: int, near := 1.6) -> void:
 	var p := _mount(pos, yaw)
 	var zc := ZoneControl.new(self, zone, 0.44, 0.05)
 	zc.near = near
+	_transport(zc, Vector3(0, 0.065, 0), 0.44, 0.05)
 	p.add_child(zc)
 
 
