@@ -82,7 +82,9 @@ src/player/        You and your friends
 
 src/ui/            The menu and the laser widgets
   menu.gd          Wrist/face menu: Home (room code keypad, join/leave), Travel, Me (name,
-                   colour), Music (songs, Prev/Play/Next, every zone's volume), Settings
+                   colour), Music (songs, Prev/Play/Next, every zone's volume; Search songs
+                   opens Songs, a page without a tab: search, results, the queue, album art, a
+                   keyboard), Settings
                    (turning, speed, mute, passthrough, eye height, hand moving, range grab), Debug
                    (performance monitor, render scale, switches that turn costly things off),
                    Tune (sliders); its Grip bar moves it, by hand or on the laser
@@ -140,7 +142,13 @@ src/hangout/       Things to do that aren't games
                    glow, procedural crackle. heat_at(), contains(), stoke(), set_fuel(); hands
                    in it get sparks and haptics
   jukebox.gd       The jukebox, and the speakers round the house in zones (each zone's volume
-                   and mute synced)
+                   and mute synced); each player's own songs, the shared queue, the
+                   now-playing screen on the wall beside it
+  music_library.gd Finds the player's own MP3s (Music folder and its subfolders, up to 3000),
+                   reads their ID3 tags (cached in user://music_index.json), pulls out covers
+  song_share.gd    Sends an own song's bytes to friends through the relay and rebuilds theirs
+  album_art.gd     The album-art texture: the song's own cover, else iTunes Search (cached in
+                   user://art), else a plain record
   hookah.gd        The hookah on the balcony (module hk): the hose's mouthpiece is a grabbable,
                    held to your mouth it bubbles, and taken away you breathe out smoke
   pool.gd          The pool's splashes (module pl): jump in and everyone sees spray and hears
@@ -456,10 +464,15 @@ menu (Home page) and press Join.
   - `ah_hold/ah_s/ah_goal/ah_reset/ah_full`
   - `c4_req/c4_s/c4_no/c4_reset`
   - `bb_b/bb_score/bb_reset/bb_full`
-  - `jb_s/jb_l/jb_z/jb_full`
+  - `jb_now/jb_z/jb_full` (the song on now, zones), `jb_q` (the host's queue), `jb_qa/jb_qr/jb_qc`
+    (asks the host to add, remove, clear), `jb_skip/jb_end` (a song skipped, an own song ended:
+    the host moves on), `jb_more` (the host asks a player for another of their own songs),
+    `jb_need` (asks an own song's owner to send it)
   - `sky_s/sky_full` (the sky everyone sees)
   - `pr_b/pr_e/pr_full`
-- Binary messages carry voice: `[slot, 1, seq lo, seq hi, mu-law bytes...]`, 60 ms per packet.
+- Binary messages carry voice: `[slot, 1, seq lo, seq hi, mu-law bytes...]`, 60 ms per packet,
+  and pieces of shared songs: `[slot, 2, hash u32, size u32, offset u32, bytes...]` (16 KB,
+  little-endian, song_share.gd).
 - **Authority**:
   - Air hockey: whoever's half the puck is on simulates it.
   - Connect Four: the host referees.
@@ -787,6 +800,32 @@ up a free thing the hand aims at and flies it in.
   `max_distance` + 3 m (`_update_speakers()`, every 0.25 s). One that starts joins at the
   jukebox player's position. The jukebox's own player always runs (it's the clock and sends
   `finished`), and now carries 20 m instead of 40.
+- **Own music, the queue and album art** (history item 63). `jukebox.current` is the song on now
+  as an entry: `id` (unique per play: slot.count), `o` (owner slot, -1 bundled), `b` (bundled
+  index or -1), `h` (an own song's path hash), `n` (its bytes), `ti`/`ar`/`al`. Anyone plays a
+  song now (`play_entry`, `jb_now`). The queue is kept by the host: others send `jb_qa/jb_qr/
+  jb_qc`, the host applies them and sends the whole `jb_q`. When a song ends the host
+  `_advance`s: the queue's first, else the next bundled song after a bundled one, else
+  another shuffled song of the same player's (`jb_more` asks their headset). The host may not
+  hear a friend's song (still arriving, or over 40 MB), so its owner sends `jb_end`. A full
+  state with the same `id` doesn't restart the song (the host sends it to everyone when
+  someone joins).
+- An own song's owner reads the file, plays it and sends it (`share.send`), at up to 768 KB/s
+  and only while the socket has under 64 KB waiting, so voice isn't held up. The owner also
+  sends its songs in the first two queue places ahead of time. Friends keep songs in memory
+  only (the one on, the next two and three more), and join at the time since it started.
+  One that hasn't arrived 2.5 s in (a joiner, or a piece lost) is asked for with `jb_need`.
+  net.gd's inbound buffer is 1 MB for the pieces.
+- The library scan runs on a worker thread at startup (after the READ_MEDIA_AUDIO prompt on
+  the Quest); tags are read by seeking frame to frame, so a cover in the tag isn't read. Files
+  without tags are named from "Artist/Album/01 - Title.mp3" or "Artist - Title.mp3". In tests
+  (`main.test_mode`) nothing is scanned until the test sets `music_dirs` and calls `rescan()`,
+  and nothing is looked up online.
+- Album art: one 256 px RGBA8 `ImageTexture` with mipmaps, shown on the wall screen beside the
+  jukebox and on the menu's Songs page (Music > Search songs), changed only with `update()` (same size and format), so
+  the materials never change after startup (history item 22). Decoding is on a worker thread.
+  The online lookup sends "artist title" to Apple's iTunes Search API and keeps the 600 px
+  picture (or a `.none` marker) in `user://art`.
 - The fire crackle and the BBQ sizzle use the same procedural loop (`Fire.crackle_stream()`;
   the sizzle plays it at pitch 2.6).
 
@@ -3068,6 +3107,24 @@ up a free thing the hand aims at and flies it in.
      catch, and the disc's flight need a feel test there.
    - `tests/_multi.gd` `_test_lawn`: the stand's choice reaches the other player, a cup sunk
      by one is gone for both, New game from a guest's stand racks it again.
+63. **Own music for everyone, search, the queue and album art (2026-12-14)**. The owner asked
+    for up to 3000 of their own MP3s, for friends to hear them too, a search by title or
+    artist, a queue and album art. The library now reads subfolders and ID3 tags
+    (music_library.gd); an own song is sent to the room through the relay while it plays
+    (song_share.gd, binary kind 2); the queue is shared and kept by the host; the menu got a
+    Songs page, opened from Music > Search songs (search with a keyboard, results with play
+    / + Q, the queue); a now-playing screen hangs on the wall to the jukebox's right with the
+    album art (album_art.gd: the file's cover, else iTunes Search). "My music" now shuffles. Spotify was looked at and left
+    out: its audio can't be played through the app or passed to friends. The test has 14 new
+    checks (tags and folder names, search, sending both ways, the full state, the queue and
+    Skip, an own song ending, the Songs page, a leaver's songs leaving the queue).
+    push-music.ps1 copies MP3s from a PC or NAS folder onto the Quest over adb (the headset
+    didn't show up in File Explorer over USB).
+    On the headset every song first said "Couldn't read": READ_MEDIA_AUDIO lets the app list
+    the Music folder, but Godot opens files by path, which needs "All files access"
+    (`permissions/manage_external_storage`). deploy.ps1 and push-music.ps1 grant it with
+    `appops set --uid ... MANAGE_EXTERNAL_STORAGE allow`; without it, jukebox.gd's
+    `_ask_all_files` asks once (Android's settings page) when a song can't be read.
 
 ---
 

@@ -5,9 +5,17 @@ extends Node3D
 ## trigger to play it.
 ##
 ## Music: real recordings bundled in res://music (Kevin MacLeod, incompetech.com, CC BY 4.0;
-## see CREDITS.md), plus any MP3s you copy into the Quest's Music folder ("My music", which only
-## plays on your own headset). Play/stop and the bundled song choice are shared, so everyone
-## hears the same thing.
+## see CREDITS.md), plus each player's own MP3s, from their Quest's Music folder and the
+## folders inside it (music_library.gd, up to 3000). What's on is shared: an own song is sent
+## to everyone else through the relay while it plays (song_share.gd), and they join it a few
+## seconds in. "My music" shuffles your own songs.
+##
+## The menu's Songs page searches the bundled songs and your own by title, artist or album,
+## and plays one now or adds it to the queue. The queue is shared and kept by the host (the
+## lowest slot): anyone adds or removes, the host plays the next one when a song ends (the
+## owner of an own song says when it has). An empty queue goes on with the next bundled song,
+## or another shuffled one of the same player's. A screen on the wall beside the jukebox shows
+## the album art (album_art.gd), what's on and what's next.
 ##
 ## Speakers round the house play along, in zones (ZoneControl.ZONES): Patio (two on stands by
 ## the back door), Yard (stands by the hot tub and the cornhole boards), Games Room (four in the
@@ -19,6 +27,9 @@ extends Node3D
 const Kit := preload("res://src/core/kit.gd")
 const Button3D := preload("res://src/ui/button3d.gd")
 const ZoneControl := preload("res://src/ui/zone_control.gd")
+const MusicLibrary := preload("res://src/hangout/music_library.gd")
+const SongShare := preload("res://src/hangout/song_share.gd")
+const AlbumArt := preload("res://src/hangout/album_art.gd")
 
 const PATIO := 0
 const YARD := 1
@@ -96,20 +107,47 @@ void fragment() {
 }
 """
 
+const MAX_QUEUE := 100
+const BUNDLED_ARTIST := "Kevin MacLeod"
+
 var main: Node
 var playing := false
+## The bundled song on now (or last).
 var song := 0
-## Songs in the Quest's Music folder: [title, path].
-var local_songs: Array = []
-var local_index := -1         # >= 0 while one of my own songs is playing
-var remote_local := ""        # a friend's own song (we can't hear it), by title
+## The song on now ({} before one is picked): id (unique per play), o (the owner's slot, -1 for
+## a bundled song), b (bundled index or -1), h (an own song's hash), n (its bytes), ti, ar, al.
+var current := {}
+## The songs up next (entries like `current`), the same on every headset.
+var queue: Array = []
+## My own songs (see MusicLibrary.scan). Only their names and paths are kept; a song's file is
+## read when it starts, so a big library costs little memory.
+var library: Array = []
+var scanning := false
+## Where to look for my songs ([] = the Quest's Music folder and user://music).
+var music_dirs: Array = []
+var share: SongShare
+var art: AlbumArt
+
+var _by_hash := {}             # hash -> library song
+var _cur_bytes := PackedByteArray()   # the song on now's file (to send to a friend who asks)
+var _start_ms := 0             # when `current` was (or would have been) at 0 s
+var _wait := ""                # why the song on now isn't playing here: "loading" or "too big"
+var _asked_ms := 0
+var _ids := 0
+var _played: Array = []        # my songs shuffled lately (hashes), not picked again soon
+var _fails := 0                # my songs that couldn't be read, in a row
+var _scan_task := -1
+var _asked_all_files := false   # asked Android for "All files access" (_ask_all_files)
 
 var _player: AudioStreamPlayer3D
 var _streams := {}
 var _label: Label3D
 var _play_button: Button3D
 var _song_buttons: Array[Button3D] = []
-var _local_buttons: Array[Button3D] = []
+var _board_title: Label3D
+var _board_artist: Label3D
+var _board_status: Label3D
+var _board_next: Label3D
 var _tube_mats: Array[ShaderMaterial] = []
 var _glow_mats: Array[ShaderMaterial] = []
 var _record: Node3D
@@ -135,8 +173,16 @@ var _ended_at := -1.0
 
 func _ready() -> void:
 	_setup_bus()
+	art = AlbumArt.new()
+	art.online = not (main != null and main.get("test_mode") == true)
+	add_child(art)
+	share = SongShare.new()
+	share.main = main
+	share.song_ready.connect(_on_song_ready)
+	add_child(share)
 	_build_body()
 	_build_selector()
+	_build_board()
 	_player = AudioStreamPlayer3D.new()
 	_player.position = Vector3(0, 0.45, 0.3)
 	# Mostly the lounge's now that the house has speakers in every zone (it carried 40 m).
@@ -147,7 +193,8 @@ func _ready() -> void:
 	_player.finished.connect(_on_finished)
 	add_child(_player)
 	_refresh()
-	_scan_local.call_deferred()
+	if not (main != null and main.get("test_mode") == true):
+		_scan_local.call_deferred()
 
 
 func _setup_bus() -> void:
@@ -384,6 +431,62 @@ func _build_selector() -> void:
 	credit.font_size = 32
 
 
+## The now-playing screen on the wall to the jukebox's right: the album art, the song, what's
+## next, and Search songs (opens the menu's Songs page), Skip and My music (shuffles your own).
+func _build_board() -> void:
+	var b := Node3D.new()
+	# The lounge's north wall face is 0.38 m behind the jukebox's anchor; 2 mm off it.
+	b.position = Vector3(1.25, 1.5, -0.378)
+	b.scale = Vector3.ONE * 1.3
+	add_child(b)
+	Kit.add_rbox(b, Vector3(0.76, 0.52, 0.03), Vector3(0, 0, 0.015), Kit.tmat(Color("4a2614"), "grain", 3.0, 0.3), 0.012)
+	Kit.add_box(b, Vector3(0.72, 0.48, 0.01), Vector3(0, 0, 0.034), Kit.mat(Color(0.04, 0.04, 0.06), 0.5))
+	var chrome := Kit.mat(Color(0.88, 0.89, 0.93), 0.12, 0.65)
+	Kit.add_box(b, Vector3(0.316, 0.316, 0.006), Vector3(-0.17, 0.02, 0.041), chrome)
+	var skip: Array = []
+	for t: Array in [["Search songs", Vector2(0.22, 0.055), Vector3(-0.21, -0.195, 0.047), Color(0.2, 0.35, 0.6), open_search],
+			["Skip", Vector2(0.12, 0.055), Vector3(-0.02, -0.195, 0.047), Color(0.3, 0.3, 0.5), _on_next],
+			["My music", Vector2(0.22, 0.055), Vector3(0.19, -0.195, 0.047), Color(0.45, 0.25, 0.5), _on_my_music]]:
+		var btn := Button3D.new(t[0], t[1], t[3], t[4])
+		btn.position = t[2]
+		b.add_child(btn)
+		skip.append(btn)
+	Kit.merge_static(b, skip, func(_q: Vector3) -> String: return "")
+	# The art, 2 mm in front of its chrome mount, after the merge (its texture changes).
+	var quad := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.3, 0.3)
+	quad.mesh = qm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_texture = art.texture
+	quad.material_override = m
+	quad.position = Vector3(-0.17, 0.02, 0.046)
+	b.add_child(quad)
+	Kit.add_label(b, "NOW PLAYING", 0.02, Vector3(0, 0.215, 0.041), 0.0, Color(1, 0.75, 0.4))
+	_board_title = _column_label(b, 0.032, Vector3(0.01, 0.185, 0.041), Color(1, 0.95, 0.85))
+	_board_artist = _column_label(b, 0.022, Vector3(0.01, 0.105, 0.041), Color(0.85, 0.8, 0.75))
+	_board_status = _column_label(b, 0.017, Vector3(0.01, 0.06, 0.041), Color(0.6, 0.75, 0.9))
+	_board_next = _column_label(b, 0.019, Vector3(0.01, 0.015, 0.041), Color(0.85, 0.85, 0.85))
+
+
+## A left-aligned label 0.33 m wide in the board's right column, its top-left corner at pos (a
+## left-aligned Label3D's text starts at its position).
+func _column_label(parent: Node3D, height: float, pos: Vector3, color: Color) -> Label3D:
+	var l := Kit.add_label(parent, "", height, pos, 0.0, color)
+	l.width = 0.33 / l.pixel_size
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	l.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	return l
+
+
+## Opens the menu on its Songs page, ready to type.
+func open_search() -> void:
+	if main and main.get("menu") != null:
+		main.menu.open_library(main.camera.global_transform, true)
+
+
 # ---------------------------------------------------------------- playing
 
 func _stream(i: int) -> AudioStream:
@@ -395,28 +498,56 @@ func _stream(i: int) -> AudioStream:
 	return _streams[i]
 
 
+## A new id for a song played or queued (unique in the room: my slot and a count).
+func _new_id() -> String:
+	_ids += 1
+	return "%d.%d" % [main.me() if main else 0, _ids]
+
+
+## An entry (see `current`) for bundled song i.
+func bundled_entry(i: int) -> Dictionary:
+	i = clampi(i, 0, SONGS.size() - 1)
+	return {"id": _new_id(), "o": -1, "b": i, "h": 0, "n": 0, "ti": SONGS[i][1], "ar": BUNDLED_ARTIST, "al": SONGS[i][2]}
+
+
+## An entry for a song of my library (from search or library).
+func own_entry(s: Dictionary) -> Dictionary:
+	return {"id": _new_id(), "o": main.me(), "b": -1, "h": int(s.h), "n": int(s.n), "ti": str(s.ti), "ar": str(s.ar), "al": str(s.al)}
+
+
+## An entry for a search result (one of mine or a bundled song).
+func entry_for(r: Dictionary) -> Dictionary:
+	return own_entry(r) if r.has("p") else bundled_entry(int(r.b))
+
+
 func _on_song(i: int) -> void:
-	set_state(true, i)
-	main.send({"t": "jb_s", "on": true, "song": song})
+	play_entry(bundled_entry(i))
 
 
+## Play / Stop, for everyone. Play starts the last song again (or a bundled one, if the last was
+## a friend's who has gone).
 func _on_play() -> void:
-	if local_index >= 0:
-		local_index = -1
-		set_state(false, song)
+	if playing:
+		_apply_now(current, false)
+		main.send({"t": "jb_now", "e": current, "on": false})
+	elif current.is_empty() or (int(current.get("b", -1)) < 0 and not _is_mine(current) and not main.avatars.has(int(current.get("o", -1)))):
+		play_entry(bundled_entry(song))
 	else:
-		set_state(not playing, song)
-	main.send({"t": "jb_s", "on": playing, "song": song})
+		var e := current.duplicate()
+		e["id"] = _new_id()
+		play_entry(e)
 
 
+## Next: the queue's first song, else what comes after this one (the host decides).
 func _on_next() -> void:
-	set_state(true, (song + 1) % SONGS.size())
-	main.send({"t": "jb_s", "on": playing, "song": song})
+	if main.is_host():
+		_advance(str(current.get("id", "")))
+	else:
+		main.send({"t": "jb_skip", "id": str(current.get("id", ""))})
 
 
 func _on_prev() -> void:
-	set_state(true, (song + SONGS.size() - 1) % SONGS.size())
-	main.send({"t": "jb_s", "on": playing, "song": song})
+	play_entry(bundled_entry((song + SONGS.size() - 1) % SONGS.size()))
 
 
 ## The menu's song list.
@@ -439,6 +570,133 @@ func prev_song() -> void:
 
 func my_music() -> void:
 	_on_my_music()
+
+
+## Plays `e` now, for everyone (anyone can).
+func play_entry(e: Dictionary) -> void:
+	_apply_now(e, true)
+	main.send({"t": "jb_now", "e": e, "on": true})
+
+
+# ---------------------------------------------------------------- the queue
+
+## Adds a song to the end of the queue (it plays now if nothing is on).
+func enqueue(e: Dictionary) -> void:
+	e = e.duplicate()
+	e["id"] = _new_id()
+	if main.is_host():
+		_queue_add(e)
+	else:
+		main.send({"t": "jb_qa", "e": e})
+	main.notify("Added to the queue: %s" % e.ti)
+
+
+func unqueue(id: String) -> void:
+	if main.is_host():
+		_queue_remove(id)
+	else:
+		main.send({"t": "jb_qr", "id": id})
+
+
+func clear_queue() -> void:
+	if main.is_host():
+		queue.clear()
+		_send_queue()
+	else:
+		main.send({"t": "jb_qc"})
+
+
+## Plays a queued song now, taking it out of the queue.
+func play_queued(id: String) -> void:
+	for e: Dictionary in queue:
+		if str(e.get("id", "")) == id:
+			unqueue(id)
+			play_entry(e.duplicate())
+			return
+
+
+func _queue_add(e: Dictionary) -> void:
+	if queue.size() >= MAX_QUEUE or e.is_empty():
+		return
+	queue.append(e)
+	_send_queue()
+	if not playing:
+		_advance(str(current.get("id", "")))
+
+
+func _queue_remove(id: String) -> void:
+	for i in queue.size():
+		if str(queue[i].get("id", "")) == id:
+			queue.remove_at(i)
+			_send_queue()
+			return
+
+
+## The host shares its queue.
+func _send_queue() -> void:
+	main.send({"t": "jb_q", "q": queue})
+	_queue_changed()
+
+
+func _queue_changed() -> void:
+	_prefetch()
+	share.prune(_keep_keys())
+	_refresh()
+
+
+## The host moves the room on from the song `ended_id` (if that's still the one on): to the
+## queue's first song, else the next bundled one after a bundled song, else another of the same
+## player's own songs (their headset picks it).
+func _advance(ended_id: String) -> void:
+	if ended_id != str(current.get("id", "")):
+		return
+	if not queue.is_empty():
+		var nxt: Dictionary = queue.pop_front()
+		_send_queue()
+		play_entry(nxt)
+		return
+	var owner := int(current.get("o", -1))
+	if current.is_empty() or int(current.get("b", -1)) >= 0:
+		play_entry(bundled_entry((song + 1) % SONGS.size()))
+	elif owner == main.me():
+		if not _shuffle_mine():
+			play_entry(bundled_entry((song + 1) % SONGS.size()))
+	elif main.avatars.has(owner):
+		main.send({"t": "jb_more", "o": owner})
+	else:
+		play_entry(bundled_entry((song + 1) % SONGS.size()))
+
+
+## Sends my songs at the front of the queue to my friends ahead of time, so they start at once.
+func _prefetch() -> void:
+	if main == null or not main.has_friends():
+		return
+	for e: Dictionary in queue.slice(0, 2):
+		if _is_mine(e) and share.wants(int(e.h)):
+			var s: Dictionary = _by_hash.get(int(e.h), {})
+			if not s.is_empty():
+				share.send(int(e.h), FileAccess.get_file_as_bytes(str(s.p)))
+
+
+## Friends' songs to keep in memory: the one on now and the next two.
+func _keep_keys() -> Array:
+	var keys: Array = []
+	for e: Dictionary in [current] + queue.slice(0, 2):
+		if int(e.get("b", -1)) < 0 and not e.is_empty():
+			keys.append(_key(e))
+	return keys
+
+
+## The text of the next n songs in the queue.
+func up_next_text(n: int) -> String:
+	if queue.is_empty():
+		return "Up next: nothing queued. Search songs to add some."
+	var lines := PackedStringArray(["Up next:"])
+	for i in mini(n, queue.size()):
+		lines.append("%d. %s" % [i + 1, _clip(song_name(queue[i]), 44)])
+	if queue.size() > n:
+		lines.append("+ %d more" % (queue.size() - n))
+	return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- zones
@@ -523,18 +781,120 @@ func speaker_count(z: int) -> int:
 	return n
 
 
-## Plays the bundled song `s` (or stops), from `from_s` seconds in.
-func set_state(on: bool, s: int, from_s := 0.0) -> void:
-	var changed := s != song or local_index >= 0 or remote_local != ""
-	local_index = -1
-	remote_local = ""
-	playing = on
-	song = clampi(s, 0, SONGS.size() - 1)
+## Puts `e` on here (no message): plays it from `from_s` seconds in, or stops (on = false). The
+## song already on isn't restarted (the full state sent to a joiner reaches everyone).
+func _apply_now(e: Dictionary, on: bool, from_s := 0.0) -> void:
+	var same := not e.is_empty() and str(e.get("id", "")) == str(current.get("id", ""))
+	if on and same and playing and (_wait != "" or _player.playing):
+		_refresh()
+		return
+	current = e
+	playing = on and not e.is_empty()
+	_start_ms = Time.get_ticks_msec() - int(from_s * 1000.0)
+	_wait = ""
 	if not playing:
 		_stop_all()
-	elif changed or not _player.playing:
+		_refresh()
+		return
+	var b := int(e.get("b", -1))
+	if b >= 0:
+		song = clampi(b, 0, SONGS.size() - 1)
+		_cur_bytes = PackedByteArray()
 		_play_all(_stream(song), from_s)
+		art.show_song(str(e.get("ti", "")), str(e.get("ar", "")))
+	elif _is_mine(e):
+		_play_mine(from_s)
+	else:
+		_play_friends(from_s)
+	share.prune(_keep_keys())
 	_refresh()
+
+
+func _is_mine(e: Dictionary) -> bool:
+	return not e.is_empty() and int(e.get("b", -1)) < 0 and main != null and int(e.get("o", -1)) == main.me()
+
+
+## A friend's song's key in song_share.
+func _key(e: Dictionary) -> String:
+	return SongShare.key_of(int(e.get("o", -1)), int(e.get("h", 0)))
+
+
+static func _mp3(bytes: PackedByteArray) -> AudioStreamMP3:
+	var s := AudioStreamMP3.new()
+	s.data = bytes
+	return s
+
+
+## One of my songs: read from storage, play it and send it to my friends.
+func _play_mine(from_s: float) -> void:
+	var s: Dictionary = _by_hash.get(int(current.get("h", 0)), {})
+	var bytes := FileAccess.get_file_as_bytes(str(s.p)) if not s.is_empty() else PackedByteArray()
+	if bytes.is_empty():
+		if not _ask_all_files():
+			main.notify("Couldn't read %s" % song_name(current))
+		_cur_bytes = PackedByteArray()
+		_stop_all()
+		_fails += 1
+		if _fails < 3:
+			_song_over.call_deferred()
+		return
+	_fails = 0
+	_cur_bytes = bytes
+	_play_all(_mp3(bytes), from_s)
+	art.show_song(str(current.ti), str(current.ar), bytes)
+	share.send(int(current.h), bytes, true)
+
+
+## A friend's song: play it if it's here, else wait for it (or, too big to send, show it).
+func _play_friends(_from_s: float) -> void:
+	var key := _key(current)
+	_cur_bytes = PackedByteArray()
+	if int(current.get("n", 0)) > SongShare.MAX_SHARE:
+		_wait = "too big"
+		_stop_all()
+		art.show_song(str(current.get("ti", "")), str(current.get("ar", "")))
+	elif share.has_song(key):
+		_start_friends(key)
+	else:
+		_wait = "loading"
+		_asked_ms = Time.get_ticks_msec()
+		_stop_all()
+		art.clear()
+
+
+## A friend's song has arrived: join it where it's got to.
+func _start_friends(key: String) -> void:
+	var bytes := share.get_song(key)
+	var s := _mp3(bytes)
+	var at := maxf((Time.get_ticks_msec() - _start_ms) / 1000.0, 0.0)
+	_wait = ""
+	_cur_bytes = bytes
+	art.show_song(str(current.get("ti", "")), str(current.get("ar", "")), bytes)
+	if at < s.get_length() - 0.5:
+		_play_all(s, at)
+	else:
+		_stop_all()
+
+
+func _on_song_ready(key: String) -> void:
+	if playing and _wait == "loading" and key == _key(current):
+		_start_friends(key)
+		_refresh()
+	share.prune(_keep_keys())
+
+
+## Asks the song's owner to send it (again).
+func _ask() -> void:
+	_asked_ms = Time.get_ticks_msec()
+	main.send({"t": "jb_need", "o": int(current.get("o", -1)), "h": int(current.get("h", 0))})
+
+
+## A friend asked for one of my songs.
+func _resend(h: int) -> void:
+	var bytes := _cur_bytes if _is_mine(current) and int(current.h) == h else PackedByteArray()
+	if bytes.is_empty() and _by_hash.has(h):
+		bytes = FileAccess.get_file_as_bytes(str(_by_hash[h].p))
+	share.send(h, bytes, true, true)
 
 
 func _play_all(stream: AudioStream, from_s := 0.0) -> void:
@@ -553,14 +913,21 @@ func _stop_all() -> void:
 		(s[0] as AudioStreamPlayer3D).stop()
 
 
-## A song ended: the host moves everyone on to the next one.
 func _on_finished() -> void:
-	if not playing or local_index >= 0:
-		if local_index >= 0:
-			_play_local((local_index + 1) % local_songs.size())
+	if playing:
+		_song_over()
+
+
+## The song on now has ended here. The host moves everyone on; the owner of an own song tells
+## the host when it has ended (the host may not have it).
+func _song_over() -> void:
+	if not playing:
 		return
+	var id := str(current.get("id", ""))
 	if main.is_host():
-		_on_next()
+		_advance(id)
+	elif _is_mine(current):
+		main.send({"t": "jb_end", "id": id})
 
 
 # ---------------------------------------------------------------- my own music
@@ -572,71 +939,176 @@ func _scan_local() -> void:
 		if not perm in OS.get_granted_permissions() and not "android.permission.READ_EXTERNAL_STORAGE" in OS.get_granted_permissions():
 			get_tree().on_request_permissions_result.connect(func(p: String, granted: bool) -> void:
 				if granted and (p.ends_with("READ_MEDIA_AUDIO") or p.ends_with("READ_EXTERNAL_STORAGE")):
-					_read_local_folder())
+					rescan())
 			OS.request_permission(perm)
 			return
-	_read_local_folder()
+	rescan()
 
 
-func _read_local_folder() -> void:
-	local_songs.clear()
-	var dirs := [OS.get_system_dir(OS.SYSTEM_DIR_MUSIC), OS.get_user_data_dir() + "/music"]
-	for d: String in dirs:
-		if d == "" or not DirAccess.dir_exists_absolute(d):
-			continue
-		for f: String in DirAccess.get_files_at(d):
-			if f.get_extension().to_lower() == "mp3" and local_songs.size() < 40:
-				local_songs.append([f.get_basename(), d.path_join(f)])
-	print("Jukebox: %d songs in my music folder" % local_songs.size())
+## Android lets the app list the Music folder with READ_MEDIA_AUDIO, but Godot opens files by
+## path, which needs "All files access" (MANAGE_EXTERNAL_STORAGE; deploy.ps1 and push-music.ps1
+## grant it over adb). Without it, asks once (Android opens its settings page for it) and scans
+## again when it's allowed. True if it asked.
+func _ask_all_files() -> bool:
+	if OS.get_name() != "Android" or _asked_all_files:
+		return false
+	_asked_all_files = true
+	main.notify("Allow \"All files access\" so your own songs can play")
+	get_tree().on_request_permissions_result.connect(func(p: String, granted: bool) -> void:
+		if granted and p.ends_with("MANAGE_EXTERNAL_STORAGE"):
+			rescan())
+	OS.request_permission("android.permission.MANAGE_EXTERNAL_STORAGE")
+	return true
 
 
-func _on_my_music() -> void:
-	if local_songs.is_empty():
-		_read_local_folder()
-	if local_songs.is_empty():
-		main.notify("Copy MP3s into the Quest's Music folder to play your own songs here")
+## Lists my songs again, on a worker thread (the library updates when it's done).
+func rescan() -> void:
+	if scanning:
 		return
-	_play_local((local_index + 1) % local_songs.size())
+	scanning = true
+	var dirs := music_dirs.duplicate()
+	if dirs.is_empty():
+		dirs = [OS.get_system_dir(OS.SYSTEM_DIR_MUSIC), OS.get_user_data_dir() + "/music"]
+	_scan_task = WorkerThreadPool.add_task(func() -> void: _scanned.call_deferred(MusicLibrary.scan(dirs)))
 
 
-func _play_local(i: int) -> void:
-	var path: String = local_songs[i][1]
-	var bytes := FileAccess.get_file_as_bytes(path)
-	if bytes.is_empty():
-		main.notify("Couldn't read %s" % path.get_file())
-		return
-	var s := AudioStreamMP3.new()
-	s.data = bytes
-	local_index = i
-	playing = true
-	_play_all(s)
-	main.send({"t": "jb_l", "title": local_songs[i][0]})
+func _scanned(songs: Array) -> void:
+	scanning = false
+	if _scan_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_scan_task)
+		_scan_task = -1
+	library = songs
+	_by_hash.clear()
+	for s: Dictionary in library:
+		_by_hash[int(s.h)] = s
+	var unread := library.filter(func(s: Dictionary) -> bool: return int(s.n) <= 0).size()
+	print("Jukebox: %d songs in my music (%d unreadable)" % [library.size(), unread])
+	if unread > 0:
+		_ask_all_files()
 	_refresh()
+	if main and main.get("menu") != null:
+		main.menu.library_changed()
+
+
+## Shuffle: one of my songs at random (not one of the last few), for everyone.
+func _on_my_music() -> void:
+	if library.is_empty():
+		if scanning:
+			main.notify("Still looking through your music...")
+		else:
+			main.notify("Copy MP3s into the Quest's Music folder to play your own songs here")
+			rescan()
+		return
+	_shuffle_mine()
+
+
+func _shuffle_mine() -> bool:
+	if library.is_empty():
+		return false
+	var pick: Dictionary = library[randi() % library.size()]
+	for i in 10:
+		if not int(pick.h) in _played:
+			break
+		pick = library[randi() % library.size()]
+	_played.append(int(pick.h))
+	while _played.size() > mini(50, library.size() / 2):
+		_played.pop_front()
+	play_entry(own_entry(pick))
+	return true
+
+
+## Songs matching every word of `query` in their title, artist or album (everything for ""):
+## my own (by artist, album and title), then the jukebox's. My own are library entries (they
+## have p); the jukebox's are {b, ti, ar, al}.
+func search(query: String) -> Array:
+	var words := query.to_lower().split(" ", false)
+	var out: Array = []
+	for s: Dictionary in library:
+		if _matches(str(s.s), words):
+			out.append(s)
+	for i in SONGS.size():
+		var r := {"b": i, "ti": SONGS[i][1], "ar": BUNDLED_ARTIST, "al": SONGS[i][2]}
+		if _matches(("%s %s %s" % [r.ti, r.ar, r.al]).to_lower(), words):
+			out.append(r)
+	return out
+
+
+static func _matches(text: String, words: PackedStringArray) -> bool:
+	for w in words:
+		if not text.contains(w):
+			return false
+	return true
 
 
 # ---------------------------------------------------------------- display
 
+static func _clip(t: String, n: int) -> String:
+	return t if t.length() <= n else t.left(n - 3).strip_edges() + "..."
+
+
+## "Artist - Title" (or just the title).
+static func song_name(e: Dictionary) -> String:
+	var ar := str(e.get("ar", ""))
+	var ti := str(e.get("ti", ""))
+	return ti if ar == "" else "%s - %s" % [ar, ti]
+
+
 ## What's playing, in words (the jukebox, the stand speakers and the menu show it).
 func status_text() -> String:
-	if local_index >= 0:
-		return "My music: %s   (only you can hear this)" % local_songs[local_index][0]
-	if remote_local != "":
-		return "A friend is playing their own music: %s" % remote_local
-	if playing:
-		return "Now playing:  %s  (%s)" % [SONGS[song][1], SONGS[song][2]]
-	return "Pick a song"
+	if current.is_empty() or not playing:
+		return "Pick a song"
+	var b := int(current.get("b", -1))
+	if b >= 0:
+		return "Now playing:  %s  (%s)" % [SONGS[b][1], SONGS[b][2]]
+	var t := song_name(current)
+	if _is_mine(current):
+		return "My music:  %s" % t
+	return "%s's music:  %s" % [main.name_of(int(current.get("o", -1))), t]
+
+
+## Where the song on now comes from, and whether everyone can hear it.
+func source_text() -> String:
+	if current.is_empty() or not playing or int(current.get("b", -1)) >= 0:
+		return ""
+	if _is_mine(current):
+		if not main.has_friends():
+			return "From your music"
+		if int(current.get("n", 0)) > SongShare.MAX_SHARE:
+			return "From your music: too big to send, only you can hear it"
+		return "From your music, playing for everyone"
+	var who: String = main.name_of(int(current.get("o", -1)))
+	match _wait:
+		"loading":
+			return "Coming from %s's headset... %d%%" % [who, roundi(100.0 * share.progress(_key(current)))]
+		"too big":
+			return "%s's song is too big to send: only they can hear it" % who
+	return "From %s's music" % who
 
 
 func _refresh() -> void:
 	var text := status_text()
 	_label.text = text
-	_play_button.set_text("Stop" if playing or local_index >= 0 else "Play")
+	_play_button.set_text("Stop" if playing else "Play")
+	var b := int(current.get("b", -1))
 	for i in _song_buttons.size():
-		_song_buttons[i].active = playing and local_index < 0 and remote_local == "" and i == song
+		_song_buttons[i].active = playing and b == i
 	for l: Array in _speaker_labels:
-		(l[0] as Label3D).text = text if playing or local_index >= 0 else str(l[1])
+		(l[0] as Label3D).text = text if playing else str(l[1])
+	if _board_title:
+		var on := playing and not current.is_empty()
+		_board_title.text = _clip(str(current.get("ti", "")), 40) if on else "Nothing playing"
+		var al := str(current.get("al", ""))
+		_board_artist.text = (str(current.get("ar", "")) + ("  ·  " + al if al != "" else "")) if on else "Pick a song on the jukebox, or search"
+		_board_status.text = source_text()
+		_board_next.text = up_next_text(3)
 	if main and main.get("menu") != null:
 		main.menu.refresh_music()
+
+
+func _exit_tree() -> void:
+	if _scan_task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_scan_task)
+		_scan_task = -1
 
 
 func _process(delta: float) -> void:
@@ -645,7 +1117,11 @@ func _process(delta: float) -> void:
 	if _gate <= 0.0:
 		_gate = 0.25
 		_update_speakers()
-	var on := 1.0 if (playing or local_index >= 0) else 0.0
+		if playing and _wait == "loading":
+			if not share.receiving(_key(current)) and Time.get_ticks_msec() - _asked_ms > 2500:
+				_ask()
+			_refresh()
+	var on := 1.0 if _now_stream != null and _player.playing else 0.0
 	# Beat: bass energy from the music bus, normalised by a slowly falling peak.
 	var level := 0.0
 	if _spectrum and on > 0.0:
@@ -827,34 +1303,91 @@ func add_zone_popup(pos: Vector3, yaw: float, zone: int, near := 1.6) -> void:
 
 func handle(msg: Dictionary, _from: int) -> void:
 	match str(msg.get("t", "")):
-		"jb_s":
-			set_state(bool(msg.get("on", false)), int(msg.get("song", 0)))
+		"jb_now":
+			_apply_now(_dict(msg.get("e")), bool(msg.get("on", false)))
 		"jb_full":
-			set_state(bool(msg.get("on", false)), int(msg.get("song", 0)), float(msg.get("pos", 0.0)))
+			queue = _list(msg.get("q"))
+			_apply_now(_dict(msg.get("e")), bool(msg.get("on", false)), float(msg.get("pos", 0.0)))
+			if _wait == "loading":
+				_asked_ms = 0   # a joiner: the owner didn't send it to us, ask now
 			var zv: Array = msg.get("zv", [])
 			var zm: Array = msg.get("zm", [])
 			for z in mini(zv.size(), zm.size()):
 				set_zone(z, int(zv[z]), bool(zm[z]))
+			_queue_changed()
 		"jb_z":
 			set_zone(int(msg.get("z", -1)), int(msg.get("v", ZONE_START)), bool(msg.get("m", false)))
-		"jb_l":
-			# A friend plays a song only they have: stop ours and say what they're playing.
-			if local_index < 0:
-				playing = false
-				_stop_all()
-				remote_local = str(msg.get("title", "a song"))
-				_refresh()
+		"jb_q":
+			queue = _list(msg.get("q"))
+			_queue_changed()
+		"jb_qa":
+			if main.is_host():
+				_queue_add(_dict(msg.get("e")))
+		"jb_qr":
+			if main.is_host():
+				_queue_remove(str(msg.get("id", "")))
+		"jb_qc":
+			if main.is_host():
+				queue.clear()
+				_send_queue()
+		"jb_skip", "jb_end":
+			if main.is_host():
+				_advance(str(msg.get("id", "")))
+		"jb_more":
+			if int(msg.get("o", -1)) == main.me() and not _shuffle_mine():
+				_on_song((song + 1) % SONGS.size())
+		"jb_need":
+			if int(msg.get("o", -1)) == main.me():
+				_resend(int(msg.get("h", 0)))
+
+
+static func _dict(v: Variant) -> Dictionary:
+	return v if v is Dictionary else {}
+
+
+static func _list(v: Variant) -> Array:
+	var out: Array = []
+	if v is Array:
+		for e: Variant in v:
+			if e is Dictionary:
+				out.append(e)
+	return out
 
 
 func full_state() -> Dictionary:
-	var pos := _player.get_playback_position() + AudioServer.get_time_since_last_mix() if _player.playing else 0.0
-	return {"t": "jb_full", "on": playing and local_index < 0, "song": song, "pos": snappedf(pos, 0.01),
+	var pos := 0.0
+	if playing:
+		if _player.playing:
+			pos = _player.get_playback_position() + AudioServer.get_time_since_last_mix()
+		else:
+			pos = (Time.get_ticks_msec() - _start_ms) / 1000.0
+	return {"t": "jb_full", "e": current, "on": playing, "pos": snappedf(pos, 0.01), "q": queue,
 		"zv": zone_level.duplicate(), "zm": zone_muted.duplicate()}
 
 
-func on_identity_changed(_old_id: int, _new_id: int) -> void:
-	pass
+## My slot changed (joined or left a room): my songs keep up with it, friends' songs go.
+func on_identity_changed(old_id: int, new_id: int) -> void:
+	share.reset()
+	queue = queue.filter(func(e: Dictionary) -> bool: return int(e.get("b", -1)) >= 0 or int(e.get("o", -1)) == old_id)
+	for e: Dictionary in queue:
+		if int(e.get("b", -1)) < 0:
+			e["o"] = new_id
+	if not current.is_empty() and int(current.get("b", -1)) < 0:
+		if int(current.get("o", -1)) == old_id:
+			current["o"] = new_id
+		elif playing:
+			_apply_now(current, false)
+	_refresh()
 
 
-func on_peer_left(_slot: int) -> void:
-	pass
+## A friend left: their songs come out of the queue, and if theirs was on, the host moves on.
+func on_peer_left(slot: int) -> void:
+	share.forget_slot(slot)
+	if not main.is_host():
+		return
+	var n := queue.size()
+	queue = queue.filter(func(e: Dictionary) -> bool: return int(e.get("b", -1)) >= 0 or int(e.get("o", -1)) != slot)
+	if queue.size() != n:
+		_send_queue()
+	if playing and int(current.get("b", -1)) < 0 and int(current.get("o", -1)) == slot:
+		_advance(str(current.get("id", "")))

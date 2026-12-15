@@ -106,6 +106,10 @@ if ($LASTEXITCODE -ne 0) {
     if ($LASTEXITCODE -ne 0) { throw "adb install failed." }
 }
 
+# "All files access", so the jukebox can open the MP3s in the Quest's Music folder (Godot reads
+# them by path; READ_MEDIA_AUDIO alone only lets it list them).
+adb -s $serial shell appops set --uid $package MANAGE_EXTERNAL_STORAGE allow 2>&1 | Out-Null
+
 Write-Host "Launching..."
 adb -s $serial shell am force-stop $package
 # GodotApp itself isn't exported; the launcher alias is the public entry point.

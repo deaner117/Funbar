@@ -1,7 +1,8 @@
 extends Node
 ## Link to the relay server (server/src/index.js) over a WebSocket. Text messages are JSON
-## objects; binary messages are voice packets. Everything sent goes to everyone else in the
-## same room. Reconnects by itself (with backoff) until close() is called.
+## objects; binary messages are voice packets and pieces of shared songs (song_share.gd).
+## Everything sent goes to everyone else in the same room. Reconnects by itself (with backoff)
+## until close() is called.
 
 signal welcomed(slot: int, peers: Array)
 signal peer_joined(slot: int)
@@ -59,9 +60,15 @@ func send_bytes(data: PackedByteArray) -> bool:
 	return _ws.put_packet(data) == OK
 
 
+## Bytes waiting to go out (song_share holds back while it's high, so voice isn't delayed).
+func buffered() -> int:
+	return _ws.get_current_outbound_buffered_amount() if _ws else 0
+
+
 func _connect() -> void:
 	_ws = WebSocketPeer.new()
-	_ws.inbound_buffer_size = 1 << 18
+	# Room for a shared song's pieces arriving during a slow frame.
+	_ws.inbound_buffer_size = 1 << 20
 	_ws.outbound_buffer_size = 1 << 18
 	_stop_after_close = false
 	var tls: TLSOptions = TLSOptions.client() if url.begins_with("wss:") else null

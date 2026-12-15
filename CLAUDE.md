@@ -29,7 +29,8 @@ GitHub account you're using is his.
   backyard games on the lawn picked at a stand (cornhole, bocce, ladder ball, beer pong, beer
   darts, disc golf; `src/games/lawn/`), and an arcade with skee-ball, hoops, a shooting gallery, pinball, a maze game and a
   racer) and hangout props (fires to roast marshmallows on and feed with firewood that burns down, a BBQ, a pool with a deep end and a diving tower (a 6 ft springboard and a 20 ft platform, up ladders you climb hand over hand), a walk-in hot tub with a tiki bar,
-  a jukebox, speakers, a throwable cake), a bartender who serves drinks, a secret room behind a
+  a jukebox (plus each player's own MP3s, sent to the room through the relay, with search, a
+  shared queue and album art), speakers, a throwable cake), a bartender who serves drinks, a secret room behind a
   lounge bookshelf (code 69420, typed in a hidden book) with a spiral stair tower up to a
   hallway and the balcony over the patio door (Adirondack chairs and a hookah you can smoke),
   and nine skies to
@@ -48,6 +49,8 @@ GitHub account you're using is his.
 ## Commands (Windows, PowerShell, from the repo root)
 - Build the APK: `.\build.ps1`. Install and launch on the Quest: `.\deploy.ps1` (`-Build`,
   `-Log`, `-Wifi`).
+- Copy MP3s from a PC or NAS folder onto the Quest (adb, skips ones already there):
+  `.\push-music.ps1 <folder> [-Into <subfolder>]`.
 - Headset screenshot: `.\screenshot.ps1`. Performance: `adb logcat -d -s godot` shows a
   "Stats:" line every 2 s; `.\vrstats.ps1` streams the runtime's own fps, stale frames, GPU and
   dynamic resolution scale (SF). Meta's dynamic resolution is on (the plugin's default);
