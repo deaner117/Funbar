@@ -1214,6 +1214,138 @@ func _into_thigh(g: Node3D, side: String) -> float:
 	return worst
 
 
+## A bundled MP3 with its own tags taken off.
+func _bare_mp3() -> PackedByteArray:
+	var raw := FileAccess.get_file_as_bytes("res://music/Hep Cats.mp3")
+	if raw.size() > 10 and raw[0] == 0x49 and raw[1] == 0x44 and raw[2] == 0x33:
+		raw = raw.slice(10 + (((raw[6] & 0x7F) << 21) | ((raw[7] & 0x7F) << 14) | ((raw[8] & 0x7F) << 7) | (raw[9] & 0x7F)))
+	if raw.size() > 128 and raw.slice(raw.size() - 128, raw.size() - 125).get_string_from_ascii() == "TAG":
+		raw = raw.slice(0, raw.size() - 128)
+	return raw
+
+
+static func _be32(n: int) -> PackedByteArray:
+	return PackedByteArray([(n >> 24) & 0xFF, (n >> 16) & 0xFF, (n >> 8) & 0xFF, n & 0xFF])
+
+
+## An ID3v2.3 tag: title, artist and album in UTF-16, and a front cover.
+static func _id3(title: String, artist: String, album: String, cover: PackedByteArray) -> PackedByteArray:
+	var frames := PackedByteArray()
+	for f: Array in [["TIT2", title], ["TPE1", artist], ["TALB", album]]:
+		var body := PackedByteArray([1, 0xFF, 0xFE]) + (f[1] as String).to_utf16_buffer()
+		frames += (f[0] as String).to_ascii_buffer() + _be32(body.size()) + PackedByteArray([0, 0]) + body
+	var pic := PackedByteArray([0]) + "image/png".to_ascii_buffer() + PackedByteArray([0, 3, 0]) + cover
+	frames += "APIC".to_ascii_buffer() + _be32(pic.size()) + PackedByteArray([0, 0]) + pic
+	var n := frames.size()
+	return "ID3".to_ascii_buffer() + PackedByteArray([3, 0, 0, (n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F]) + frames
+
+
+func _test_music_dir() -> String:
+	return ProjectSettings.globalize_path("user://test_music")
+
+
+func _clear_test_music() -> void:
+	var dir := _test_music_dir()
+	for f: String in ["tagged.mp3", "Folder Artist/Folder Album/02 - Other Name.mp3"]:
+		DirAccess.remove_absolute(dir.path_join(f))
+	for d: String in ["Folder Artist/Folder Album", "Folder Artist", ""]:
+		DirAccess.remove_absolute(dir.path_join(d))
+
+
+func _scan(jb: Node, dir: String) -> void:
+	jb.music_dirs = [dir]
+	jb.rescan()
+	for i in 40:
+		await _wait(0.1)
+		if not jb.scanning:
+			return
+
+
+## Waits until jb is playing (hearing) the song titled t.
+func _hearing(jb: Node, t: String) -> bool:
+	for i in 60:
+		if jb._now_stream != null and jb._player.playing and str(jb.current.get("ti", "")) == t:
+			return true
+		await _wait(0.2)
+	return false
+
+
+## Own music: a guest's and the host's own songs (one tagged with a cover, one named by its
+## folders) are found, searched, sent through the relay and queued; album art from the file.
+func _test_own_music(a: Main, b: Main) -> void:
+	var hj: Node = (a if a.is_host() else b).modules["jb"]
+	var gj: Node = (b if a.is_host() else a).modules["jb"]
+	var dir := _test_music_dir()
+	_clear_test_music()
+	DirAccess.make_dir_recursive_absolute(dir.path_join("Folder Artist/Folder Album"))
+	var mp3 := _bare_mp3()
+	var red := Image.create(64, 64, false, Image.FORMAT_RGB8)
+	red.fill(Color(1, 0, 0))
+	var tagged := _id3("Test Song", "Test Artist", "Test Album", red.save_png_to_buffer()) + mp3
+	FileAccess.open(dir.path_join("tagged.mp3"), FileAccess.WRITE).store_buffer(tagged)
+	FileAccess.open(dir.path_join("Folder Artist/Folder Album/02 - Other Name.mp3"), FileAccess.WRITE).store_buffer(mp3)
+	await _scan(hj, dir)
+	var names: Array = hj.library.map(func(s: Dictionary) -> String: return "%s|%s|%s" % [s.ar, s.al, s.ti])
+	check(names.size() == 2 and "Test Artist|Test Album|Test Song" in names and "Folder Artist|Folder Album|Other Name" in names,
+		"own music: found in folders, named from tags or folders %s" % [names])
+	var counts := [hj.search("test art").size(), hj.search("OTHER").size(), hj.search("hep cats").size(), hj.search("test folder").size(), hj.search("").size()]
+	check(counts == [1, 1, 1, 0, 16], "own music: search by title, artist or album, every word must match %s" % [counts])
+	# The host plays the tagged song: the guest gets it through the relay and joins in.
+	hj.share.rate = 8.0 * 1024 * 1024
+	gj.share.rate = 8.0 * 1024 * 1024
+	hj.play_entry(hj.entry_for(hj.search("test song")[0]))
+	var heard: bool = await _hearing(gj, "Test Song")
+	var got: int = (gj._now_stream as AudioStreamMP3).data.size() if gj._now_stream is AudioStreamMP3 else 0
+	check(heard and got == tagged.size(), "own music: the guest is sent the host's song (%d of %d bytes) and plays it" % [got, tagged.size()])
+	check(hj.source_text() == "From your music, playing for everyone" and gj.source_text().begins_with("From "),
+		"own music: both say where it's from (%s / %s)" % [hj.source_text(), gj.source_text()])
+	await _wait(0.6)
+	var px: Color = hj.art.image.get_pixel(128, 128) if hj.art.image else Color.BLACK
+	check(hj.art.source == "file" and gj.art.source == "file" and px.r > 0.9 and px.g < 0.1,
+		"album art: the cover in the file shows, for both (%s, %s, %s)" % [hj.art.source, gj.art.source, px])
+	# A full state (sent when someone joins) doesn't restart the song for those who have it.
+	var pos: float = gj._player.get_playback_position()
+	gj.handle(JSON.parse_string(JSON.stringify(hj.full_state())), 0)
+	check(gj._player.playing and gj._player.get_playback_position() >= pos, "own music: a full state doesn't restart it")
+	# The queue: the guest queues a bundled song, the host keeps it, Skip plays it for both.
+	gj.enqueue(gj.bundled_entry(4))
+	await _wait(0.4)
+	check(hj.queue.size() == 1 and gj.queue.size() == 1 and int(hj.queue[0].b) == 4, "queue: the guest's pick is up next for both")
+	gj.next_song()
+	await _wait(0.4)
+	check(hj.queue.is_empty() and gj.queue.is_empty() and int(hj.current.b) == 4 and int(gj.current.b) == 4 and gj.playing,
+		"queue: Skip plays it for both")
+	# The guest's own song: the host gets it; when it ends the guest tells the host, who plays
+	# the next in the queue.
+	await _scan(gj, dir)
+	gj.play_entry(gj.entry_for(gj.search("other name")[0]))
+	heard = await _hearing(hj, "Other Name")
+	check(heard and hj.status_text().contains("Other Name"), "own music: the host is sent the guest's song: %s" % hj.status_text())
+	hj.enqueue(hj.bundled_entry(7))
+	await _wait(0.4)
+	gj._on_finished()
+	await _wait(0.5)
+	check(int(hj.current.b) == 7 and int(gj.current.b) == 7 and hj.queue.is_empty(), "queue: the guest's song ends, the host plays the next")
+	# The menu's Songs page: type a search, queue a result, take it out again.
+	var m: Node = (a if a.is_host() else b).menu
+	m.open_library(m.main.camera.global_transform, true)
+	for c in "FOLDER":
+		m._on_search_key(c)
+	var first: String = (m._typed_rows[0][0] as Node).get_text()
+	var pressed: bool = (m._typed_rows[0][1] as Node).press()
+	await _wait(0.4)
+	check(m._results.size() == 1 and first.contains("Other Name") and pressed and gj.queue.size() == 1 and str(gj.queue[0].ti) == "Other Name",
+		"songs page: a typed search finds it and + Queue reaches the guest (%s)" % first)
+	m._set_typing(false)
+	var removed: bool = (m._queue_rows[0][1] as Node).press()
+	await _wait(0.4)
+	check(removed and gj.queue.is_empty(), "songs page: x takes it out of the queue")
+	m.close()
+	hj.toggle_play()
+	await _wait(0.3)
+	check(not gj.playing, "jukebox: Stop stops it for both")
+
+
 func _run() -> void:
 	var room := "T%d" % (randi() % 1000000)
 	var a := _make("Alice", room)
@@ -1397,6 +1529,7 @@ func _run() -> void:
 	ajb.toggle_zone_mute(2)
 	ajb.step_zone(1, 3)
 	await _wait(0.3)
+	await _test_own_music(a, b)
 
 	# Gym: scoreboard and gravity are shared.
 	a.modules["gy"]._on_points(0, 3)
@@ -2391,11 +2524,19 @@ func _run() -> void:
 	await _test_tune(a)
 	await _test_lawn(a, b)
 
-	# Bob leaves.
+	# Bob leaves (with one of his own songs queued).
 	var bob_slot := b.my_slot
+	a.modules["jb"]._on_song(1)
+	await _wait(0.3)
+	b.modules["jb"].enqueue(b.modules["jb"].entry_for(b.modules["jb"].search("other name")[0]))
+	await _wait(0.4)
+	var had_bobs: bool = a.modules["jb"].queue.size() == 1
 	b.leave_room()
 	await _wait(1.0)
 	check(a.avatars.is_empty() and not a.has_friends(), "Alice sees Bob leave")
+	check(had_bobs and a.modules["jb"].queue.is_empty(), "queue: Bob's own song leaves the queue with him")
+	_clear_test_music()
+	a.modules["jb"].toggle_play()   # nothing left playing at exit
 	check(a.is_host(), "Alice is host when alone")
 	check(not abb.scores.has(bob_slot), "Bob's basketball score dropped")
 	print("\n%d passed, %d failed" % [passed, failed])

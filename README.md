@@ -12,7 +12,7 @@ that follow your fingers, name tag), talk with voice chat, and play and mess aro
 | Grand Hall | Sofas, chandelier, welcome board with the controls, a cake you can throw (it splats) |
 | Game Room | Air hockey (2 players), Connect Four, arcade cabinets, bar |
 | Gym | Basketball hoop, ball rack, scoreboard of baskets per player |
-| Lounge | Stone fireplace with a real-looking fire, sofas, bookshelves, jukebox (synthesized songs, shared) |
+| Lounge | Stone fireplace with a real-looking fire, sofas, bookshelves, jukebox (shared songs, plus everyone's own MP3s, a queue and a now-playing screen with album art) |
 | Patio | Outdoors at sunset: sunken pool, fire pit (roast marshmallows, throw logs on), gas BBQ (meat really cooks), drinks cooler, string lights on wires, outdoor speakers, a glass railing with a wide opening down to the lawn |
 | Lawn | Cornhole, and a cosy rounded cedar hot tub sunk into a deck, with curved benches so everyone faces the middle: step up over the edge and walk down the steps into it, holding the curved handrails. The clear water comes to your chest if you sit on a real chair (waist-high standing); the jets and coloured lights are shared, the solid lip holds a drink, and a swim-up bar at the far end has its own bartender |
 
@@ -29,7 +29,27 @@ that follow your fingers, name tag), talk with voice chat, and play and mess aro
   - Room code
   - Quick travel and "go to my friend"
   - Your name and colour
+  - Music: the jukebox's songs and every speaker zone's volume
+  - Songs: search your own music and the jukebox's by title, artist or album, play a song now
+    or add it to the shared queue
   - Settings: turning, speed, voice mute, eye height, and "My room" passthrough mode
+
+## Your own music
+
+Copy MP3s into the Quest's `Music` folder, in folders if you like (`Artist/Album/01 - Song.mp3`).
+The easy way is over Wi-Fi from this PC or the NAS (no cable; run it again after adding songs,
+it skips the ones already there), then restart the app:
+
+```powershell
+.\push-music.ps1 "\\NAS\Music\Favourites"
+```
+
+Or over USB: put the headset on, allow file access, then Quest 3 > Internal shared storage > Music.
+
+The app lists up to 3000 of them at start (it asks once for permission to read music) and names them from their tags. Playing one
+sends it to your friends through the relay as it plays, so everyone in the room hears it
+(songs over 40 MB play only for you); it stays only in their headset's memory. Album art comes
+from the song's file, or else is looked up by artist and title on Apple's iTunes Search API.
 
 ## Build and install
 

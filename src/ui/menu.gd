@@ -1,7 +1,9 @@
 extends Node3D
 ## The floating menu (Y or the menu button opens/closes it; it appears in front of you).
 ## Pages: Home (room code + join/leave + who's here), Travel, Me (name + colour), Music (the
-## jukebox's song and each speaker zone's volume, from anywhere), Settings, Debug (the
+## jukebox's song and each speaker zone's volume, from anywhere; its Search songs button opens
+## Songs: search the jukebox's songs and your own, play or queue them, the album art and the
+## shared queue; it has no tab of its own), Settings, Debug (the
 ## performance monitor and switches that turn costly things off on this headset: debug.gd), Tune
 ## (sliders for the numbers scripts offer up with main.tune.add: tune.gd).
 
@@ -56,6 +58,31 @@ var _where: Label3D
 var _now_playing: Label3D
 var _song_buttons: Array = []
 var _music_play: Button3D
+# The Songs page.
+const ROWS := 6
+const TYPED_ROWS := 3
+var _query := ""
+var _typing := false
+var _results: Array = []
+var _first := 0
+var _searched := false
+var _lib_browse: Node3D
+var _lib_typing: Node3D
+var _lib_title: Label3D
+var _lib_artist: Label3D
+var _lib_source: Label3D
+var _lib_play: Button3D
+var _search_button: Button3D
+var _page_label: Label3D
+var _queue_label: Label3D
+var _query_label: Label3D
+var _count_label: Label3D
+var _prev_page: Button3D
+var _next_page: Button3D
+## Rows of [play button, queue button] (browse) and while typing; queue rows [button, remove].
+var _result_rows: Array = []
+var _typed_rows: Array = []
+var _queue_rows: Array = []
 var _perf_buttons: Array = []
 var _scale_buttons: Array = []
 var _rate_buttons: Array = []   # the Debug page's refresh rates (Debug.REFRESH_RATES)
@@ -87,7 +114,7 @@ func _ready() -> void:
 	for i in tabbed.size():
 		var n: String = tabbed[i]
 		_tabs[n] = _button(self, n, Vector2(TAB_W, 0.05), Vector3((i - (tabbed.size() - 1) / 2.0) * (TAB_W + 0.006), TAB_Y, 0), TAB, show_page.bind(n))
-	for n: String in names:
+	for n: String in names + ["Songs"]:
 		var page := Node3D.new()
 		add_child(page)
 		_pages[n] = page
@@ -95,6 +122,7 @@ func _ready() -> void:
 	_build_travel(_pages["Travel"])
 	_build_me(_pages["Me"])
 	_build_music(_pages["Music"])
+	_build_library(_pages["Songs"])
 	_build_settings(_pages["Settings"])
 	_build_debug(_pages["Debug"])
 	_build_tune(_pages["Tune"])
@@ -121,7 +149,9 @@ func show_page(n: String) -> void:
 	for k: String in _pages:
 		(_pages[k] as Node3D).visible = k == n
 		if _tabs.has(k):
-			(_tabs[k] as Button3D).active = k == n
+			(_tabs[k] as Button3D).active = k == n or (k == "Music" and n == "Songs")
+	if n == "Songs" and not _searched:
+		_do_search()
 	refresh()
 
 
@@ -145,6 +175,13 @@ func open_at(head: Transform3D) -> void:
 
 func close() -> void:
 	visible = false
+
+
+## Opens the menu on the Songs page (typing: with the keyboard up).
+func open_library(head: Transform3D, typing := false) -> void:
+	open_at(head)
+	show_page("Songs")
+	_set_typing(typing)
 
 
 # ---------------------------------------------------------------- pages
@@ -208,10 +245,11 @@ func _build_music(p: Node3D) -> void:
 		var b := _button(p, "%s  ·  %s" % [songs[i][1], songs[i][2]], Vector2(0.39, 0.032), pos, Color(0.4, 0.14, 0.16), jb.pick_song.bind(i))
 		_song_buttons.append(b)
 	var y := 0.11 - rows * 0.037 - 0.012
-	_button(p, "Prev", Vector2(0.19, 0.042), Vector3(-0.3, y, 0), KEY, jb.prev_song)
-	_music_play = _button(p, "Play", Vector2(0.19, 0.042), Vector3(-0.1, y, 0), GO, jb.toggle_play)
-	_button(p, "Next", Vector2(0.19, 0.042), Vector3(0.1, y, 0), KEY, jb.next_song)
-	_button(p, "My music", Vector2(0.19, 0.042), Vector3(0.3, y, 0), Color(0.45, 0.25, 0.5), jb.my_music)
+	_button(p, "Prev", Vector2(0.15, 0.042), Vector3(-0.32, y, 0), KEY, jb.prev_song)
+	_music_play = _button(p, "Play", Vector2(0.15, 0.042), Vector3(-0.16, y, 0), GO, jb.toggle_play)
+	_button(p, "Next", Vector2(0.15, 0.042), Vector3(0.0, y, 0), KEY, jb.next_song)
+	_button(p, "My music", Vector2(0.15, 0.042), Vector3(0.16, y, 0), Color(0.45, 0.25, 0.5), jb.my_music)
+	_button(p, "Search songs", Vector2(0.15, 0.042), Vector3(0.32, y, 0), Color(0.2, 0.35, 0.6), show_page.bind("Songs"))
 	for z in ZoneControl.ZONES.size():
 		var zc := ZoneControl.new(jb, z, 0.4, 0.042)
 		zc.position = Vector3(-0.205 + (z % 2) * 0.41, y - 0.055 - (z / 2) * 0.05, 0)
@@ -223,10 +261,224 @@ func refresh_music() -> void:
 	if _now_playing == null or jb == null:
 		return
 	_now_playing.text = jb.status_text()
-	var on: bool = jb.playing or jb.local_index >= 0
+	var b := int(jb.current.get("b", -1))
 	for i in _song_buttons.size():
-		(_song_buttons[i] as Button3D).active = jb.playing and jb.local_index < 0 and jb.remote_local == "" and i == jb.song
-	_music_play.set_text("Stop" if on else "Play")
+		(_song_buttons[i] as Button3D).active = jb.playing and i == b
+	_music_play.set_text("Stop" if jb.playing else "Play")
+	_refresh_library(jb)
+
+
+## The Songs page. Browsing: the album art and the song on now with Play / Skip / My music
+## (shuffle) / Clear queue, the search button, a page of results (press one to play it now, + Q to
+## queue it) and the queue (press one to play it now, x to take it out). Typing: the search,
+## the first results and a keyboard.
+func _build_library(p: Node3D) -> void:
+	var jb: Node = main.modules.get("jb")
+	if jb == null:
+		return
+	_lib_browse = Node3D.new()
+	p.add_child(_lib_browse)
+	_lib_typing = Node3D.new()
+	_lib_typing.visible = false
+	p.add_child(_lib_typing)
+	var bp := _lib_browse
+	var quad := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.15, 0.15)
+	quad.mesh = qm
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_texture = jb.art.texture
+	quad.material_override = m
+	quad.layers = Kit.VIS_ALL
+	quad.position = Vector3(-0.33, 0.095, 0)
+	bp.add_child(quad)
+	_lib_title = _left(bp, 0.026, Vector3(-0.235, 0.172, 0), 0.64, Color(1, 0.92, 0.75))
+	_lib_artist = _left(bp, 0.019, Vector3(-0.235, 0.125, 0), 0.64, Color(0.85, 0.85, 0.9))
+	_lib_source = _left(bp, 0.016, Vector3(-0.235, 0.096, 0), 0.64, Color(0.6, 0.75, 0.95))
+	_lib_play = _button(bp, "Play", Vector2(0.12, 0.045), Vector3(-0.17, 0.04, 0), GO, jb.toggle_play)
+	_button(bp, "Skip", Vector2(0.12, 0.045), Vector3(-0.04, 0.04, 0), KEY, jb.next_song)
+	_button(bp, "My music", Vector2(0.18, 0.045), Vector3(0.12, 0.04, 0), Color(0.45, 0.25, 0.5), jb.my_music)
+	_button(bp, "Clear queue", Vector2(0.16, 0.045), Vector3(0.32, 0.04, 0), STOP, jb.clear_queue)
+	_search_button = _button(bp, "", Vector2(0.39, 0.04), Vector3(-0.215, -0.02, 0), Color(0.2, 0.35, 0.6), _set_typing.bind(true))
+	_queue_label = _text(bp, "", 0.02, Vector3(0.21, -0.02, 0), Color(0.95, 0.8, 0.45))
+	for i in ROWS:
+		var y := -0.062 - i * 0.037
+		var play := _button(bp, "", Vector2(0.32, 0.032), Vector3(-0.25, y, 0), Color(0.3, 0.16, 0.2), _on_result.bind(i, false))
+		var add := _button(bp, "+ Q", Vector2(0.065, 0.032), Vector3(-0.0475, y, 0), Color(0.2, 0.45, 0.3), _on_result.bind(i, true))
+		_result_rows.append([play, add])
+		var qb := _button(bp, "", Vector2(0.33, 0.032), Vector3(0.18, y, 0), Color(0.22, 0.24, 0.32), _on_queue_row.bind(i, false))
+		var qx := _button(bp, "x", Vector2(0.05, 0.032), Vector3(0.38, y, 0), STOP, _on_queue_row.bind(i, true))
+		_queue_rows.append([qb, qx])
+	_prev_page = _button(bp, "Prev", Vector2(0.1, 0.034), Vector3(-0.36, -0.29, 0), KEY, _on_page.bind(-1))
+	_page_label = _text(bp, "", 0.017, Vector3(-0.215, -0.29, 0), Color(0.75, 0.75, 0.8))
+	_next_page = _button(bp, "More", Vector2(0.1, 0.034), Vector3(-0.07, -0.29, 0), KEY, _on_page.bind(1))
+	var hint := _text(bp, "Press a song to play it now. Its owner's headset sends it to everyone.", 0.014, Vector3(0.21, -0.29, 0),
+		Color(0.6, 0.6, 0.65), 0.38)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Typing.
+	var tp := _lib_typing
+	_query_label = _left(tp, 0.03, Vector3(-0.41, 0.18, 0), 0.6, Color.WHITE)
+	_count_label = _text(tp, "", 0.02, Vector3(0.3, 0.165, 0), Color(0.75, 0.75, 0.8))
+	for i in TYPED_ROWS:
+		var y := 0.115 - i * 0.038
+		var play := _button(tp, "", Vector2(0.66, 0.032), Vector3(-0.08, y, 0), Color(0.3, 0.16, 0.2), _on_result.bind(i, false))
+		var add := _button(tp, "+ Queue", Vector2(0.14, 0.032), Vector3(0.33, y, 0), Color(0.2, 0.45, 0.3), _on_result.bind(i, true))
+		_typed_rows.append([play, add])
+	var rows := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
+	for r in rows.size():
+		var row: String = rows[r]
+		for i in row.length():
+			var x := -0.36 + i * 0.08 + maxi(r - 1, 0) * 0.03
+			_button(tp, row[i], Vector2(0.07, 0.048), Vector3(x, -0.005 - r * 0.055, 0), KEY, _on_search_key.bind(row[i]))
+	_button(tp, "SPACE", Vector2(0.24, 0.048), Vector3(-0.25, -0.235, 0), KEY, _on_search_key.bind(" "))
+	_button(tp, "DEL", Vector2(0.12, 0.048), Vector3(-0.04, -0.235, 0), KEY, _on_search_key.bind("DEL"))
+	_button(tp, "CLEAR", Vector2(0.12, 0.048), Vector3(0.1, -0.235, 0), KEY, _on_search_key.bind("CLR"))
+	_button(tp, "Done", Vector2(0.16, 0.048), Vector3(0.29, -0.235, 0), GO, _set_typing.bind(false))
+
+
+## A left-aligned label `width` wide, its top-left corner at pos (a left-aligned Label3D's text
+## starts at its position).
+func _left(parent: Node3D, height: float, pos: Vector3, width: float, color: Color) -> Label3D:
+	var l := _text(parent, "", height, pos, color, width)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	l.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	return l
+
+
+static func _short(t: String, n: int) -> String:
+	return t if t.length() <= n else t.left(n - 3).strip_edges() + "..."
+
+
+func _set_typing(on: bool) -> void:
+	_typing = on
+	if _lib_typing:
+		_lib_typing.visible = on
+		_lib_browse.visible = not on
+	_show_results()
+
+
+func _on_search_key(k: String) -> void:
+	match k:
+		"DEL":
+			_query = _query.left(-1)
+		"CLR":
+			_query = ""
+		_:
+			if _query.length() < 40 and not (k == " " and (_query == "" or _query.ends_with(" "))):
+				_query += k.to_lower()
+	_do_search()
+
+
+func _do_search() -> void:
+	var jb: Node = main.modules.get("jb") if main else null
+	if jb == null:
+		return
+	_results = jb.search(_query)
+	_first = 0
+	_searched = true
+	_show_results()
+
+
+## The jukebox found my songs (or found them again).
+func library_changed() -> void:
+	if _searched:
+		var keep := _first
+		_do_search()
+		_first = clampi(keep, 0, maxi(_results.size() - 1, 0))
+		_show_results()
+
+
+func _on_page(d: int) -> void:
+	_first = clampi(_first + d * ROWS, 0, maxi(_results.size() - 1, 0))
+	_show_results()
+
+
+## A result's play or queue button (row i of the rows showing).
+func _on_result(i: int, add: bool) -> void:
+	var at := i + (0 if _typing else _first)
+	if at >= _results.size():
+		return
+	var jb: Node = main.modules.get("jb")
+	var e: Dictionary = jb.entry_for(_results[at])
+	if add:
+		jb.enqueue(e)
+	else:
+		jb.play_entry(e)
+		if _typing:
+			_set_typing(false)
+
+
+func _on_queue_row(i: int, remove: bool) -> void:
+	var jb: Node = main.modules.get("jb")
+	if i >= jb.queue.size():
+		return
+	var id := str(jb.queue[i].get("id", ""))
+	if remove:
+		jb.unqueue(id)
+	else:
+		jb.play_queued(id)
+
+
+func _result_text(r: Dictionary, n: int) -> String:
+	var jb: Node = main.modules.get("jb")
+	return _short(jb.song_name(r), n) + ("" if r.has("p") else "  (jukebox)")
+
+
+func _show_results() -> void:
+	if _lib_browse == null:
+		return
+	var jb: Node = main.modules.get("jb")
+	var lib_n: int = jb.library.size()
+	_search_button.set_text("Search: %s_" % _query if _query != "" else "Search songs (title, artist, album)")
+	for i in ROWS:
+		var at := _first + i
+		var shown := at < _results.size()
+		for b: Button3D in _result_rows[i]:
+			b.visible = shown
+		if shown:
+			(_result_rows[i][0] as Button3D).set_text(_result_text(_results[at], 34))
+	if _results.is_empty():
+		_page_label.text = "No songs match" if _query != "" else ("Looking for your music..." if jb.scanning else "No songs yet")
+	else:
+		_page_label.text = "%d-%d of %d" % [_first + 1, mini(_first + ROWS, _results.size()), _results.size()]
+	_prev_page.enabled = _first > 0
+	_next_page.enabled = _first + ROWS < _results.size()
+	_query_label.text = "Search: %s_" % _query
+	if _query == "" and lib_n == 0:
+		_count_label.text = "Looking..." if jb.scanning else "No music of yours found"
+	else:
+		_count_label.text = "%d %s" % [_results.size(), "song" if _results.size() == 1 else "songs"]
+	for i in TYPED_ROWS:
+		var shown := i < _results.size()
+		for b: Button3D in _typed_rows[i]:
+			b.visible = shown
+		if shown:
+			(_typed_rows[i][0] as Button3D).set_text(_result_text(_results[i], 70))
+
+
+func _refresh_library(jb: Node) -> void:
+	if _lib_title == null:
+		return
+	var on: bool = jb.playing and not jb.current.is_empty()
+	var e: Dictionary = jb.current
+	_lib_title.text = _short(str(e.get("ti", "")), 44) if on else "Nothing playing"
+	var al := str(e.get("al", ""))
+	_lib_artist.text = (str(e.get("ar", "")) + ("  ·  " + al if al != "" else "")) if on else "Search below, or shuffle your own music"
+	_lib_source.text = jb.source_text()
+	_lib_play.set_text("Stop" if jb.playing else "Play")
+	var q: Array = jb.queue
+	_queue_label.text = "Up next (%d)" % q.size() if not q.is_empty() else "Up next: nothing queued"
+	for i in ROWS:
+		var shown := i < q.size()
+		for b: Button3D in _queue_rows[i]:
+			b.visible = shown
+		if shown:
+			var qe: Dictionary = q[i]
+			var who := ""
+			if int(qe.get("b", -1)) < 0 and int(qe.get("o", -1)) != main.me():
+				who = "  (%s)" % main.name_of(int(qe.get("o", -1)))
+			(_queue_rows[i][0] as Button3D).set_text("%d. %s%s" % [i + 1, _short(jb.song_name(qe), 30), who])
 
 
 func _build_settings(p: Node3D) -> void:

@@ -1476,6 +1476,8 @@ func _on_received(msg: Dictionary) -> void:
 func _on_bytes(data: PackedByteArray) -> void:
 	if data.size() > 4 and data[1] == 1:
 		voice.receive(data)
+	elif data.size() > 14 and data[1] == 2 and modules.has("jb"):
+		modules["jb"].share.receive(data)
 
 
 # ---------------------------------------------------------------- screenshots (desktop mode)
@@ -1626,6 +1628,7 @@ static func shot_views() -> Array:
 		["art_lounge", Vector3(-9.6, 0, 0.0), -PI / 2, 0.08],
 		["jukebox", Vector3(-11.0, 0, 5.1), PI, -0.25],
 		["jukebox_far", Vector3(-11.5, 0, 3.3), PI - 0.15, -0.1],
+		["jukebox_board", Vector3(-12.2, 0, 5.6), PI, -0.12],
 		["arcade_wide", Vector3(0, 0, -8.0), 0.0, -0.08],
 		["arcade_back", Vector3(0, 0, -25.5), PI, -0.08],
 		["cabinets", Vector3(-1.0, 0, -23.4), 0.0, -0.15],
@@ -1653,6 +1656,8 @@ static func shot_views() -> Array:
 		["dbg_fireplace_off", Vector3(-17.5, 0, 0.8), PI / 2 + 0.2, -0.3],
 		["facade_lawn", Vector3(0, 0, 22.0), 0.0, 0.22],
 		["dbg_facade_off", Vector3(0, 0, 22.0), 0.0, 0.22],
+		["menu_songs", Vector3(0, 0, 4.0), 0.0, -0.4],
+		["menu_songs_typing", Vector3(0, 0, 4.0), 0.0, -0.4],
 		["speakers_mantel", Vector3(-19.1, 0, 0.0), PI / 2, -0.05],
 		["speaker_mantel_close", Vector3(-19.5, 0, 0.55), PI / 2 - 0.3, -0.3],
 		["speakers_ceiling", Vector3(0, 0, -9.0), 0.0, 0.55],
@@ -1858,6 +1863,18 @@ func _take_shots(dir: String) -> void:
 				if not s[0] in ["msaa", "culling"]:
 					debug.set_switch(s[0], false)
 			await get_tree().create_timer(0.5).timeout
+		if shot in ["jukebox_board", "menu_songs", "menu_songs_typing"] and modules["jb"].queue.is_empty():
+			# A song on and two queued, with the art in place.
+			modules["jb"].pick_song(3)
+			modules["jb"].enqueue(modules["jb"].bundled_entry(5))
+			modules["jb"].enqueue(modules["jb"].bundled_entry(8))
+			await get_tree().create_timer(2.5).timeout
+		if shot == "menu_songs":
+			menu.open_library(camera.global_transform)
+		if shot == "menu_songs_typing":
+			menu.open_library(camera.global_transform, true)
+			for c in "SKA":
+				menu._on_search_key(c)
 		if shot == "menu_music":
 			modules["jb"].set_zone(1, 3, false)
 			modules["jb"].set_zone(2, 8, true)
