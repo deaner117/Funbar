@@ -222,7 +222,7 @@ static func build(root: Node3D) -> Array:
 			[Rect2(5.0, 19.72, 1.2, 0.56), DECK, LOW - 0.16, 0.0],
 			[Rect2(7.72, 19.72, 0.5, 0.56), TOP, HIGH - 0.17, 0.25],
 			[Rect2(9.23, 17.45, 0.44, 0.6), Rect2(WALK.position.x, WALK.position.y, WALK.size.x, 1.65), HIGH - 0.17, 0.2],
-			[Rect2(9.23, 15.45, 0.44, 1.2), PEAK, PEAK_Y - 0.17, 0.35]]:
+			[Rect2(9.23, 15.75, 0.44, 0.6), PEAK, PEAK_Y - 0.17, 0.35]]:
 		var foot: Rect2 = pd[0]
 		var deck: Rect2 = (pd[1] as Rect2).grow(-0.03)
 		var mi := MeshInstance3D.new()
