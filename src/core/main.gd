@@ -22,6 +22,7 @@ extends Node3D
 
 const Kit := preload("res://src/core/kit.gd")
 const Mansion := preload("res://src/house/mansion.gd")
+const DiveTower := preload("res://src/hangout/dive_tower.gd")
 const Hand := preload("res://src/player/hand.gd")
 const HandModel := preload("res://src/player/hand_model.gd")
 const Net := preload("res://src/core/net.gd")
@@ -66,6 +67,9 @@ const SNAP_ANGLE := PI / 6
 ## Jumping (A or X; Space on the laptop) and falling: see _vertical().
 const JUMP_HEIGHT := 1.35   # up onto the bars and high tables (1.11 m) and over the balcony's railing
 const GRAVITY := 13.0       # a bit more than real: a quicker hop and a shorter fall
+const BOUNCE_HEIGHT := 2.4   # a jump off a diving board (DiveTower.Springboards) goes this high
+const REBOUND := 0.5         # landing on one throws you back up at this much of the speed you hit it
+const MIN_REBOUND := 2.0     # (m/s) below which you just land
 const MAX_FALL := 9.0       # m/s: the 6.2 m off the balcony takes about 1 s
 const STEP_DOWN := 0.25     # a floor dropping less than this in a tick is walked down; more, and you fall
 const HEAD_ROOM := 0.15     # a jump stops rising with the eyes this far under a ceiling
@@ -771,7 +775,16 @@ func jump() -> void:
 		return   # in the pool you climb out by its ladder
 	_airborne = true
 	_coyote = 0.0
-	_vy = sqrt(2.0 * GRAVITY * JUMP_HEIGHT)
+	var board := _board_under(floor_level)
+	_vy = sqrt(2.0 * GRAVITY * (BOUNCE_HEIGHT if board >= 0 else JUMP_HEIGHT))
+	if board >= 0 and modules.has("pl"):
+		modules["pl"].bounce(board, 1.0)   # it springs you up: higher, with a boing
+
+
+## The diving board your feet are on (at height feet), or -1.
+func _board_under(feet: float) -> int:
+	var bp := body.global_position
+	return DiveTower.Springboards.at(Vector2(bp.x, bp.z), feet)
 
 
 ## Whether you're in the air (jumping or falling).
@@ -817,7 +830,12 @@ func _vertical(delta: float) -> void:
 	var s := _support(p, floor_level, base)
 	if f <= s:
 		f = s
-		if _vy <= 0.0:
+		var board := _board_under(s) if _vy <= 0.0 and v0 < -1.5 else -1
+		if board >= 0 and modules.has("pl"):
+			modules["pl"].bounce(board, clampf(-v0 / 8.0, 0.0, 1.0))
+		if board >= 0 and -v0 * REBOUND > MIN_REBOUND:
+			_vy = -v0 * REBOUND   # a diving board throws you back up
+		elif _vy <= 0.0:
 			_airborne = false
 			_vy = 0.0
 			_coyote = COYOTE
@@ -1520,7 +1538,11 @@ static func shot_views() -> Array:
 		# on the springboard, and under water in the deep end.
 		["dive_tower", Vector3(0.6, 0, 11.6), -2.62, 0.2],
 		["dive_ladder", Vector3(3.0, 0, 19.7), -PI / 2, 0.25],
-		["dive_top", Vector3(6.8, 6.1, 18.0), 0.0, -0.6],
+		["dive_top", Vector3(7.0, 6.1, 19.75), 0.0, -0.6],
+		["dive_east", Vector3(3.0, 0, 9.4), -2.47, 0.35],
+		["dive_walk", Vector3(9.05, 6.1, 19.6), 0.0, 0.45],
+		["dive_peak", Vector3(9.4, 12.19, 16.3), PI / 2 - 0.2, -0.55],
+		["dive_legs", Vector3(1.2, 0, 17.6), -1.9, 0.05],
 		["dive_board", Vector3(4.8, 1.88, 18.6), 0.0, -0.35],
 		["pool_under", Vector3(5.0, 0, 16.5), 0.0, 0.25],
 		# The secret room: the bookshelf door shut, the book on it, the book open in your hands

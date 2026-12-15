@@ -179,9 +179,11 @@ var pool_nodes: Array = []
 ## The invisible wall round the pool that stops you walking in. main turns it off while you're
 ## in the air (so you can jump in) or in the pool, and back on once you're clear of it.
 var pool_blocker: StaticBody3D
-## The diving tower's two ladders (DiveTower.Ladder: the patio to the 6 ft deck, the deck to the
-## 20 ft platform).
+## The diving tower's three ladders (DiveTower.Ladder: the patio to the 6 ft deck, it to the
+## 20 ft deck, the 20 ft walkway to the 40 ft deck), and its springboards (they flex, so they
+## aren't merged).
 var ladders: Array = []
+var springboards: Node3D
 ## The facade's carving, which "Facade, cellar" off hides: its merged marble and accent meshes
 ## (columns, pilasters, mouldings, cornices, the pediment, the fan over the door) and the
 ## balusters (roof, balcony, niches), leaving the flat stone skin with its arches and the doorway.
@@ -213,12 +215,15 @@ func build() -> void:
 	_patio()
 	Upstairs.build_balcony(self)
 	_pool()
-	ladders = DiveTower.build(self)
+	var tower := DiveTower.build(self)
+	ladders = tower[0]
+	springboards = tower[1]
 	_string_lights()
 	_grounds()
 	Kit.vis_layers = Kit.VIS_INDOOR
 	# One mesh per material per room: the Quest is limited by draw calls, not triangles.
 	var skip: Array = _floats.duplicate()
+	skip.append(springboards)
 	for f in find_children("*", "Node3D", false, false):
 		if f is Fire:
 			skip.append(f)

@@ -338,7 +338,6 @@ func _test_pool(a: Main, b: Main) -> void:
 ## the feet's height each tick. The last hand still holds on.
 func _climb(m: Main, hands: Array, lad: Node, down := false) -> PackedFloat32Array:
 	var feet := PackedFloat32Array()
-	var rail_x: float = (lad.segs[0][0] as Vector3).x
 	var prev: FakeHand = null
 	for stroke in 24:
 		if (not down and m.floor_level >= lad.top - 0.25) or (down and m.floor_level <= lad.bottom + 0.001 and stroke > 0):
@@ -346,7 +345,8 @@ func _climb(m: Main, hands: Array, lad: Node, down := false) -> PackedFloat32Arr
 		var h: FakeHand = hands[stroke % 2]
 		var side := -1.0 if stroke % 2 == 0 else 1.0
 		var y := minf(m.camera.global_position.y - (0.7 if down else 0.2), lad.top + DiveTower.OVER - 0.05)
-		h.global_position = Vector3(rail_x, y, DiveTower.LADDER_Z + side * DiveTower.LADDER_HALF)
+		var rail: Vector3 = lad.foot + lad.across * side * DiveTower.LADDER_HALF
+		h.global_position = Vector3(rail.x, y, rail.z)
 		m.try_grab(h)
 		if h.held != lad:
 			break
@@ -361,8 +361,9 @@ func _climb(m: Main, hands: Array, lad: Node, down := false) -> PackedFloat32Arr
 
 
 ## The diving tower: up its ladders hand over hand (letting go halfway drops you, and you can
-## climb back down), off the 20 ft platform into the deep end (under, then floating up to tread
-## water), swimming to the shallow end, and off the 6 ft springboard.
+## climb back down) to the 6, 20 and 40 ft decks, a bounce off the 40 ft board into the deep end
+## (under, then floating up to tread water), swimming to the shallow end, and the 6 ft board's
+## spring: a higher jump, a rebound on landing, the boing heard by a friend.
 func _test_dive(a: Main, b: Main) -> void:
 	var low: Node = a.mansion.ladders[0]
 	var high: Node = a.mansion.ladders[1]
@@ -422,30 +423,49 @@ func _test_dive(a: Main, b: Main) -> void:
 	await _wait(0.5)
 	ac = a.camera.global_position
 	check(absf(a.floor_level - DiveTower.HIGH) < 0.005 and not a.airborne() and ac.x > DiveTower.TOP.position.x + 0.2,
-		"dive: up the second ladder to the 20 ft platform (feet %.2f m)" % a.floor_level)
-	# Off the front, into the deep end: under, then up to tread water.
-	a.place_at(Vector3(6.8, DiveTower.HIGH, DiveTower.TOP.position.y + 0.3), 0.0)   # facing north, at the edge
+		"dive: up the second ladder to the 20 ft deck (feet %.2f m)" % a.floor_level)
+	# On along the walkway to the third ladder and up it to the 40 ft deck.
+	var peak: Node = a.mansion.ladders[2]
+	a.place_at(Vector3(DiveTower.PEAK_LADDER_X, DiveTower.HIGH, DiveTower.PEAK.end.y + 0.55), 0.0)   # facing north
 	await _wait(0.3)
+	await _climb(a, [h1, h2], peak)
+	a.release(h1)
+	a.release(h2)
+	await _wait(0.5)
+	ac = a.camera.global_position
+	check(absf(a.floor_level - DiveTower.PEAK_Y) < 0.005 and not a.airborne() and ac.z < DiveTower.PEAK.end.y - 0.2,
+		"dive: from the 20 ft walkway up the third ladder to the 40 ft deck (feet %.2f m, z %.2f)" % [a.floor_level, ac.z])
+	# Off the 40 ft board: a jump off its end springs her up higher than a jump, then into the
+	# deep end: under, then up to tread water.
+	var tip: Vector3 = a.mansion.springboards.tip(2)
+	a.place_at(tip + Vector3(0.35, 0, 0), PI / 2.0)   # facing west, near the end
+	await _wait(0.3)
+	var on_board := absf(a.floor_level - tip.y) < 0.005
 	var seen_b: int = b.modules["pl"].splashes
+	var b_boings: int = b.mansion.springboards.bounces
 	var deepest := INF
+	var highest := -INF
 	var went_under := false
 	var air := 0
 	a.jump()
-	for i in 1200:
-		if i < 40:
-			a.origin.global_position += Vector3(0, 0, -0.025)
+	for i in 1500:
+		if i < 30:
+			a.origin.global_position += Vector3(-0.025, 0, 0)
 		await physics_frame
 		air += 1
 		deepest = minf(deepest, a.floor_level)
+		highest = maxf(highest, a.floor_level)
 		went_under = went_under or a.modules["pl"].underwater
 		if i > 40 and not a.airborne():
 			break
 	await _wait(0.3)
 	var eyes := a.camera.global_position.y
 	var z := a.camera.global_position.z
+	check(on_board and highest - tip.y > a.JUMP_HEIGHT + 0.6 and b.mansion.springboards.bounces > b_boings,
+		"dive: the 40 ft board springs her %.2f m up (a jump is %.2f), and Bob hears its boing" % [highest - tip.y, a.JUMP_HEIGHT])
 	check(went_under and deepest < Mansion.WATER_Y - 2.0 and deepest > Mansion.DEEP_FLOOR and not a.airborne() and absf(eyes - Mansion.WATER_Y - a.FLOAT_EYES) < 0.01
 		and z > Mansion.DEEP_Z.x and not a.modules["pl"].underwater,
-		"dive: off the 20 ft platform into the deep end: %.1f m under, then up to tread water (eyes %.2f m over it, %.1f s)" % [Mansion.WATER_Y - deepest, eyes - Mansion.WATER_Y, air / float(Engine.physics_ticks_per_second)])
+		"dive: off the 40 ft board into the deep end: %.1f m under, then up to tread water (eyes %.2f m over it, %.1f s)" % [Mansion.WATER_Y - deepest, eyes - Mansion.WATER_Y, air / float(Engine.physics_ticks_per_second)])
 	check(b.modules["pl"].splashes == seen_b + 1 and b.modules["pl"].last_k > 0.8, "dive: a big splash for Bob too (%.2f)" % b.modules["pl"].last_k)
 	a.jump()
 	await _wait(0.2)
@@ -453,12 +473,30 @@ func _test_dive(a: Main, b: Main) -> void:
 	# Swim to the shallow end and stand.
 	await _walk(a, Vector2(5.0, 12.4))
 	check(absf(a.floor_level - Mansion.POOL_FLOOR) < 0.005 and not a.airborne(), "dive: she swims to the shallow end and stands (feet %.2f m)" % a.floor_level)
-	# Off the springboard.
+	# The 6 ft board's spring: a jump straight up from it lands back on it and throws her up
+	# again, smaller, then she stands (a boing each time).
 	a.place_at(Vector3(DiveTower.BOARD_X, DiveTower.BOARD_TOP, 17.6), 0.0)
 	await _wait(0.3)
 	check(absf(a.floor_level - DiveTower.BOARD_TOP) < 0.005, "dive: on the 6 ft springboard (%.3f m)" % a.floor_level)
+	var boings: int = a.mansion.springboards.bounces
+	var hops := 0
+	var was_up := false
+	var top := -INF
+	a.jump()
+	for i in 600:
+		await physics_frame
+		top = maxf(top, a.floor_level)
+		var up := a.floor_level > DiveTower.BOARD_TOP + 0.01
+		if was_up and not up:
+			hops += 1
+		was_up = up
+		if i > 20 and not a.airborne():
+			break
+	check(hops == 2 and a.mansion.springboards.bounces - boings == 3 and absf(a.floor_level - DiveTower.BOARD_TOP) < 0.005 and not a.airborne()
+		and top - DiveTower.BOARD_TOP > a.JUMP_HEIGHT + 0.6,
+		"dive: the board springs her %.2f m up, she lands and bounces once more, then stands (%d landings, %d boings)" % [top - DiveTower.BOARD_TOP, hops, a.mansion.springboards.bounces - boings])
 	var seen_a: int = a.modules["pl"].splashes
-	await _hop(a, Vector2(0, -0.02), 40)
+	await _hop(a, Vector2(0, -0.03), 40)
 	await _wait(0.3)
 	check(a.modules["pl"].splashes == seen_a + 1 and absf(a.camera.global_position.y - Mansion.WATER_Y - a.FLOAT_EYES) < 0.01,
 		"dive: off the board, splash, and up to tread water")

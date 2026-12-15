@@ -766,12 +766,24 @@ up a free thing the hand aims at and flies it in.
   end you stand where it's shallower than that. You swim by walking (the stick or roomscale).
   With your eyes under the water, `pool.gd` puts a tinted sphere round the camera (made the
   first time, after room_cull's startup sort, so it's never culled).
-- **Diving tower** (`dive_tower.gd`, history item 32), south of the deep end: a concrete
-  plinth with a 6 ft (`LOW` 1.83 m) deck and a springboard reaching over the water, and behind
-  it a pier carrying the 20 ft (`HIGH` 6.1 m) platform, which juts out over the deep end.
-  Railings (structure colliders, 1 m) are open only at the ladders and the front. Each ladder
-  is a `DiveTower.Ladder` grabbable (its `grab_distance` is the nearest rail or rung); its
-  rails bend over the top by `OVER` so there's something to hold as you step off.
+- **Diving tower** (`dive_tower.gd`, history items 32, 68), at the deep end: three
+  springboards, 6 ft (`LOW` 1.83 m), 20 ft (`HIGH` 6.1 m) and 40 ft (`PEAK_Y` 12.19 m). The 6 ft
+  deck (`DECK`) stands on the patio south of the pool; the 20 ft deck (`TOP`) over its east half
+  reaches to the patio's east edge and runs north along the pool's east side as a walkway
+  (`WALK`) to the 40 ft deck (`PEAK`), whose board points west over the deep end (the other two
+  point north). All stand on slim white legs (no solid bases, so the patio sees through them);
+  an invisible collider keeps you from walking under the 6 ft deck, and each leg has one.
+  Railings (structure colliders, 1 m) are open only at the ladders and where the boards go out.
+  Each ladder is a `DiveTower.Ladder` grabbable (its `grab_distance` is the nearest rail or
+  rung; `foot` and `across` say where its rails are): the patio to 6 ft, 6 ft to 20 ft, and the
+  walkway's north end to 40 ft (facing north). Rungs stop at the deck's lip; the rails go on up
+  by `OVER` and bend over onto the deck, so there's something to hold as you step off between
+  them. **Springboards** (`DiveTower.Springboards`, kept out of the merge): a jump from a board
+  goes `BOUNCE_HEIGHT` 2.4 m up (a jump is 1.35), landing on one throws you back up at `REBOUND`
+  0.5 of the speed you hit it (above `MIN_REBOUND` 2 m/s, so a bounce dies out), and each
+  bounce dips the board on a pivot at its back (a few wobbles, then it stops processing) with a
+  synthesized boing; `pool.bounce` sends it to everyone (`pl_b`). main's `jump()` and
+  `_vertical()` ask `Springboards.at(p, feet)` which board you're on.
   **Climbing** (`main.climb_grab/climb_release/_climb_move`): grip a ladder and your hand
   stays put; moving the hand moves you the other way (at most `CLIMB_STEP` 0.2 m a tick), with
   no gravity, stick or turning while you hold on. Swap hands to go on; let go with your feet
@@ -3186,6 +3198,12 @@ up a free thing the hand aims at and flies it in.
     dimmed. Button3D takes a text height (`text_h`) for the single letters. The menu's title
     moved right (it ran past the panel's left edge). Through walls the music is now 800 Hz and
     5 dB down (was 650 Hz, 6 dB).
+
+68. **Diving boards on legs, a 40 ft board, springs (2026-12-15)**. The owner wanted the solid
+    bases gone (legs that don't block the view), the ladders' rungs only up to the decks' lips
+    (open to step forward onto them), a 40 ft board round the corner of the pool reached from
+    the 20 ft one, and all three as bouncy springboards with a springy sound. See Diving tower in
+    section 5. New views: `dive_east`, `dive_walk`, `dive_peak`, `dive_legs`.
 
 ---
 
