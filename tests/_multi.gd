@@ -1485,30 +1485,44 @@ func _run() -> void:
 	await _wait(0.5)
 	check(b.modules["jb"].song == 3 and b.modules["jb"].playing, "jukebox: picking a song plays it for Bob too")
 
-	# Speaker zones: Patio 2, Yard 2, Games Room 4, Lounge 2 (plus the jukebox).
+	# Speaker zones: Patio 2, Yard 4, Games Room 4, Lounge 7 (the mantel's 2, the secret room's 4
+	# and the jukebox).
 	var ajb: Node = a.modules["jb"]
 	var bjb: Node = b.modules["jb"]
-	check([ajb.speaker_count(0), ajb.speaker_count(1), ajb.speaker_count(2), ajb.speaker_count(3)] == [2, 2, 4, 2],
+	check([ajb.speaker_count(0), ajb.speaker_count(1), ajb.speaker_count(2), ajb.speaker_count(3)] == [2, 4, 4, 7],
 		"zones: speakers per zone %s" % [[ajb.speaker_count(0), ajb.speaker_count(1), ajb.speaker_count(2), ajb.speaker_count(3)]])
-	# Only speakers in earshot decode the music: on the lawn, the yard's and the patio's play.
+	# The song plays once, on one player, whichever speakers you're near (they were out of step
+	# when each had its own).
+	var players := ajb.find_children("*", "AudioStreamPlayer3D", true, false).filter(func(n: Node) -> bool: return n.playing)
+	check(players.size() == 1 and players[0] == ajb._player, "zones: one player plays the song (%d playing)" % players.size())
+	# On the lawn the yard's and the patio's speakers are heard, the games room's and the lounge's not.
 	a.place_at(Vector3(0, 0, 28.0), 0.0)
 	await _wait(0.4)
-	check(ajb.speakers_playing(1) == 2 and ajb.speakers_playing(0) == 2 and ajb.speakers_playing(2) == 0 and ajb.speakers_playing(3) == 0,
-		"zones: on the lawn, yard and patio speakers play, games room and mantel don't (%d %d %d %d)" % [ajb.speakers_playing(0),
-		ajb.speakers_playing(1), ajb.speakers_playing(2), ajb.speakers_playing(3)])
+	check(ajb.speakers_heard(1) == 4 and ajb.speakers_heard(0) == 2 and ajb.speakers_heard(2) == 0 and ajb.speakers_heard(3) == 0
+		and ajb._player.volume_db > -30.0,
+		"zones: on the lawn, yard and patio speakers are heard, games room and lounge aren't (%d %d %d %d, %.1f dB)" % [ajb.speakers_heard(0),
+		ajb.speakers_heard(1), ajb.speakers_heard(2), ajb.speakers_heard(3), ajb._player.volume_db])
+	# By the east yard speaker the music comes from the east.
+	a.place_at(Vector3(10.6, 0, 30.2), 0.0)
+	await _wait(0.4)
+	var toward: Vector3 = ajb._player.global_position - (ajb.ear() as Vector3)
+	check(toward.x > 1.0, "zones: by the east yard speaker the music comes from the east (%s)" % toward)
 	# Turning a zone down from one of its speakers turns it down for Bob too.
 	ajb.step_zone(1, -3)
 	await _wait(0.4)
-	var bsp: AudioStreamPlayer3D = bjb._speakers.filter(func(s: Array) -> bool: return s[1] == 1)[0][0]
-	check(bjb.zone_level[1] == 3 and is_equal_approx(bsp.volume_db, bjb.zone_db(1) + 1.0) and bjb.zone_db(1) < bjb.zone_db(0),
-		"zones: Alice turns the yard down to 3, Bob's yard speakers are quieter (%.1f dB)" % bsp.volume_db)
-	# In the games room the ceiling speakers play; muting the zone stops them, for both.
+	check(bjb.zone_level[1] == 3 and bjb.zone_db(1) < bjb.zone_db(0),
+		"zones: Alice turns the yard down to 3, and Bob's yard is quieter (%.1f dB)" % bjb.zone_db(1))
+	# In the games room the ceiling speakers are heard; muting the zone silences them, for both.
 	a.place_at(Vector3(0, 0, -15.0), 0.0)
 	await _wait(0.4)
-	check(ajb.speakers_playing(2) == 4, "zones: in the games room its 4 ceiling speakers play")
+	check(ajb.speakers_heard(2) == 4, "zones: in the games room its 4 ceiling speakers are heard")
 	ajb.toggle_zone_mute(2)
 	await _wait(0.4)
-	check(bjb.zone_muted[2] and ajb.speakers_playing(2) == 0 and bjb.zone_db(2) <= -80.0, "zones: muting the games room silences it for both")
+	check(bjb.zone_muted[2] and ajb.speakers_heard(2) == 0 and bjb.zone_db(2) <= -80.0, "zones: muting the games room silences it for both")
+	# The secret room has 4 ceiling speakers of the lounge's.
+	a.place_at(Vector3(-17.5, 0, -12.0), 0.0)
+	await _wait(0.4)
+	check(ajb.speakers_heard(3) >= 4, "zones: in the secret room its ceiling speakers are heard (%d lounge)" % ajb.speakers_heard(3))
 	# The menu's Music page: a song and the Lounge's mute, pressed like buttons.
 	a.menu.open_at(a.camera.global_transform)
 	a.menu.show_page("Music")
@@ -1521,7 +1535,7 @@ func _run() -> void:
 			lounge_mute = zc._mute
 	check(lounge_mute != null and lounge_mute.press(), "music page: the Lounge row has a Mute button")
 	await _wait(0.4)
-	check(bjb.zone_muted[3] and is_equal_approx(bjb._player.volume_db, -80.0), "music page: muting the lounge mutes Bob's jukebox")
+	check(bjb.zone_muted[3] and bjb.zone_db(3) <= -80.0, "music page: muting the lounge mutes Bob's jukebox")
 	lounge_mute.press()
 	a.menu.close()
 	await _wait(0.4)

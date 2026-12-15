@@ -475,9 +475,10 @@ func _build_games() -> void:
 	add_child(jb)
 	modules["jb"] = jb
 	for k: String in ["speaker_l", "speaker_r"]:
-		jb.add_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.PATIO)
-	for k: String in ["speaker_tub", "speaker_cornhole"]:
-		jb.add_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.YARD)
+		jb.add_ground_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.PATIO)
+	for i in 4:
+		a = mansion.anchors["speaker_yard_%d" % i]
+		jb.add_ground_speaker(a[0], a[1], Jukebox.YARD)
 	for k: String in ["speaker_mantel_l", "speaker_mantel_r"]:
 		jb.add_shelf_speaker(mansion.anchors[k][0], mansion.anchors[k][1], Jukebox.LOUNGE)
 	a = mansion.anchors["mantel_volume"]
@@ -486,6 +487,11 @@ func _build_games() -> void:
 		jb.add_ceiling_speaker(mansion.anchors["ceiling_speaker_%d" % i][0], Jukebox.GAMES)
 	a = mansion.anchors["games_volume"]
 	jb.add_zone_plate(a[0], a[1], Jukebox.GAMES, "GAMES ROOM SPEAKERS")
+	# The secret room's, dark to match its ceiling; a short reach, so the lounge hears little of
+	# them through the wall.
+	for i in 4:
+		jb.add_ceiling_speaker(mansion.anchors["secret_speaker_%d" % i][0], Jukebox.LOUNGE, Kit.VIS_SECRET,
+			Color(0.27, 0.235, 0.205), 2.5, 9.0)
 	var sy := Skies.new()
 	sy.main = self
 	add_child(sy)
@@ -1662,8 +1668,12 @@ static func shot_views() -> Array:
 		["speaker_mantel_close", Vector3(-19.5, 0, 0.55), PI / 2 - 0.3, -0.3],
 		["speakers_ceiling", Vector3(0, 0, -9.0), 0.0, 0.55],
 		["games_volume", Vector3(2.1, 0, -8.2), PI, -0.25],
-		["speaker_tub", Vector3(5.6, 0, 24.7), -0.35, -0.3],
-		["speaker_cornhole", Vector3(-1.5, 0, 28.0), PI / 2, -0.3],
+		["speaker_yard", Vector3(-10.4, 0, 35.9), 2.24, -0.35],
+		["speaker_yard_far", Vector3(0.0, 0, 29.0), -1.67, -0.1],
+		["speaker_patio", Vector3(-1.2, 0, 9.4), 0.45, -0.4],
+		["speaker_yard_close", Vector3(-11.06, 0, 36.59), 2.108, -0.8],
+		["speaker_yard_low", Vector3(-10.55, 0, 36.32), 2.108, -0.55],
+		["speakers_secret", Vector3(-17.0, 0, -7.8), 0.15, 0.62],
 		["yard_wide", Vector3(1.0, 0, 34.5), 0.0, -0.1],
 		["tub_panel", Vector3(4.7, 0, 27.6), -PI / 2, -0.25],
 		["tub_panel_side", Vector3(5.3, 0, 28.5), -0.35, -0.3],

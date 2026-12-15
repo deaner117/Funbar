@@ -785,21 +785,29 @@ up a free thing the hand aims at and flies it in.
 - Jukebox songs are synthesized on a `WorkerThreadPool` task into an `AudioStreamWAV`. Its
   `_exit_tree` waits for the task, because quitting mid-render hangs.
 - **Speaker zones** (history item 18). The jukebox plays through speakers in four zones
-  (`ZoneControl.ZONES`): **Patio** (two stand speakers by the back door), **Yard** (stands by
-  the hot tub deck and the cornhole lane), **Games Room** (four in the ceiling, with a volume
-  plate on the wall by the door) and **Lounge** (the jukebox's own player and two small
-  speakers on the mantel, whose controls pop up over the clock when you're within 1.6 m).
-  Builders in jukebox.gd: `add_speaker(pos, yaw, zone)` (stand, with Play/Next and the zone's
-  controls), `add_shelf_speaker`, `add_ceiling_speaker`, `add_zone_plate`, `add_zone_popup`;
-  main.gd places them from mansion anchors. Each speaker's static parts are merged
-  (`_merge`).
+  (`ZoneControl.ZONES`): **Patio** (two all-weather speakers on the paving by the back door),
+  **Yard** (four on the grass against the hedges: the back corners, the west end and the east
+  side past the hot tub deck), **Games Room** (four in the ceiling, with a volume plate on the
+  wall by the door) and **Lounge** (the jukebox itself, two small speakers on the mantel, whose
+  controls pop up over the clock when you're within 1.6 m, and four in the secret room's
+  ceiling). Builders in jukebox.gd: `add_ground_speaker(pos, yaw, zone)` (tilted back, a
+  perforated grille, its zone's volume popping up over it within 1.5 m), `add_shelf_speaker`,
+  `add_ceiling_speaker(pos, zone, vis, trim, unit, reach)` (painted to match its ceiling),
+  `add_zone_plate`, `add_zone_popup`; main.gd places them from mansion anchors. Each speaker's
+  static parts are merged (`_merge`). Kit's "perforated" texture is their grilles.
 - Each zone has a level 0..10 (6 at start) and a mute, shared like the song. Levels map on a
   log curve, `DB_MAX + DB_CURVE * log10(level / 10)`: +6 dB at 10, -4 at 6, -39 at 1, and
   level 0 is silent. `jb_z` sends one zone, and `jb_full` carries `zv`/`zm` for joiners. Vol + also unmutes.
-- Speakers only decode while their zone is audible and your head is within their
-  `max_distance` + 3 m (`_update_speakers()`, every 0.25 s). One that starts joins at the
-  jukebox player's position. The jukebox's own player always runs (it's the clock and sends
-  `finished`), and now carries 20 m instead of 40.
+- **One player** (history item 64). The song plays once, on `_player`; the speakers are only
+  points it's heard from (`_speakers`: node, zone, trim, unit, reach). Each frame `_mix()` sets
+  its volume from the speakers in earshot (each as loud as a 3D player of its own would be:
+  zone + trim, unit / distance up to +3 dB, fading out over the last fifth of its reach; their
+  powers summed) and puts it 2 m from your head toward them, weighted by loudness, with
+  `panning_strength` the length of that mean direction (speakers all round: less pan). Godot's
+  own attenuation and filter are off on it. Before, every speaker had its own player, started
+  as you came into earshot, and a late one landed a little behind the rest: they echoed. It's
+  also one MP3 decode instead of one per speaker. `speakers_heard(z)` counts a zone's
+  speakers in earshot (the test reads it).
 - **Own music, the queue and album art** (history item 63). `jukebox.current` is the song on now
   as an entry: `id` (unique per play: slot.count), `o` (owner slot, -1 bundled), `b` (bundled
   index or -1), `h` (an own song's path hash), `n` (its bytes), `ti`/`ar`/`al`. Anyone plays a
@@ -3125,6 +3133,21 @@ up a free thing the hand aims at and flies it in.
     (`permissions/manage_external_storage`). deploy.ps1 and push-music.ps1 grant it with
     `appops set --uid ... MANAGE_EXTERNAL_STORAGE allow`; without it, jukebox.gd's
     `_ask_all_files` asks once (Android's settings page) when a song can't be read.
+
+64. **Speakers in step, out of the way, and in the secret room (2026-12-15)**. The owner heard
+    speakers playing their song a little out of step with each other, and asked for the song
+    to play once, for the yard speakers to sit on the ground out of the way, a more realistic
+    speaker, and speakers in the secret room's ceiling. One player now (`_mix`, section 5);
+    the stand speakers became `add_ground_speaker` (patio 2, yard 4 at the hedges); the ceiling
+    speakers got a trim ring and a domed perforated grille matched to their ceiling, and the
+    secret room has four (the lounge zone's, VIS_SECRET, a 9 m reach). The stands' Play / Next
+    buttons went with them (the menu's Music page and the jukebox have them). New views:
+    `speaker_yard`, `speaker_yard_close`, `speaker_yard_low`, `speaker_yard_far`,
+    `speaker_patio`, `speakers_secret`.
+    The laser also stopped vanishing on the Songs page: Button3D, Slider3D and the menu's Grip
+    set their collider on entering the tree too (the hidden typing pane's keys had kept theirs
+    and caught it unseen), the laser looks past hidden targets, and the menu's back
+    (`PanelHit`) catches it between buttons.
 
 ---
 
